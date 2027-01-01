@@ -38,8 +38,9 @@ use super::reply_move_position::{
 use super::topic_audience::load_policy_for_topic_with_port;
 use super::topic_audience_lock::lock_topic_audience_scopes_in_tx;
 use super::topic_reply_create_audience::load_topic_reply_create_audience_policy_for_topic;
+use super::topic_reply_create_audience::lock_topic_reply_create_scopes_in_tx;
 use super::topic_solution_lock::lock_topic_solution_scopes_in_tx;
-use super::topic_split::{lock_source_topic_in_tx, lock_topic_reply_create_scopes_in_tx};
+use super::topic_split::lock_source_topic_in_tx;
 
 pub const MAX_FORUM_REPLY_RANGE_MOVE_REASON_LEN: usize = 500;
 pub const MAX_FORUM_REPLY_RANGE_MOVE_REPLIES: usize = 500;
@@ -213,7 +214,7 @@ impl ForumReplyRangeMoveService {
         .await?;
 
         let topic_ids = [source_topic_id, prepared.target_topic_id];
-        lock_topic_audience_scopes_in_tx(&txn, storage.for_adapter(), &topic_ids).await?;
+        lock_topic_audience_scopes_in_tx(&txn, storage, &topic_ids).await?;
         lock_topic_reply_create_scopes_in_tx(&txn, storage, &topic_ids).await?;
         lock_topic_solution_scopes_in_tx(&txn, storage, &topic_ids).await?;
         validate_equal_access_in_tx(self.taxonomy_port.as_ref(), &txn, storage, &source, &target)
@@ -739,11 +740,9 @@ async fn validate_equal_access_in_tx(
         ));
     }
     let source_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), source)
-            .await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage, source).await?;
     let target_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), target)
-            .await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage, target).await?;
     if source_visibility.inherited_category_layers != target_visibility.inherited_category_layers
         || source_visibility.configured_constraints != target_visibility.configured_constraints
     {
@@ -752,11 +751,9 @@ async fn validate_equal_access_in_tx(
         ));
     }
     let source_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), source)
-            .await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage, source).await?;
     let target_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), target)
-            .await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage, target).await?;
     if source_reply_create.inherited_category_layers
         != target_reply_create.inherited_category_layers
         || source_reply_create.configured_constraints != target_reply_create.configured_constraints

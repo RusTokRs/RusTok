@@ -237,11 +237,11 @@ impl ForumContentMutation {
             super::forum_graphql_runtime(ctx).moderation_service(db.clone(), event_bus.clone());
         if pinned {
             service
-                .pin_topic_with_audience_context(tenant_id, id, security, audience_context)
+                .pin_topic_with_audience_context(storage, id, security, audience_context)
                 .await?;
         } else {
             service
-                .unpin_topic_with_audience_context(tenant_id, id, security, audience_context)
+                .unpin_topic_with_audience_context(storage, id, security, audience_context)
                 .await?;
         }
 
@@ -276,11 +276,11 @@ impl ForumContentMutation {
             super::forum_graphql_runtime(ctx).moderation_service(db.clone(), event_bus.clone());
         if locked {
             service
-                .lock_topic_with_audience_context(tenant_id, id, security, audience_context)
+                .lock_topic_with_audience_context(storage, id, security, audience_context)
                 .await?;
         } else {
             service
-                .unlock_topic_with_audience_context(tenant_id, id, security, audience_context)
+                .unlock_topic_with_audience_context(storage, id, security, audience_context)
                 .await?;
         }
 
@@ -313,7 +313,7 @@ impl ForumContentMutation {
         );
         super::forum_graphql_runtime(ctx)
             .moderation_service(db.clone(), event_bus.clone())
-            .close_topic_with_audience_context(tenant_id, id, security, audience_context)
+            .close_topic_with_audience_context(storage, id, security, audience_context)
             .await?;
 
         Ok(true)
@@ -345,7 +345,7 @@ impl ForumContentMutation {
         );
         super::forum_graphql_runtime(ctx)
             .moderation_service(db.clone(), event_bus.clone())
-            .reopen_topic_with_audience_context(tenant_id, id, security, audience_context)
+            .reopen_topic_with_audience_context(storage, id, security, audience_context)
             .await?;
 
         Ok(true)
@@ -435,7 +435,7 @@ impl ForumContentMutation {
         super::forum_graphql_runtime(ctx)
             .moderation_service(db.clone(), event_bus.clone())
             .approve_reply_with_audience_context(
-                tenant_id,
+                storage,
                 reply_id,
                 topic_id,
                 security,
@@ -478,7 +478,7 @@ impl ForumContentMutation {
         super::forum_graphql_runtime(ctx)
             .moderation_service(db.clone(), event_bus.clone())
             .reject_reply_with_audience_context(
-                tenant_id,
+                storage,
                 reply_id,
                 topic_id,
                 security,
@@ -777,7 +777,7 @@ impl ForumContentMutation {
             .unwrap_or_default()
             .moderation_report_service(db.clone())
             .report_topic(
-                tenant_id,
+                storage,
                 topic_id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -825,7 +825,7 @@ impl ForumContentMutation {
             .unwrap_or_default()
             .moderation_report_service(db.clone())
             .report_reply(
-                tenant_id,
+                storage,
                 reply_id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -1002,7 +1002,7 @@ impl ForumContentMutation {
         runtime
             .moderation_service(db.clone(), event_bus.clone())
             .mark_solution_with_audience_context(
-                tenant_id,
+                storage,
                 topic_id,
                 reply_id,
                 rustok_core::security_context_from_access_token(
@@ -1053,7 +1053,7 @@ impl ForumContentMutation {
         if let Some(reply_id) = expected_reply_id {
             return Ok(service
                 .clear_solution_if_current_with_audience_context(
-                    tenant_id,
+                    storage,
                     topic_id,
                     reply_id,
                     security,
@@ -1062,7 +1062,7 @@ impl ForumContentMutation {
                 .await?);
         }
         service
-            .clear_solution_with_audience_context(tenant_id, topic_id, security, audience_context)
+            .clear_solution_with_audience_context(storage, topic_id, security, audience_context)
             .await?;
         Ok(true)
     }

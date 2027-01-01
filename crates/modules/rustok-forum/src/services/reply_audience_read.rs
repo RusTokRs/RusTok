@@ -79,8 +79,7 @@ impl ForumReplyAudienceReadService {
         enforce_scope(&security, Resource::ForumReplies, Action::Read)?;
         let locale = required_context_locale(&context)?;
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
-        self.visibility
-            .validate_viewer_context(storage.for_adapter(), &viewer)?;
+        self.visibility.validate_viewer_context(storage, &viewer)?;
         let reply = self.reply_service.find_reply(storage, reply_id).await?;
         if reply.status != ReplyStatus::Approved
             && !can_read_non_public(&security, Resource::ForumReplies, reply.author_id)
@@ -89,7 +88,7 @@ impl ForumReplyAudienceReadService {
         }
         let Some(admission) = self
             .visibility
-            .admit_exact_read(storage.for_adapter(), reply.topic_id, None, &viewer)
+            .admit_exact_read(storage, reply.topic_id, None, &viewer)
             .await?
         else {
             return Err(ForumError::ReplyNotFound(reply_id));
@@ -102,7 +101,7 @@ impl ForumReplyAudienceReadService {
         if !matches_authorized_reply(&reply, &response)
             || !self
                 .visibility
-                .exact_read_still_current(storage.for_adapter(), &admission, None, &viewer)
+                .exact_read_still_current(storage, &admission, None, &viewer)
                 .await?
         {
             return Err(ForumError::ReplyNotFound(reply_id));
@@ -124,11 +123,7 @@ impl ForumReplyAudienceReadService {
     ) -> ForumResult<Option<ReplyResponse>> {
         let security = SecurityContext::public_read();
         enforce_scope(&security, Resource::ForumReplies, Action::Read)?;
-        if !self
-            .visibility
-            .anonymous_reading_allowed(storage.for_adapter())
-            .await?
-        {
+        if !self.visibility.anonymous_reading_allowed(storage).await? {
             return Ok(None);
         }
         let reply = match self.reply_service.find_reply(storage, reply_id).await {
@@ -148,7 +143,7 @@ impl ForumReplyAudienceReadService {
         let scope = ForumTopicVisibilityScope::storefront_for_viewer(channel_slug, false)?;
         let Some(admission) = self
             .visibility
-            .admit_exact_read(storage.for_adapter(), reply.topic_id, Some(&scope), &viewer)
+            .admit_exact_read(storage, reply.topic_id, Some(&scope), &viewer)
             .await?
         else {
             return Ok(None);
@@ -162,12 +157,7 @@ impl ForumReplyAudienceReadService {
             Ok(response) if matches_authorized_reply(&reply, &response) => {
                 if self
                     .visibility
-                    .exact_read_still_current(
-                        storage.for_adapter(),
-                        &admission,
-                        Some(&scope),
-                        &viewer,
-                    )
+                    .exact_read_still_current(storage, &admission, Some(&scope), &viewer)
                     .await?
                 {
                     Ok(Some(response))
@@ -197,8 +187,7 @@ impl ForumReplyAudienceReadService {
         let locale = required_context_locale(&context)?;
         let channel_slug = context.channel.clone();
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
-        self.visibility
-            .validate_viewer_context(storage.for_adapter(), &viewer)?;
+        self.visibility.validate_viewer_context(storage, &viewer)?;
         let reply = match self.reply_service.find_reply(storage, reply_id).await {
             Ok(reply) => reply,
             Err(ForumError::ReplyNotFound(_)) => return Ok(None),
@@ -216,7 +205,7 @@ impl ForumReplyAudienceReadService {
             ForumTopicVisibilityScope::storefront_for_viewer(channel_slug.as_deref(), true)?;
         let Some(admission) = self
             .visibility
-            .admit_exact_read(storage.for_adapter(), reply.topic_id, Some(&scope), &viewer)
+            .admit_exact_read(storage, reply.topic_id, Some(&scope), &viewer)
             .await?
         else {
             return Ok(None);
@@ -230,12 +219,7 @@ impl ForumReplyAudienceReadService {
             Ok(response) if matches_authorized_reply(&reply, &response) => {
                 if self
                     .visibility
-                    .exact_read_still_current(
-                        storage.for_adapter(),
-                        &admission,
-                        Some(&scope),
-                        &viewer,
-                    )
+                    .exact_read_still_current(storage, &admission, Some(&scope), &viewer)
                     .await?
                 {
                     Ok(Some(response))
@@ -279,7 +263,7 @@ impl ForumReplyAudienceReadService {
             .await?;
         if !self
             .visibility
-            .exact_read_still_current(storage.for_adapter(), &admission, None, &viewer)
+            .exact_read_still_current(storage, &admission, None, &viewer)
             .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -318,7 +302,7 @@ impl ForumReplyAudienceReadService {
             .await?;
         if !self
             .visibility
-            .exact_read_still_current(storage.for_adapter(), &admission, None, &viewer)
+            .exact_read_still_current(storage, &admission, None, &viewer)
             .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -343,7 +327,7 @@ impl ForumReplyAudienceReadService {
         let scope = ForumTopicVisibilityScope::storefront_for_viewer(channel_slug, false)?;
         let Some(admission) = self
             .visibility
-            .admit_exact_read(storage.for_adapter(), topic_id, Some(&scope), &viewer)
+            .admit_exact_read(storage, topic_id, Some(&scope), &viewer)
             .await?
         else {
             return Ok(empty_reply_page());
@@ -367,7 +351,7 @@ impl ForumReplyAudienceReadService {
         };
         if !self
             .visibility
-            .exact_read_still_current(storage.for_adapter(), &admission, Some(&scope), &viewer)
+            .exact_read_still_current(storage, &admission, Some(&scope), &viewer)
             .await?
         {
             return Ok(empty_reply_page());
@@ -396,7 +380,7 @@ impl ForumReplyAudienceReadService {
             ForumTopicVisibilityScope::storefront_for_viewer(channel_slug.as_deref(), true)?;
         let Some(admission) = self
             .visibility
-            .admit_exact_read(storage.for_adapter(), topic_id, Some(&scope), &viewer)
+            .admit_exact_read(storage, topic_id, Some(&scope), &viewer)
             .await?
         else {
             return Ok(empty_reply_page());
@@ -421,7 +405,7 @@ impl ForumReplyAudienceReadService {
         };
         if !self
             .visibility
-            .exact_read_still_current(storage.for_adapter(), &admission, Some(&scope), &viewer)
+            .exact_read_still_current(storage, &admission, Some(&scope), &viewer)
             .await?
         {
             return Ok(empty_reply_page());
@@ -436,7 +420,7 @@ impl ForumReplyAudienceReadService {
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<TopicReadAdmission> {
         self.visibility
-            .admit_exact_read(storage.for_adapter(), topic_id, None, viewer)
+            .admit_exact_read(storage, topic_id, None, viewer)
             .await?
             .ok_or(ForumError::TopicNotFound(topic_id))
     }

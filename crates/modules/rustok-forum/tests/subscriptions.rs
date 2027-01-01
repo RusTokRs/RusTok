@@ -505,7 +505,7 @@ async fn topic_subscription_get_hides_denied_and_absent_topics_equally() {
         .expect("viewer can subscribe before the audience is restricted");
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -578,7 +578,7 @@ async fn topic_subscription_get_hides_denied_and_absent_topics_equally() {
     }
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin,
             SetForumTopicAudiencePolicyInput {

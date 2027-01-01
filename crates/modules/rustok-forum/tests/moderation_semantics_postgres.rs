@@ -95,7 +95,7 @@ async fn postgres_pending_reply_publication_and_reappearance_account_once() -> T
             ModerationService::new(context.db.clone(), bus).with_taxonomy_port(taxonomy.clone());
         moderation
             .approve_reply(
-                moderated.tenant_id,
+                rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
                 reply.id,
                 moderated.topic_id,
                 admin_security(moderated.admin_id),
@@ -106,7 +106,7 @@ async fn postgres_pending_reply_publication_and_reappearance_account_once() -> T
 
         moderation
             .hide_reply(
-                moderated.tenant_id,
+                rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
                 reply.id,
                 moderated.topic_id,
                 admin_security(moderated.admin_id),
@@ -117,7 +117,7 @@ async fn postgres_pending_reply_publication_and_reappearance_account_once() -> T
         // Reappearances repair counters without re-emitting the notification event.
         moderation
             .approve_reply(
-                moderated.tenant_id,
+                rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
                 reply.id,
                 moderated.topic_id,
                 admin_security(moderated.admin_id),
@@ -127,7 +127,7 @@ async fn postgres_pending_reply_publication_and_reappearance_account_once() -> T
         assert_public_state(&context.db, &moderated, 1, 1).await?;
         moderation
             .reject_reply(
-                moderated.tenant_id,
+                rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
                 reply.id,
                 moderated.topic_id,
                 admin_security(moderated.admin_id),
@@ -137,7 +137,7 @@ async fn postgres_pending_reply_publication_and_reappearance_account_once() -> T
         assert_public_state(&context.db, &moderated, 0, 1).await?;
         moderation
             .approve_reply(
-                moderated.tenant_id,
+                rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
                 reply.id,
                 moderated.topic_id,
                 admin_security(moderated.admin_id),

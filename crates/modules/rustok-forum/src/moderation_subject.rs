@@ -196,8 +196,13 @@ async fn apply_inside_transaction(
 ) -> Result<ModerationDecisionApplication, PortError> {
     lock_active_subject_and_revision(transaction, tenant_id, key.kind(), command.subject.id)
         .await?;
-    let reviewed_revision =
-        current_subject_revision(transaction, tenant_id, key.kind(), command.subject.id).await?;
+    let reviewed_revision = current_subject_revision(
+        transaction,
+        rustok_api::StorageScope::try_from(tenant_id)?,
+        key.kind(),
+        command.subject.id,
+    )
+    .await?;
     if reviewed_revision != command.subject.revision {
         return Err(PortError::conflict(
             "forum.moderation_subject_revision_conflict",
@@ -301,8 +306,13 @@ async fn apply_inside_transaction(
         }
     };
 
-    let applied_revision =
-        current_subject_revision(transaction, tenant_id, key.kind(), command.subject.id).await?;
+    let applied_revision = current_subject_revision(
+        transaction,
+        rustok_api::StorageScope::try_from(tenant_id)?,
+        key.kind(),
+        command.subject.id,
+    )
+    .await?;
     if changed && applied_revision <= reviewed_revision {
         return Err(PortError::invariant_violation(
             "forum.moderation_subject_revision_not_advanced",
@@ -694,7 +704,7 @@ async fn lock_subject_parent_scopes_in_tx(
 
 pub(crate) async fn current_subject_revision(
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     kind: ModerationSubjectKind,
     subject_id: Uuid,
 ) -> Result<i64, PortError> {
@@ -719,7 +729,7 @@ pub(crate) async fn current_subject_revision(
         .query_one_raw(Statement::from_sql_and_values(
             backend,
             sql,
-            vec![tenant_id.into(), subject_id.into()],
+            vec![storage.for_adapter().into(), subject_id.into()],
         ))
         .await
         .map_err(database_error)?

@@ -960,12 +960,7 @@ impl ForumVisibilityScopedReadStateService {
             .with_taxonomy_port(self.taxonomy_port.clone());
         for visible_topic_id in &visibility_topic_ids {
             if !visibility
-                .is_topic_owner_visible_in_tx(
-                    &txn,
-                    storage.for_adapter(),
-                    *visible_topic_id,
-                    &viewer,
-                )
+                .is_topic_owner_visible_in_tx(&txn, storage, *visible_topic_id, &viewer)
                 .await?
             {
                 return Err(ForumError::TopicNotFound(topic_id));
@@ -1000,7 +995,7 @@ impl ForumVisibilityScopedReadStateService {
             self.audience_facts.clone(),
         )
         .with_taxonomy_port(self.taxonomy_port.clone())
-        .is_topic_owner_visible(storage.for_adapter(), topic_id, &viewer)
+        .is_topic_owner_visible(storage, topic_id, &viewer)
         .await?;
         if !visible {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -1154,12 +1149,7 @@ impl ForumVisibilityScopedReadStateService {
             .is_some();
             if route_visible
                 && visibility
-                    .is_topic_owner_visible_in_tx(
-                        &txn,
-                        storage.for_adapter(),
-                        topic.id,
-                        &topic_viewer,
-                    )
+                    .is_topic_owner_visible_in_tx(&txn, storage, topic.id, &topic_viewer)
                     .await?
             {
                 visible_topic_ids.push(topic.id);

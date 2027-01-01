@@ -140,12 +140,15 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
         grant_type: "user".into(),
     };
     assert!(ModerationService::can_manage_solution_as_author(
-        tenant_id,
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
         &topic,
         Some(&author_context),
     ));
-    let guest_can_manage =
-        ModerationService::can_manage_solution_as_author(tenant_id, &topic, None);
+    let guest_can_manage = ModerationService::can_manage_solution_as_author(
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+        &topic,
+        None,
+    );
     assert!(!guest_can_manage);
     for auth in [
         AuthContext {
@@ -166,7 +169,7 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
         },
     ] {
         assert!(!ModerationService::can_manage_solution_as_author(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             &topic,
             Some(&auth),
         ));
@@ -239,7 +242,12 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
 
     for actor in [non_author.clone(), revoked.clone()] {
         let error = moderation_service
-            .mark_solution(tenant_id, topic.id, reply.id, actor)
+            .mark_solution(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic.id,
+                reply.id,
+                actor,
+            )
             .await
             .expect_err("wrong actor or revoked role must not mark a solution");
         assert!(matches!(error, ForumError::Forbidden(_)));
@@ -251,13 +259,22 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
     assert_eq!(unchanged.solution_reply_id, None);
 
     moderation_service
-        .mark_solution(tenant_id, topic.id, reply.id, author.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic.id,
+            reply.id,
+            author.clone(),
+        )
         .await
         .expect("the topic author can mark the solution");
 
     for actor in [non_author, revoked] {
         let error = moderation_service
-            .clear_solution(tenant_id, topic.id, actor)
+            .clear_solution(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic.id,
+                actor,
+            )
             .await
             .expect_err("wrong actor or revoked role must not clear a solution");
         assert!(matches!(error, ForumError::Forbidden(_)));
@@ -337,12 +354,46 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
         .await
         .expect("replacement reply should be created");
     moderation_service
-        .mark_solution(tenant_id, topic.id, replacement.id, author.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic.id,
+            replacement.id,
+            author.clone(),
+        )
         .await
         .expect("another view can replace the solution");
+
+    let mut foreign_context = context();
+    foreign_context.tenant_id = Uuid::new_v4().to_string();
+    assert!(matches!(
+        moderation_service
+            .clear_solution_if_current_with_audience_context(
+                storage,
+                topic.id,
+                replacement.id,
+                author.clone(),
+                foreign_context,
+            )
+            .await,
+        Err(ForumError::Validation(_))
+    ));
+    let mut foreign_actor = context();
+    foreign_actor.actor = PortActor::user(Uuid::new_v4().to_string());
+    assert!(matches!(
+        moderation_service
+            .mark_solution_with_audience_context(
+                storage,
+                topic.id,
+                reply.id,
+                author.clone(),
+                foreign_actor,
+            )
+            .await,
+        Err(ForumError::Validation(_))
+    ));
     let stale_clear = moderation_service
         .clear_solution_if_current_with_audience_context(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             reply.id,
             author.clone(),
@@ -358,7 +409,7 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
     assert_eq!(after_stale_clear.solution_reply_id, Some(replacement.id));
     let cleared = moderation_service
         .clear_solution_if_current_with_audience_context(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             replacement.id,
             author.clone(),
@@ -429,7 +480,12 @@ async fn pending_reply_cannot_be_marked_as_solution() {
         .expect("reply should be created");
 
     let err = moderation_service
-        .mark_solution(tenant_id, topic.id, reply.id, manager)
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic.id,
+            reply.id,
+            manager,
+        )
         .await
         .expect_err("pending reply must not become a solution");
 

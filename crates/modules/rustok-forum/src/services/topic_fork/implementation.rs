@@ -1,3 +1,4 @@
+use crate::services::topic_reply_create_audience::lock_topic_reply_create_scopes_in_tx;
 use rustok_api::{
     StorageScope,
     bound_table::{PARTITION, begin_storage_write},
@@ -30,9 +31,7 @@ use crate::entities::{
 };
 use crate::error::{ForumError, ForumResult};
 use crate::richtext::serialize_discussion;
-use crate::services::topic_split::{
-    clone_topic_access_in_tx, lock_source_topic_in_tx, lock_topic_reply_create_scopes_in_tx,
-};
+use crate::services::topic_split::{clone_topic_access_in_tx, lock_source_topic_in_tx};
 use crate::state_machine::{ReplyStatus, TopicStatus};
 
 use super::category_audience::lock_category_tree_in_tx;
@@ -301,7 +300,7 @@ impl ForumTopicForkService {
         ensure_target_topic_absent_in_tx(&txn, storage, prepared.target_topic_id).await?;
 
         let topic_pair = [source_topic_id, prepared.target_topic_id];
-        lock_topic_audience_scopes_in_tx(&txn, storage.for_adapter(), &topic_pair).await?;
+        lock_topic_audience_scopes_in_tx(&txn, storage, &topic_pair).await?;
         lock_topic_reply_create_scopes_in_tx(&txn, storage, &topic_pair).await?;
         lock_topic_solution_scopes_in_tx(&txn, storage, &topic_pair).await?;
         lock_topic_tag_scopes_in_tx(&txn, storage, &topic_pair).await?;
@@ -1590,11 +1589,9 @@ async fn validate_cloned_topic_shape_in_tx(
     target: &forum_topic::Model,
 ) -> ForumResult<()> {
     let source_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), source)
-            .await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage, source).await?;
     let target_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), target)
-            .await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage, target).await?;
     if source_visibility.inherited_category_layers != target_visibility.inherited_category_layers
         || source_visibility.configured_constraints != target_visibility.configured_constraints
     {
@@ -1603,11 +1600,9 @@ async fn validate_cloned_topic_shape_in_tx(
         ));
     }
     let source_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), source)
-            .await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage, source).await?;
     let target_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), target)
-            .await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage, target).await?;
     if source_reply_create.inherited_category_layers
         != target_reply_create.inherited_category_layers
         || source_reply_create.configured_constraints != target_reply_create.configured_constraints

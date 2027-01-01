@@ -1,14 +1,13 @@
-use rustok_api::{Action, PortActorKind, PortContext, Resource};
+use rustok_api::{Action, PortActorKind, PortContext, Resource, StorageScope};
 use rustok_core::SecurityContext;
-use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, QueryFilter};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::audience::{
-    FORUM_AUDIENCE_FACTS_CAPABILITY, FORUM_AUDIENCE_FACTS_CAPABILITY_UNAVAILABLE,
-    ForumAudienceConstraints, ForumAudienceDecisionReason, ForumAudienceEvaluator,
-    ForumAudienceFacts, ForumAudienceFactsResolver, SharedForumAudienceFactsPort,
+    ForumAudienceDecisionReason, ForumAudienceEvaluator, ForumAudienceFactsResolver,
+    SharedForumAudienceFactsPort,
 };
 use crate::entities::{forum_reply, forum_topic};
 use crate::error::{ForumError, ForumResult};
@@ -60,19 +59,20 @@ impl ForumModerationAudienceAuthorizationService {
 
     pub async fn evaluate_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumModerationAudienceAuthorization> {
         enforce_scope(security, Resource::ForumTopics, Action::Moderate)?;
-        let context = exact_transport_context(tenant_id, security, context)?;
-        let topic = forum_topic::Entity::find_by_id(topic_id)
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        let context = exact_transport_context(storage, security, context)?;
+        let topic = storage
+            .rows::<forum_topic::Entity>()
+            .filter(forum_topic::Column::Id.eq(topic_id))
             .one(&self.db)
             .await?
             .ok_or(ForumError::TopicNotFound(topic_id))?;
-        self.evaluate_category(tenant_id, topic.category_id, security, context)
+        self.evaluate_category(storage, topic.category_id, security, context)
             .await
     }
 
@@ -83,32 +83,33 @@ impl ForumModerationAudienceAuthorizationService {
     pub async fn evaluate_topic_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumModerationAudienceAuthorization> {
         enforce_scope(security, Resource::ForumTopics, Action::Moderate)?;
-        let context = exact_transport_context(tenant_id, security, context)?;
-        let topic = forum_topic::Entity::find_by_id(topic_id)
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        let context = exact_transport_context(storage, security, context)?;
+        let topic = storage
+            .rows::<forum_topic::Entity>()
+            .filter(forum_topic::Column::Id.eq(topic_id))
             .one(txn)
             .await?
             .ok_or(ForumError::TopicNotFound(topic_id))?;
-        self.evaluate_category_with_conn(txn, tenant_id, topic.category_id, security, context)
+        self.evaluate_category_with_conn(txn, storage, topic.category_id, security, context)
             .await
     }
 
     pub async fn require_topic_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumModerationAudienceAuthorization> {
         let authorization = self
-            .evaluate_topic_in_tx(txn, tenant_id, topic_id, security, context)
+            .evaluate_topic_in_tx(txn, storage, topic_id, security, context)
             .await?;
         self.require_allowed(authorization)
     }
@@ -116,16 +117,17 @@ impl ForumModerationAudienceAuthorizationService {
     pub async fn require_reply_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         expected_topic_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumModerationAudienceAuthorization> {
         enforce_scope(security, Resource::ForumReplies, Action::Moderate)?;
-        let context = exact_transport_context(tenant_id, security, context)?;
-        let reply = forum_reply::Entity::find_by_id(reply_id)
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        let context = exact_transport_context(storage, security, context)?;
+        let reply = storage
+            .rows::<forum_reply::Entity>()
+            .filter(forum_reply::Column::Id.eq(reply_id))
             .one(txn)
             .await?
             .ok_or(ForumError::ReplyNotFound(reply_id))?;
@@ -134,29 +136,31 @@ impl ForumModerationAudienceAuthorizationService {
                 "Reply belongs to another topic".to_string(),
             ));
         }
-        let topic = forum_topic::Entity::find_by_id(expected_topic_id)
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        let topic = storage
+            .rows::<forum_topic::Entity>()
+            .filter(forum_topic::Column::Id.eq(expected_topic_id))
             .one(txn)
             .await?
             .ok_or(ForumError::TopicNotFound(expected_topic_id))?;
         let authorization = self
-            .evaluate_category_with_conn(txn, tenant_id, topic.category_id, security, context)
+            .evaluate_category_with_conn(txn, storage, topic.category_id, security, context)
             .await?;
         self.require_allowed(authorization)
     }
 
     pub async fn evaluate_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         expected_topic_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumModerationAudienceAuthorization> {
         enforce_scope(security, Resource::ForumReplies, Action::Moderate)?;
-        let context = exact_transport_context(tenant_id, security, context)?;
-        let reply = forum_reply::Entity::find_by_id(reply_id)
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        let context = exact_transport_context(storage, security, context)?;
+        let reply = storage
+            .rows::<forum_reply::Entity>()
+            .filter(forum_reply::Column::Id.eq(reply_id))
             .one(&self.db)
             .await?
             .ok_or(ForumError::ReplyNotFound(reply_id))?;
@@ -165,57 +169,58 @@ impl ForumModerationAudienceAuthorizationService {
                 "Reply belongs to another topic".to_string(),
             ));
         }
-        let topic = forum_topic::Entity::find_by_id(expected_topic_id)
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        let topic = storage
+            .rows::<forum_topic::Entity>()
+            .filter(forum_topic::Column::Id.eq(expected_topic_id))
             .one(&self.db)
             .await?
             .ok_or(ForumError::TopicNotFound(expected_topic_id))?;
-        self.evaluate_category(tenant_id, topic.category_id, security, context)
+        self.evaluate_category(storage, topic.category_id, security, context)
             .await
     }
 
     pub async fn require_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumModerationAudienceAuthorization> {
         let authorization = self
-            .evaluate_topic(tenant_id, topic_id, security, context)
+            .evaluate_topic(storage, topic_id, security, context)
             .await?;
         self.require_allowed(authorization)
     }
 
     pub async fn require_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         expected_topic_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumModerationAudienceAuthorization> {
         let authorization = self
-            .evaluate_reply(tenant_id, reply_id, expected_topic_id, security, context)
+            .evaluate_reply(storage, reply_id, expected_topic_id, security, context)
             .await?;
         self.require_allowed(authorization)
     }
 
     async fn evaluate_category(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumModerationAudienceAuthorization> {
-        self.evaluate_category_with_conn(&self.db, tenant_id, category_id, security, context)
+        self.evaluate_category_with_conn(&self.db, storage, category_id, security, context)
             .await
     }
 
     async fn evaluate_category_with_conn<C>(
         &self,
         db: &C,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
@@ -226,7 +231,7 @@ impl ForumModerationAudienceAuthorizationService {
         let policy = load_category_moderation_audience_policy(
             self.taxonomy_port.as_ref(),
             db,
-            tenant_id,
+            storage,
             category_id,
         )
         .await?;
@@ -235,10 +240,15 @@ impl ForumModerationAudienceAuthorizationService {
         for layer in policy.effective_layers {
             evaluated_layers += 1;
             let facts = self
-                .facts_for_layer(tenant_id, security, context.clone(), &layer.constraints)
+                .facts_resolver
+                .resolve_for_command(storage, context.clone(), security, &layer.constraints)
                 .await?;
-            let decision =
-                ForumAudienceEvaluator::decide(tenant_id, &layer.constraints, security, &facts)?;
+            let decision = ForumAudienceEvaluator::decide(
+                storage.for_adapter(),
+                &layer.constraints,
+                security,
+                &facts,
+            )?;
             last_reason = decision.reason;
             if !decision.allowed {
                 return Ok(ForumModerationAudienceAuthorization {
@@ -271,40 +281,10 @@ impl ForumModerationAudienceAuthorizationService {
         }
         Ok(authorization)
     }
-
-    async fn facts_for_layer(
-        &self,
-        tenant_id: Uuid,
-        security: &SecurityContext,
-        context: Option<PortContext>,
-        constraints: &ForumAudienceConstraints,
-    ) -> ForumResult<ForumAudienceFacts> {
-        if owner_facts_still_required(constraints, security) {
-            let context = context.ok_or_else(|| {
-                ForumError::capability_unavailable(
-                    FORUM_AUDIENCE_FACTS_CAPABILITY,
-                    FORUM_AUDIENCE_FACTS_CAPABILITY_UNAVAILABLE,
-                )
-            })?;
-            return self
-                .facts_resolver
-                .resolve_for_constraints(tenant_id, context, security, constraints)
-                .await;
-        }
-
-        Ok(security
-            .user_id
-            .map(|user_id| ForumAudienceFacts {
-                tenant_id,
-                user_id,
-                ..ForumAudienceFacts::default()
-            })
-            .unwrap_or_default())
-    }
 }
 
-fn exact_transport_context(
-    tenant_id: Uuid,
+pub(super) fn exact_transport_context(
+    storage: StorageScope,
     security: &SecurityContext,
     context: Option<PortContext>,
 ) -> ForumResult<Option<PortContext>> {
@@ -313,7 +293,7 @@ fn exact_transport_context(
     };
 
     // INVARIANT: fail-closed port context verification ensures transport caller tenant matches target tenant.
-    if context.tenant_id != tenant_id.to_string() {
+    if context.tenant_id != storage.for_adapter().to_string() {
         return Err(ForumError::Validation(
             "Forum moderation transport tenant does not match the owner command".to_string(),
         ));
@@ -329,20 +309,6 @@ fn exact_transport_context(
         ));
     }
 
+    crate::audience::validate_create_transport_context(storage, security, Some(&context))?;
     Ok(Some(context))
-}
-
-fn owner_facts_still_required(
-    constraints: &ForumAudienceConstraints,
-    security: &SecurityContext,
-) -> bool {
-    if !constraints.requires_owner_facts() || security.is_public_read() {
-        return false;
-    }
-    let Some(user_id) = security.user_id else {
-        return false;
-    };
-    !(constraints.deny_user_ids.binary_search(&user_id).is_ok()
-        || constraints.allow_user_ids.binary_search(&user_id).is_ok()
-        || constraints.roles_any.contains(&security.role))
 }

@@ -75,6 +75,9 @@ async fn create_category(
     slug: &str,
 ) -> Uuid {
     CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
@@ -104,6 +107,9 @@ async fn create_topic(
     suffix: &str,
 ) -> Uuid {
     TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -180,8 +186,11 @@ async fn topic_reply_create_layer_narrows_categories_and_clears_locally() {
     .await;
 
     ForumCategoryReplyCreateAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category,
             policy_admin.clone(),
             SetForumCategoryReplyCreateAudiencePolicyInput {
@@ -194,10 +203,13 @@ async fn topic_reply_create_layer_narrows_categories_and_clears_locally() {
         .await
         .expect("category reply-create layer should persist");
 
-    let topic_policies = ForumTopicReplyCreateAudiencePolicyService::new(db.clone());
+    let topic_policies = ForumTopicReplyCreateAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ));
     let policy = topic_policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic,
             policy_admin.clone(),
             SetForumTopicReplyCreateAudiencePolicyInput {
@@ -220,9 +232,17 @@ async fn topic_reply_create_layer_narrows_categories_and_clears_locally() {
     );
 
     let authorization =
-        ForumReplyCreateAudienceAuthorizationService::without_facts_provider(db.clone());
+        ForumReplyCreateAudienceAuthorizationService::without_facts_provider(db.clone())
+            .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+                db.clone(),
+            ));
     let topic_denial = authorization
-        .evaluate(tenant_id, topic, &other_admin, None)
+        .evaluate(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic,
+            &other_admin,
+            None,
+        )
         .await
         .expect("topic-local denial should evaluate");
     assert!(!topic_denial.allowed);
@@ -231,7 +251,12 @@ async fn topic_reply_create_layer_narrows_categories_and_clears_locally() {
     assert_eq!(topic_denial.evaluated_layers, 2);
 
     let category_denial = authorization
-        .evaluate(tenant_id, topic, &manager, None)
+        .evaluate(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic,
+            &manager,
+            None,
+        )
         .await
         .expect("category denial should evaluate");
     assert!(!category_denial.allowed);
@@ -240,6 +265,9 @@ async fn topic_reply_create_layer_narrows_categories_and_clears_locally() {
     assert_eq!(category_denial.evaluated_layers, 1);
 
     let replies = ReplyService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     replies
         .create(storage, allowed_admin, topic, reply_input("allowed-admin"))
@@ -267,7 +295,7 @@ async fn topic_reply_create_layer_narrows_categories_and_clears_locally() {
 
     let cleared = topic_policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic,
             policy_admin,
             SetForumTopicReplyCreateAudiencePolicyInput {
@@ -308,8 +336,11 @@ async fn topic_reply_create_policy_is_separate_and_database_bounded() {
     .await;
 
     ForumTopicAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -326,8 +357,11 @@ async fn topic_reply_create_policy_is_separate_and_database_bounded() {
         .map(|index| format!("reply-channel-{index:02}"))
         .collect::<Vec<_>>();
     let reply_policy = ForumTopicReplyCreateAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic,
             admin.clone(),
             SetForumTopicReplyCreateAudiencePolicyInput {
@@ -350,7 +384,14 @@ async fn topic_reply_create_policy_is_separate_and_database_bounded() {
     );
 
     let visibility_policy = ForumTopicAudiencePolicyService::new(db.clone())
-        .get(tenant_id, topic, admin.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic,
+            admin.clone(),
+        )
         .await
         .expect("topic visibility policy should remain readable");
     assert_eq!(

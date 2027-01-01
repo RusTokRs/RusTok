@@ -282,8 +282,7 @@ impl ForumTopicAudienceListService {
             per_page: requested,
         };
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
-        self.visibility
-            .validate_viewer_context(storage.for_adapter(), &viewer)?;
+        self.visibility.validate_viewer_context(storage, &viewer)?;
         let read_model = ForumReadModelService::new(self.db.clone())
             .with_settings_providers(self.settings.clone());
 
@@ -446,7 +445,7 @@ impl ForumTopicAudienceListService {
         for admission in admissions {
             if !self
                 .visibility
-                .exact_read_still_current(storage.for_adapter(), admission, scope, viewer)
+                .exact_read_still_current(storage, admission, scope, viewer)
                 .await?
             {
                 return Err(topic_list_changed());
@@ -480,8 +479,7 @@ impl ForumTopicAudienceListService {
         audience: TopicListAudience<'_>,
     ) -> ForumResult<AdmittedTopicAudiencePage> {
         enforce_scope(&security, Resource::ForumTopics, Action::List)?;
-        self.visibility
-            .validate_viewer_context(storage.for_adapter(), &viewer)?;
+        self.visibility.validate_viewer_context(storage, &viewer)?;
         if !(1..=MAX_FORUM_READ_LIMIT).contains(&filter.per_page) {
             return Err(ForumError::Validation(format!(
                 "Forum topic audience page size must be between 1 and {MAX_FORUM_READ_LIMIT}"
@@ -490,10 +488,7 @@ impl ForumTopicAudienceListService {
         let per_page = filter.per_page as usize;
         if matches!(audience, TopicListAudience::Storefront { .. })
             && !viewer.is_authenticated()
-            && !self
-                .visibility
-                .anonymous_reading_allowed(storage.for_adapter())
-                .await?
+            && !self.visibility.anonymous_reading_allowed(storage).await?
         {
             return Ok(AdmittedTopicAudiencePage {
                 page: ForumTopicAudiencePage {
@@ -556,7 +551,7 @@ impl ForumTopicAudienceListService {
             for topic in candidates.items {
                 let Some(admission) = self
                     .visibility
-                    .admit_exact_read(storage.for_adapter(), topic.id, scope.as_ref(), &viewer)
+                    .admit_exact_read(storage, topic.id, scope.as_ref(), &viewer)
                     .await?
                 else {
                     continue;

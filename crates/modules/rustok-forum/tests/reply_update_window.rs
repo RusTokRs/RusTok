@@ -111,12 +111,21 @@ async fn moderator_cannot_approve_reply_in_archived_topic() {
     assert_eq!(reply_status(&db, pending.id).await, "pending");
 
     ModerationService::new(db.clone(), event_bus(db.clone()))
-        .archive_topic(tenant_id, topic_id, admin.clone())
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await
         .expect("moderator should archive the topic");
 
     let error = ModerationService::new(db.clone(), event_bus(db.clone()))
-        .approve_reply(tenant_id, pending.id, topic_id, admin)
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            pending.id,
+            topic_id,
+            admin,
+        )
         .await
         .expect_err("archived topic must reject reply approval");
     assert!(
@@ -154,12 +163,21 @@ async fn moderator_cannot_mark_solution_in_archived_topic() {
         .expect("unmoderated reply should publish");
 
     ModerationService::new(db.clone(), event_bus(db.clone()))
-        .archive_topic(tenant_id, topic_id, admin.clone())
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await
         .expect("moderator should archive the topic");
 
     let error = ModerationService::new(db.clone(), event_bus(db.clone()))
-        .mark_solution(tenant_id, topic_id, reply.id, admin)
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            reply.id,
+            admin,
+        )
         .await
         .expect_err("archived topic must reject solution assignment");
     assert!(

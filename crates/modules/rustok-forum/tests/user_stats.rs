@@ -156,7 +156,12 @@ async fn user_stats_track_topic_reply_and_solution_lifecycle() {
     assert_eq!(reply_author_stats.solution_count, 0);
 
     moderation_service
-        .mark_solution(tenant_id, topic.id, reply.id, admin.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic.id,
+            reply.id,
+            admin.clone(),
+        )
         .await
         .expect("solution should be marked");
 

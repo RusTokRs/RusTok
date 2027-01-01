@@ -235,7 +235,7 @@ impl ForumTopicMoveService {
             self.taxonomy_port.as_ref(),
             &txn,
             (&txn).into(),
-            storage.for_adapter(),
+            storage,
             &moved_topic,
         )
         .await?;

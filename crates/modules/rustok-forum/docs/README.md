@@ -90,6 +90,53 @@ The existing cursor scope preserves its encoded identity.
 Creation and import supply the partition through platform inserts. Edits
 check the partition in the write and retain their revision and policy checks.
 
+Category audience reads (exact, list, tree and selected category) and
+public discovery (Category, Topic, Reply) now receive the same admitted
+`StorageScope`. The category visibility evaluator passes it into the
+inherited hierarchy and normalized policy reader, including the original
+subscription transaction. The selected Taxonomy/Modules/facts adapters still
+receive the exact portable wire identity; that identity is derived only from
+the admitted binding. Search projection entrypoints derive the binding once
+before the public discovery check and pass it to each candidate. SEO's bulk
+and sitemap discovery checks use the same binding as route descriptors.
+No Tenant language or runtime package has been added.
+
+Topic richer-audience policy get/set, audience admission and the post-read
+recheck use the same admitted `StorageScope`. The inherited hierarchy and
+local normalized selectors are read through one bounded policy loader;
+structural merge recovery reuses the same writer with the source timestamp.
+Category-tree, Topic row and advisory locks retain their original order
+and database identities. Notification/Reactions/Search adapters bind the
+selected request or reference at ingress. The exact read admission itself
+is bound to its original storage identity; a foreign recheck never reaches
+the owner. Topic policy replacement and standalone reconciliation reserve
+the SQLite writer through the platform's transaction helper.
+
+Category Topic-create, Category Reply-create and Topic Reply-create
+policy management and authorization take the admitted storage binding.
+The inherited creation policies share the bounded ancestry resolver and the
+common normalized selector writer; command facts resolve in one owner
+resolver with local deny/allow/role precedence. Foreign category and borrowed
+Topic identities are refused before Taxonomy reads. Reply creation and
+structural split/fork/reply-range move share the ordered reply-create scope
+lock in its defining policy owner. All writes retain the caller transaction
+and the existing database lock identity; the independent creation and
+visibility policy tables remain separate.
+
+Moderation audience policy and authorization use that same admitted storage
+binding and the common bounded category ancestry and selector materializer.
+Exact topic/reply reads carry the binding before reaching the selected
+hierarchy. The shared command facts resolver retains explicit deny/allow and
+role precedence. Native moderation commands bind their writer transaction
+once, retain the category and solution lock order, and preserve scoped
+publication/counter effects. The author solution route retains owned-update
+permission checks and independent moderation policy.
+The transport-facing commands and reporting service carry the original
+admitted storage scope, not a raw installation identity. Reports bind
+reporter and scope before target lookup, preserve the selected hierarchy and
+revision in the read transaction, then call selected Moderation intake only
+after releasing it. Native SSR and GraphQL use the same Taxonomy selection.
+
 Category route reads use the admitted `StorageScope` for Taxonomy's alias
 lookup and Forum's active-category check. GraphQL accepts
 `forumStorefrontCategoryRoute(locale, slug)`. The native and GraphQL

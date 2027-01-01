@@ -165,7 +165,7 @@ pub async fn import_forum_topics(
 
         if topic.is_pinned {
             moderation_service
-                .pin_topic(tenant_id, created_topic.id, security.clone())
+                .pin_topic(storage, created_topic.id, security.clone())
                 .await?;
         }
 
@@ -190,7 +190,7 @@ pub async fn import_forum_topics(
             if reply.is_solution {
                 moderation_service
                     .mark_solution(
-                        tenant_id,
+                        storage,
                         created_topic.id,
                         created_reply.id,
                         security.clone(),

@@ -378,7 +378,7 @@ async fn run_deletion_acl_ordering_proof(db: &DatabaseConnection) -> TestResult<
     let bus = event_bus(db.clone());
     ModerationService::new(db.clone(), bus.clone())
         .hide_reply(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
             fixture.hidden_reply_id,
             fixture.hidden_reply_topic_id,
             admin_security(fixture.admin_id),
@@ -396,7 +396,7 @@ async fn run_deletion_acl_ordering_proof(db: &DatabaseConnection) -> TestResult<
     ForumTopicAudiencePolicyService::new(db.clone())
         .with_event_bus(event_bus(db.clone()))
         .set(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
             fixture.acl_topic_id,
             admin_security(fixture.admin_id),
             SetForumTopicAudiencePolicyInput {
@@ -700,7 +700,12 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
         )));
     }
     ModerationService::new(db.clone(), bus)
-        .approve_reply(tenant_id, reply.id, hidden_reply_topic.id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            hidden_reply_topic.id,
+            admin.clone(),
+        )
         .await?;
 
     Ok(ForumFixture {

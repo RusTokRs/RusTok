@@ -166,6 +166,71 @@ pub(super) async fn insert_users_raw(
     .map_err(ForumError::from)
 }
 
+/// Persist normalized selector rows using the admitted partition and the fixed
+/// owner scope. Policy rows are inserted by the defining owner before selectors.
+pub(super) async fn insert_audience_selectors_in_tx<S: super::audience_policy::AudienceScope>(
+    txn: &DatabaseTransaction,
+    storage: rustok_api::StorageScope,
+    subject_id: Uuid,
+    subject_column: &'static str,
+    constraints: &ForumAudienceConstraints,
+) -> ForumResult<()> {
+    let key = storage.for_adapter();
+    let prefix = S::TABLE_PREFIX;
+    let roles = constraints
+        .roles_any
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    insert_roles_raw(
+        txn,
+        &format!("{prefix}_roles"),
+        key,
+        subject_id,
+        subject_column,
+        &roles,
+    )
+    .await?;
+    insert_channels_raw(
+        txn,
+        &format!("{prefix}_channels"),
+        key,
+        subject_id,
+        subject_column,
+        &constraints.channel_members_any,
+    )
+    .await?;
+    insert_groups_raw(
+        txn,
+        &format!("{prefix}_groups"),
+        key,
+        subject_id,
+        subject_column,
+        &constraints.group_members_any,
+    )
+    .await?;
+    insert_users_raw(
+        txn,
+        &format!("{prefix}_users"),
+        key,
+        subject_id,
+        subject_column,
+        &constraints.allow_user_ids,
+        "allow",
+    )
+    .await?;
+    insert_users_raw(
+        txn,
+        &format!("{prefix}_users"),
+        key,
+        subject_id,
+        subject_column,
+        &constraints.deny_user_ids,
+        "deny",
+    )
+    .await
+}
+
 /// Reads normalized constraints only from the Forum-owned tables of one audience scope.
 pub(super) async fn load_audience_layers_raw<C: ConnectionTrait>(
     db: &C,

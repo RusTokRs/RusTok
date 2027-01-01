@@ -73,11 +73,11 @@ for (const marker of [
 }
 
 const selectedRead = owner.slice(owner.indexOf("async fn get_visible(")).replace(/\s+/g, " ");
-const initialAdmission = ".admit_exact_read(storage.for_adapter(), topic_id, Some(&scope), viewer)";
+const initialAdmission = ".admit_exact_read(storage, topic_id, Some(&scope), viewer)";
 const hydration = ".get_with_canonical_resolution_and_locale_fallback(";
 requireOrder(
   selectedRead,
-  ".validate_viewer_context(storage.for_adapter(), viewer)",
+  ".validate_viewer_context(storage, viewer)",
   initialAdmission,
   "viewer context must validate before exact visibility evaluation",
 );
@@ -89,7 +89,7 @@ requireOrder(
 );
 requireOrder(
   selectedRead,
-  "resolution.canonical_topic_id, Some(&scope), viewer,",
+  "resolution.canonical_topic_id, Some(&scope), viewer)",
   hydration,
   "canonical targets must be admitted before hydration",
 );
@@ -105,24 +105,30 @@ const snapshotEnd = visibility.indexOf("pub(crate) async fn is_topic_owner_visib
 const snapshot = visibility.slice(snapshotStart, snapshotEnd).replace(/\s+/g, " ");
 requireText(
   snapshot,
-  "if scope.is_some() && !viewer.is_authenticated() && !self.settings.anonymous_reading_allowed(tenant_id).await?",
+  "if scope.is_some() && !viewer.is_authenticated() && !self .settings .anonymous_reading_allowed(storage.for_adapter()) .await?",
   "only anonymous storefront snapshots are subject to the tenant's anonymous policy",
 );
 requireText(
   visibility.slice(visibility.indexOf("pub(super) async fn exact_read_still_current("), snapshotStart),
-  ".exact_read_snapshot(tenant_id, admission.topic_id, scope, viewer)",
+  ".exact_read_snapshot(storage, admission.topic_id, scope, viewer)",
   "the post-hydration recheck must sample the same readership setting",
 );
 requireOrder(
+  visibility.slice(visibility.indexOf("pub(super) async fn exact_read_still_current("), snapshotStart),
+  "if admission.storage != storage",
+  ".exact_read_snapshot(storage, admission.topic_id, scope, viewer)",
+  "foreign scope must be refused before rereading the selected topic",
+);
+requireOrder(
   snapshot,
-  "self.validate_viewer_context(tenant_id, viewer)",
-  "self.settings.anonymous_reading_allowed(tenant_id).await?",
+  "self.validate_viewer_context(storage, viewer)",
+  "self .settings .anonymous_reading_allowed(storage.for_adapter()) .await?",
   "the viewer must be validated before applying the tenant's anonymous policy",
 );
 requireOrder(
   snapshot,
-  "self.settings.anonymous_reading_allowed(tenant_id).await?",
-  "find_topic(&self.db, tenant_id, topic_id)",
+  "self .settings .anonymous_reading_allowed(storage.for_adapter()) .await?",
+  "find_topic(&self.db, storage, topic_id)",
   "the anonymous settings gate must run before any topic storage query",
 );
 for (const marker of [

@@ -1,6 +1,6 @@
+use rustok_api::{StorageScope, bound_table::PARTITION};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, EntityTrait, QueryFilter,
-    Statement,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, QueryFilter, Statement,
 };
 use uuid::Uuid;
 
@@ -10,10 +10,10 @@ use crate::state_machine::TopicStatus;
 
 pub(crate) async fn lock_active_topic_audience_write_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<forum_topic::Model> {
-    let mut topics = lock_topic_rows_for_audience_in_tx(txn, tenant_id, &[topic_id]).await?;
+    let mut topics = lock_topic_rows_for_audience_in_tx(txn, storage, &[topic_id]).await?;
     let topic = topics.pop().ok_or(ForumError::TopicNotFound(topic_id))?;
     if topic.status == TopicStatus::Archived {
         return Err(ForumError::Validation(
@@ -25,7 +25,7 @@ pub(crate) async fn lock_active_topic_audience_write_in_tx(
 
 pub(crate) async fn lock_topic_rows_for_audience_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_ids: &[Uuid],
 ) -> ForumResult<Vec<forum_topic::Model>> {
     let mut ids = topic_ids.to_vec();
@@ -36,13 +36,17 @@ pub(crate) async fn lock_topic_rows_for_audience_in_tx(
         let statement = match txn.get_database_backend() {
             DatabaseBackend::Postgres => Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "SELECT id FROM forum_topics WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR SHARE",
-                vec![tenant_id.into(), (*topic_id).into()],
+                format!(
+                    "SELECT id FROM forum_topics WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL FOR SHARE"
+                ),
+                vec![storage.for_adapter().into(), (*topic_id).into()],
             ),
             DatabaseBackend::Sqlite => Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                "SELECT id FROM forum_topics WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
-                vec![tenant_id.into(), (*topic_id).into()],
+                format!(
+                    "SELECT id FROM forum_topics WHERE {PARTITION} = ? AND id = ? AND deleted_at IS NULL"
+                ),
+                vec![storage.for_adapter().into(), (*topic_id).into()],
             ),
             backend => {
                 return Err(ForumError::Validation(format!(
@@ -58,8 +62,8 @@ pub(crate) async fn lock_topic_rows_for_audience_in_tx(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let topics = forum_topic::Entity::find()
-        .filter(forum_topic::Column::TenantId.eq(tenant_id))
+    let topics = storage
+        .rows::<forum_topic::Entity>()
         .filter(forum_topic::Column::Id.is_in(ids.clone()))
         .all(txn)
         .await?;
@@ -84,7 +88,7 @@ pub(crate) async fn lock_topic_rows_for_audience_in_tx(
 
 pub(crate) async fn lock_topic_audience_scopes_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_ids: &[Uuid],
 ) -> ForumResult<()> {
     let mut ids = topic_ids.to_vec();
@@ -97,7 +101,7 @@ pub(crate) async fn lock_topic_audience_scopes_in_tx(
                 txn.execute_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
                     "SELECT pg_advisory_xact_lock(hashtextextended($1, 5))",
-                    vec![format!("{tenant_id}:{topic_id}").into()],
+                    vec![format!("{}:{topic_id}", storage.for_adapter()).into()],
                 ))
                 .await?;
             }

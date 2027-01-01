@@ -1,12 +1,12 @@
 use chrono::Utc;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryFilter, QueryOrder, Statement, TransactionTrait,
+    EntityTrait, QueryFilter, QueryOrder, Statement,
 };
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::PortContext;
+use rustok_api::{PortContext, StorageScope};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
@@ -67,14 +67,14 @@ impl ModerationService {
 
     /// Storefront hint only; the transaction always re-checks ownership and access.
     pub fn can_manage_solution_as_author(
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic: &crate::TopicResponse,
         auth: Option<&rustok_api::AuthContext>,
     ) -> bool {
         !topic.is_deleted
             && topic.status != TopicStatus::Archived.as_str()
             && auth.is_some_and(|auth| {
-                auth.tenant_id == tenant_id
+                storage.matches_actor(auth)
                     && auth.is_human_user_principal()
                     && Some(auth.user_id) == topic.author_id
                     && enforce_solution_author_scope(
@@ -91,70 +91,70 @@ impl ModerationService {
     #[instrument(skip(self, security))]
     pub async fn pin_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.set_topic_pinned(tenant_id, topic_id, security, None, true)
+        self.set_topic_pinned(storage, topic_id, security, None, true)
             .await
     }
 
     #[instrument(skip(self, security, context))]
     pub async fn pin_topic_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
-        self.set_topic_pinned(tenant_id, topic_id, security, Some(context), true)
+        self.set_topic_pinned(storage, topic_id, security, Some(context), true)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn unpin_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.set_topic_pinned(tenant_id, topic_id, security, None, false)
+        self.set_topic_pinned(storage, topic_id, security, None, false)
             .await
     }
 
     #[instrument(skip(self, security, context))]
     pub async fn unpin_topic_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
-        self.set_topic_pinned(tenant_id, topic_id, security, Some(context), false)
+        self.set_topic_pinned(storage, topic_id, security, Some(context), false)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn close_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.moderate_topic_status(tenant_id, topic_id, security, None, TopicStatus::Closed)
+        self.moderate_topic_status(storage, topic_id, security, None, TopicStatus::Closed)
             .await
     }
 
     #[instrument(skip(self, security, context))]
     pub async fn close_topic_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
         self.moderate_topic_status(
-            tenant_id,
+            storage,
             topic_id,
             security,
             Some(context),
@@ -166,24 +166,24 @@ impl ModerationService {
     #[instrument(skip(self, security))]
     pub async fn reopen_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.moderate_topic_status(tenant_id, topic_id, security, None, TopicStatus::Open)
+        self.moderate_topic_status(storage, topic_id, security, None, TopicStatus::Open)
             .await
     }
 
     #[instrument(skip(self, security, context))]
     pub async fn reopen_topic_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
         self.moderate_topic_status(
-            tenant_id,
+            storage,
             topic_id,
             security,
             Some(context),
@@ -195,24 +195,24 @@ impl ModerationService {
     #[instrument(skip(self, security))]
     pub async fn archive_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.moderate_topic_status(tenant_id, topic_id, security, None, TopicStatus::Archived)
+        self.moderate_topic_status(storage, topic_id, security, None, TopicStatus::Archived)
             .await
     }
 
     #[instrument(skip(self, security, context))]
     pub async fn archive_topic_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
         self.moderate_topic_status(
-            tenant_id,
+            storage,
             topic_id,
             security,
             Some(context),
@@ -223,26 +223,21 @@ impl ModerationService {
 
     async fn set_topic_pinned(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: Option<PortContext>,
         pinned: bool,
     ) -> ForumResult<()> {
-        let txn = self.db.begin().await?;
+        let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
         // Audience is re-evaluated inside the write transaction under the
         // category-tree lock: a policy change committed between a
         // pre-transaction check and this write must not slip through.
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         self.audience
-            .require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)
+            .require_topic_in_tx(&txn, storage, topic_id, &security, context)
             .await?;
-        let topic = TopicService::find_topic_for_update_in_tx(
-            &txn,
-            super::storage_scope(tenant_id)?,
-            topic_id,
-        )
-        .await?;
+        let topic = TopicService::find_topic_for_update_in_tx(&txn, storage, topic_id).await?;
         match topic.status {
             TopicStatus::Archived => return Err(ForumError::TopicArchived),
             TopicStatus::Pending => return Err(ForumError::TopicAwaitingModeration),
@@ -254,17 +249,11 @@ impl ModerationService {
             txn.commit().await?;
             return Ok(());
         }
-        TopicService::set_pinned_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            topic_id,
-            pinned,
-        )
-        .await?;
+        TopicService::set_pinned_in_tx(&txn, storage, topic_id, pinned).await?;
         self.event_bus
             .publish_in_tx(
                 &txn,
-                tenant_id,
+                storage.for_adapter(),
                 security.user_id,
                 DomainEvent::ForumTopicPinned {
                     topic_id,
@@ -276,7 +265,7 @@ impl ModerationService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
             topic_id,
         )
@@ -287,39 +276,34 @@ impl ModerationService {
 
     async fn moderate_topic_status(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: Option<PortContext>,
         target: TopicStatus,
     ) -> ForumResult<()> {
-        self.update_topic_status(tenant_id, topic_id, security, context, target)
+        self.update_topic_status(storage, topic_id, security, context, target)
             .await
     }
 
     async fn update_topic_status(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: Option<PortContext>,
         target: TopicStatus,
     ) -> ForumResult<()> {
-        let txn = self.db.begin().await?;
+        let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
         // Match create/delete lock order: category scope precedes topic row.
         // Archiving changes both category counts and all thread author stats.
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         // Audience is evaluated inside the write transaction (see
         // `set_topic_pinned` for the rationale).
         self.audience
-            .require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)
+            .require_topic_in_tx(&txn, storage, topic_id, &security, context)
             .await?;
-        let topic = TopicService::find_topic_for_update_in_tx(
-            &txn,
-            super::storage_scope(tenant_id)?,
-            topic_id,
-        )
-        .await?;
+        let topic = TopicService::find_topic_for_update_in_tx(&txn, storage, topic_id).await?;
         let current = topic.status;
         current.validate_transition(&target)?;
 
@@ -329,13 +313,7 @@ impl ModerationService {
         // distinguishes a rejected pending topic from a previously published
         // archived topic, so only the first-ever public appearance notifies.
         let first_publication = target == TopicStatus::Open
-            && !was_published_before_in_tx(
-                &txn,
-                super::storage_scope(tenant_id)?,
-                "topic",
-                topic_id,
-            )
-            .await?;
+            && !was_published_before_in_tx(&txn, storage, "topic", topic_id).await?;
         let restores_counted_topic =
             current == TopicStatus::Archived && target == TopicStatus::Open;
         let archives_counted_topic =
@@ -344,13 +322,7 @@ impl ModerationService {
         let old_status = current.to_string();
         let new_status = target.to_string();
 
-        TopicService::set_status_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            topic_id,
-            target,
-        )
-        .await?;
+        TopicService::set_status_in_tx(&txn, storage, topic_id, target).await?;
         if archives_counted_topic || restores_counted_topic {
             // Topic.reply_count counts approved replies even while archived.
             // Category.reply_count and user statistics only count replies in
@@ -361,7 +333,7 @@ impl ModerationService {
             })?;
             CategoryService::adjust_counters_in_tx(
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 topic.category_id,
                 sign,
                 reply_delta,
@@ -369,7 +341,7 @@ impl ModerationService {
             .await?;
             UserStatsService::reconcile_topic_thread_user_stats_in_tx(
                 &txn,
-                tenant_id,
+                storage.for_adapter(),
                 topic_id,
                 topic.author_id,
                 None,
@@ -379,7 +351,7 @@ impl ModerationService {
         self.event_bus
             .publish_in_tx(
                 &txn,
-                tenant_id,
+                storage.for_adapter(),
                 security.user_id,
                 DomainEvent::ForumTopicStatusChanged {
                     topic_id,
@@ -395,7 +367,7 @@ impl ModerationService {
             // The primary translation was created with the topic and provides
             // the same locale as direct publication.
             let locale = forum_topic_translation::Entity::find()
-                .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+                .filter(storage.predicate::<forum_topic_translation::Entity>())
                 .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
                 .order_by_asc(forum_topic_translation::Column::CreatedAt)
                 .one(&txn)
@@ -405,7 +377,7 @@ impl ModerationService {
             self.event_bus
                 .publish_in_tx(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     topic.author_id,
                     DomainEvent::ForumTopicCreated {
                         topic_id,
@@ -420,7 +392,7 @@ impl ModerationService {
             publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security.user_id,
                 topic.category_id,
             )
@@ -429,7 +401,7 @@ impl ModerationService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
             topic_id,
         )
@@ -441,13 +413,13 @@ impl ModerationService {
     #[instrument(skip(self, security))]
     pub async fn approve_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
         self.moderate_reply_status(
-            tenant_id,
+            storage,
             reply_id,
             topic_id,
             security,
@@ -460,14 +432,14 @@ impl ModerationService {
     #[instrument(skip(self, security, context))]
     pub async fn approve_reply_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
         self.moderate_reply_status(
-            tenant_id,
+            storage,
             reply_id,
             topic_id,
             security,
@@ -480,13 +452,13 @@ impl ModerationService {
     #[instrument(skip(self, security))]
     pub async fn reject_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
         self.moderate_reply_status(
-            tenant_id,
+            storage,
             reply_id,
             topic_id,
             security,
@@ -499,14 +471,14 @@ impl ModerationService {
     #[instrument(skip(self, security, context))]
     pub async fn reject_reply_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
         self.moderate_reply_status(
-            tenant_id,
+            storage,
             reply_id,
             topic_id,
             security,
@@ -519,13 +491,13 @@ impl ModerationService {
     #[instrument(skip(self, security))]
     pub async fn hide_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
         self.moderate_reply_status(
-            tenant_id,
+            storage,
             reply_id,
             topic_id,
             security,
@@ -538,14 +510,14 @@ impl ModerationService {
     #[instrument(skip(self, security, context))]
     pub async fn hide_reply_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
         self.moderate_reply_status(
-            tenant_id,
+            storage,
             reply_id,
             topic_id,
             security,
@@ -558,59 +530,59 @@ impl ModerationService {
     #[instrument(skip(self, security))]
     pub async fn lock_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.set_topic_locked(tenant_id, topic_id, security, None, true)
+        self.set_topic_locked(storage, topic_id, security, None, true)
             .await
     }
 
     #[instrument(skip(self, security, context))]
     pub async fn lock_topic_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
-        self.set_topic_locked(tenant_id, topic_id, security, Some(context), true)
+        self.set_topic_locked(storage, topic_id, security, Some(context), true)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn unlock_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.set_topic_locked(tenant_id, topic_id, security, None, false)
+        self.set_topic_locked(storage, topic_id, security, None, false)
             .await
     }
 
     #[instrument(skip(self, security, context))]
     pub async fn unlock_topic_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
-        self.set_topic_locked(tenant_id, topic_id, security, Some(context), false)
+        self.set_topic_locked(storage, topic_id, security, Some(context), false)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn mark_solution(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         reply_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
         self.mark_solution_with_optional_audience_context(
-            tenant_id, topic_id, reply_id, security, None,
+            storage, topic_id, reply_id, security, None,
         )
         .await
     }
@@ -618,14 +590,14 @@ impl ModerationService {
     #[instrument(skip(self, security, context))]
     pub async fn mark_solution_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         reply_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
         self.mark_solution_with_optional_audience_context(
-            tenant_id,
+            storage,
             topic_id,
             reply_id,
             security,
@@ -637,27 +609,25 @@ impl ModerationService {
     #[instrument(skip(self, security))]
     pub async fn clear_solution(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.clear_solution_with_optional_audience_context(
-            tenant_id, topic_id, security, None, None,
-        )
-        .await
-        .map(|_| ())
+        self.clear_solution_with_optional_audience_context(storage, topic_id, security, None, None)
+            .await
+            .map(|_| ())
     }
 
     #[instrument(skip(self, security, context))]
     pub async fn clear_solution_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
         self.clear_solution_with_optional_audience_context(
-            tenant_id,
+            storage,
             topic_id,
             security,
             Some(context),
@@ -671,14 +641,14 @@ impl ModerationService {
     #[instrument(skip(self, security, context))]
     pub async fn clear_solution_if_current_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         expected_reply_id: Uuid,
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<bool> {
         self.clear_solution_with_optional_audience_context(
-            tenant_id,
+            storage,
             topic_id,
             security,
             Some(context),
@@ -689,38 +659,33 @@ impl ModerationService {
 
     async fn moderate_reply_status(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         topic_id: Uuid,
         security: SecurityContext,
         context: Option<PortContext>,
         target: ReplyStatus,
     ) -> ForumResult<()> {
-        self.update_reply_status(tenant_id, reply_id, topic_id, security, context, target)
+        self.update_reply_status(storage, reply_id, topic_id, security, context, target)
             .await
     }
 
     async fn set_topic_locked(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: Option<PortContext>,
         locked: bool,
     ) -> ForumResult<()> {
-        let txn = self.db.begin().await?;
+        let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
         // Audience is evaluated inside the write transaction (see
         // `set_topic_pinned` for the rationale).
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         self.audience
-            .require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)
+            .require_topic_in_tx(&txn, storage, topic_id, &security, context)
             .await?;
-        let topic = TopicService::find_topic_for_update_in_tx(
-            &txn,
-            super::storage_scope(tenant_id)?,
-            topic_id,
-        )
-        .await?;
+        let topic = TopicService::find_topic_for_update_in_tx(&txn, storage, topic_id).await?;
         match topic.status {
             TopicStatus::Archived => return Err(ForumError::TopicArchived),
             TopicStatus::Pending => return Err(ForumError::TopicAwaitingModeration),
@@ -730,17 +695,11 @@ impl ModerationService {
             txn.commit().await?;
             return Ok(());
         }
-        TopicService::set_locked_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            topic_id,
-            locked,
-        )
-        .await?;
+        TopicService::set_locked_in_tx(&txn, storage, topic_id, locked).await?;
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
             topic_id,
         )
@@ -751,26 +710,24 @@ impl ModerationService {
 
     async fn mark_solution_with_optional_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         reply_id: Uuid,
         security: SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<()> {
-        let storage = super::storage_scope(tenant_id)?;
+        let context = super::moderation_audience_authorization::exact_transport_context(
+            storage, &security, context,
+        )?;
         let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
         // Match the moderation lock order: the category tree precedes the
         // topic row and the solution scopes. Audience is evaluated inside
         // this transaction (see `set_topic_pinned`), so an audience change
         // committed between a pre-transaction check and this write cannot
         // slip through.
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let locked_topic = TopicService::find_topic_for_update_in_tx(
-            &txn,
-            super::storage_scope(tenant_id)?,
-            topic_id,
-        )
-        .await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        let locked_topic =
+            TopicService::find_topic_for_update_in_tx(&txn, storage, topic_id).await?;
         if is_exact_topic_author(&security, locked_topic.author_id) {
             // The author path is an owned update, not an identity-only
             // bypass: a user whose forum role was revoked must not keep
@@ -778,7 +735,7 @@ impl ModerationService {
             enforce_solution_author_scope(&security, locked_topic.author_id)?;
         } else {
             self.audience
-                .require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)
+                .require_topic_in_tx(&txn, storage, topic_id, &security, context)
                 .await?;
         }
         if locked_topic.status == TopicStatus::Archived {
@@ -846,13 +803,18 @@ impl ModerationService {
         if previous_solution_author_id != reply.author_id {
             UserStatsService::adjust_solution_count_in_tx(
                 &txn,
-                tenant_id,
+                storage.for_adapter(),
                 previous_solution_author_id,
                 -1,
             )
             .await?;
-            UserStatsService::adjust_solution_count_in_tx(&txn, tenant_id, reply.author_id, 1)
-                .await?;
+            UserStatsService::adjust_solution_count_in_tx(
+                &txn,
+                storage.for_adapter(),
+                reply.author_id,
+                1,
+            )
+            .await?;
         }
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
@@ -868,26 +830,24 @@ impl ModerationService {
 
     async fn clear_solution_with_optional_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: Option<PortContext>,
         expected_reply_id: Option<Uuid>,
     ) -> ForumResult<bool> {
-        let storage = super::storage_scope(tenant_id)?;
+        let context = super::moderation_audience_authorization::exact_transport_context(
+            storage, &security, context,
+        )?;
         let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
         // Match the moderation lock order: the category tree precedes the
         // topic row and the solution scopes. Audience is evaluated inside
         // this transaction (see `set_topic_pinned`), so an audience change
         // committed between a pre-transaction check and this write cannot
         // slip through.
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let locked_topic = TopicService::find_topic_for_update_in_tx(
-            &txn,
-            super::storage_scope(tenant_id)?,
-            topic_id,
-        )
-        .await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        let locked_topic =
+            TopicService::find_topic_for_update_in_tx(&txn, storage, topic_id).await?;
         if is_exact_topic_author(&security, locked_topic.author_id) {
             // The author path is an owned update, not an identity-only
             // bypass: a user whose forum role was revoked must not keep
@@ -895,7 +855,7 @@ impl ModerationService {
             enforce_solution_author_scope(&security, locked_topic.author_id)?;
         } else {
             self.audience
-                .require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)
+                .require_topic_in_tx(&txn, storage, topic_id, &security, context)
                 .await?;
         }
         if locked_topic.status == TopicStatus::Archived {
@@ -929,8 +889,13 @@ impl ModerationService {
                 "Accepted solution changed during removal".into(),
             ));
         }
-        UserStatsService::adjust_solution_count_in_tx(&txn, tenant_id, solution_author_id, -1)
-            .await?;
+        UserStatsService::adjust_solution_count_in_tx(
+            &txn,
+            storage.for_adapter(),
+            solution_author_id,
+            -1,
+        )
+        .await?;
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
@@ -945,34 +910,24 @@ impl ModerationService {
 
     async fn update_reply_status(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         topic_id: Uuid,
         security: SecurityContext,
         context: Option<PortContext>,
         target: ReplyStatus,
     ) -> ForumResult<()> {
-        let txn = self.db.begin().await?;
+        let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?;
         // Topic archive and reply moderation both adjust category counters.
         // Acquire the tenant category lock before the topic row in both paths.
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         // Audience is evaluated inside the write transaction (see
         // `set_topic_pinned` for the rationale).
         self.audience
-            .require_reply_in_tx(&txn, tenant_id, reply_id, topic_id, &security, context)
+            .require_reply_in_tx(&txn, storage, reply_id, topic_id, &security, context)
             .await?;
-        let topic = TopicService::find_topic_for_update_in_tx(
-            &txn,
-            super::storage_scope(tenant_id)?,
-            topic_id,
-        )
-        .await?;
-        lock_topic_solution_scopes_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            &[topic_id],
-        )
-        .await?;
+        let topic = TopicService::find_topic_for_update_in_tx(&txn, storage, topic_id).await?;
+        lock_topic_solution_scopes_in_tx(&txn, storage, &[topic_id]).await?;
         if topic.status == TopicStatus::Archived {
             // An archived topic (including a soft-deleted thread) is terminal:
             // status changes of its replies would move reply counters for
@@ -986,12 +941,7 @@ impl ModerationService {
         if topic.status == TopicStatus::Pending && target == ReplyStatus::Approved {
             return Err(ForumError::TopicAwaitingModeration);
         }
-        let reply = ReplyService::find_reply_for_update_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            reply_id,
-        )
-        .await?;
+        let reply = ReplyService::find_reply_for_update_in_tx(&txn, storage, reply_id).await?;
         if reply.topic_id != topic_id {
             return Err(ForumError::Validation(
                 "Reply belongs to another topic".to_string(),
@@ -1006,24 +956,12 @@ impl ModerationService {
         // A Rejected or Hidden reply may have been public previously. Read
         // the canonical append-only journal before updating the row (and
         // before its status-change trigger records the new Approved state).
-        let first_public_appearance = became_public
-            && !was_published_before_in_tx(
-                &txn,
-                super::storage_scope(tenant_id)?,
-                "reply",
-                reply_id,
-            )
-            .await?;
+        let first_public_appearance =
+            became_public && !was_published_before_in_tx(&txn, storage, "reply", reply_id).await?;
         let old_status = current.to_string();
         let new_status = target.to_string();
 
-        ReplyService::set_status_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            reply_id,
-            target,
-        )
-        .await?;
+        ReplyService::set_status_in_tx(&txn, storage, reply_id, target).await?;
 
         if became_public {
             // First (or renewed) public appearance subscribes the author as a
@@ -1031,7 +969,7 @@ impl ModerationService {
             // cleared (`Normal`) or muted subscription survives re-approval.
             crate::services::subscription::auto_subscribe::auto_subscribe_reply_participant_in_tx(
                 &txn,
-                super::storage_scope(tenant_id)?,
+                storage,
                 topic_id,
                 reply.author_id,
             )
@@ -1042,7 +980,7 @@ impl ModerationService {
             Some(
                 super::reply_publication::apply_publication_change_in_tx(
                     &txn,
-                    crate::services::storage_scope(tenant_id)?,
+                    storage,
                     &reply,
                     became_public,
                 )
@@ -1055,7 +993,7 @@ impl ModerationService {
         self.event_bus
             .publish_in_tx(
                 &txn,
-                tenant_id,
+                storage.for_adapter(),
                 security.user_id,
                 DomainEvent::ForumReplyStatusChanged {
                     reply_id,
@@ -1071,7 +1009,7 @@ impl ModerationService {
             super::reply_publication::publish_topic_replied_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 topic_id,
                 reply_id,
             )
@@ -1081,7 +1019,7 @@ impl ModerationService {
             publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security.user_id,
                 category_id,
             )
@@ -1091,7 +1029,7 @@ impl ModerationService {
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security.user_id,
                 topic_id,
             )

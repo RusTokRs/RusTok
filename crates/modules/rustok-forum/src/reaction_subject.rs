@@ -154,7 +154,7 @@ impl ForumReactionSubjectProvider {
         if !self
             .visibility_service()
             .is_topic_visible(
-                subject.tenant_id(),
+                crate::services::storage_scope(subject.tenant_id()).map_err(map_forum_error)?,
                 subject.subject_id(),
                 context.channel.as_deref(),
                 &viewer,
@@ -208,7 +208,7 @@ impl ForumReactionSubjectProvider {
         if !self
             .visibility_service()
             .is_topic_visible(
-                subject.tenant_id(),
+                crate::services::storage_scope(subject.tenant_id()).map_err(map_forum_error)?,
                 initial_reply.topic_id,
                 context.channel.as_deref(),
                 &viewer,

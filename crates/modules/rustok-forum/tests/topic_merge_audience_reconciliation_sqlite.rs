@@ -15,8 +15,8 @@ use rustok_forum::{
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, QueryResult,
-    Statement,
+    ActiveValue::Set, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
+    QueryResult, Statement, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use serde_json::Value as JsonValue;
@@ -54,14 +54,11 @@ async fn setup_before_forum_21g() -> TestResult<(
     for migration in TaxonomyModule.migrations() {
         migration.up(&schema).await?;
     }
+    flex::cache_generation::create_field_definition_cache_generation_table(&schema).await?;
     let mut forum_migrations = ForumModule.migrations();
     let index_21g = forum_migrations
         .iter()
-        .position(|m| {
-            m.name().contains("000015")
-                || m.name()
-                    .contains("add_forum_topic_merge_audience_reconciliations")
-        })
+        .position(|m| m.name() == "m20260803_000015_add_forum_topic_merge_audience_reconciliations")
         .ok_or("FORUM-21G migration missing from Forum registry")?;
     let forum_21g_migration = forum_migrations.remove(index_21g);
     for migration in forum_migrations {
@@ -166,6 +163,87 @@ fn source_constraints(
     }
 }
 
+/// Seed only the exact persisted pre-21G inputs of the current repair owner.
+/// Running today's full merge against a deliberately pre-21G schema would
+/// incorrectly require its modern follow-up tables and execute reconciliation
+/// before the test can exercise it. No production fallback is installed.
+async fn seed_historical_merge_receipt(
+    db: &DatabaseConnection,
+    storage: rustok_api::StorageScope,
+    operation_id: Uuid,
+    source_topic_id: Uuid,
+    target_topic_id: Uuid,
+    category_id: Uuid,
+    actor_id: Uuid,
+    reason: &str,
+) -> TestResult<()> {
+    use rustok_forum::entities::{forum_domain_event, forum_topic_merge_operation};
+    let txn = db.begin().await?;
+    let now = chrono::Utc::now();
+    let result = txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE forum_topics SET status = 'archived', is_locked = TRUE, reply_count = 0, last_reply_at = NULL, updated_at = ? WHERE tenant_id = ? AND id = ?",
+        [now.into(), storage.for_adapter().into(), source_topic_id.into()],
+    )).await?;
+    assert_eq!(result.rows_affected(), 1);
+    let result = txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE forum_categories SET topic_count = topic_count - 1 WHERE tenant_id = ? AND id = ? AND topic_count > 0",
+        [storage.for_adapter().into(), category_id.into()],
+    )).await?;
+    assert_eq!(result.rows_affected(), 1);
+    let result = txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE forum_user_stats SET topic_count = topic_count - 1 WHERE tenant_id = ? AND user_id = ? AND topic_count > 0",
+        [storage.for_adapter().into(), actor_id.into()],
+    )).await?;
+    assert_eq!(result.rows_affected(), 1);
+    storage
+        .insert_generated_on::<forum_domain_event::Entity>(
+            &txn,
+            forum_domain_event::ActiveModel {
+                event_id: Set(operation_id),
+                aggregate_type: Set("forum_topic".into()),
+                aggregate_id: Set(target_topic_id),
+                event_type: Set("forum.topic.merged".into()),
+                schema_version: Set(1),
+                actor_id: Set(Some(actor_id)),
+                payload: Set(serde_json::json!({
+                    "operation_id": operation_id, "source_topic_id": source_topic_id,
+                    "target_topic_id": target_topic_id, "category_id": category_id,
+                    "moved_reply_count": 0, "moved_published_reply_count": 0,
+                    "resulting_published_reply_count": 0, "position_offset": 0,
+                    "reason": reason,
+                })),
+                created_at: Set(now.into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+    storage
+        .insert_legacy_on::<forum_topic_merge_operation::Entity>(
+            &txn,
+            forum_topic_merge_operation::ActiveModel {
+                operation_id: Set(operation_id),
+                source_topic_id: Set(source_topic_id),
+                target_topic_id: Set(target_topic_id),
+                category_id: Set(category_id),
+                actor_id: Set(actor_id),
+                reason: Set(reason.into()),
+                moved_reply_count: Set(0),
+                moved_published_reply_count: Set(0),
+                resulting_published_reply_count: Set(0),
+                position_offset: Set(0),
+                event_id: Set(operation_id),
+                merged_at: Set(now.into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+    txn.commit().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn historical_merge_audience_reconciliation_moves_source_only_layer_and_is_idempotent()
 -> TestResult<()> {
@@ -202,7 +280,7 @@ async fn historical_merge_audience_reconciliation_moves_source_only_layer_and_is
         source_constraints(allow_user_id, deny_user_id, Uuid::new_v4()).normalize()?;
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             source_topic_id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -215,26 +293,22 @@ async fn historical_merge_audience_reconciliation_moves_source_only_layer_and_is
         .ok_or("source audience policy timestamp missing")?;
 
     let merge_operation_id = Uuid::new_v4();
-    ForumTopicMergeService::new(
-        db.clone(),
-        event_bus.clone(),
+    seed_historical_merge_receipt(
+        &db,
         rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
-    )
-    .merge_topic(
+        merge_operation_id,
+        source_topic_id,
         target_topic_id,
-        admin.clone(),
-        MergeForumTopicInput {
-            operation_id: merge_operation_id,
-            source_topic_id,
-            reason: "Create a pre-FORUM-21G historical merge receipt".to_string(),
-        },
+        category_id,
+        actor_id,
+        "Create a pre-FORUM-21G historical merge receipt",
     )
     .await?;
     apply_forum_21g(&db, forum_21g_migration).await?;
 
     let stale_owner_write = ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             source_topic_id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -253,7 +327,12 @@ async fn historical_merge_audience_reconciliation_moves_source_only_layer_and_is
     };
     let service = ForumTopicMergeAudienceReconciliationService::new(db.clone(), event_bus.clone());
     let reconciled = service
-        .reconcile_merge_audience(tenant_id, merge_operation_id, admin.clone(), input.clone())
+        .reconcile_merge_audience(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            merge_operation_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
 
     assert_eq!(reconciled.operation_id, operation_id);
@@ -269,7 +348,11 @@ async fn historical_merge_audience_reconciliation_moves_source_only_layer_and_is
 
     assert_source_audience_empty(&db, tenant_id, source_topic_id).await?;
     let target_policy = ForumTopicAudiencePolicyService::new(db.clone())
-        .get(tenant_id, target_topic_id, admin.clone())
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            target_topic_id,
+            admin.clone(),
+        )
         .await?;
     assert_eq!(
         target_policy.configured_constraints,
@@ -299,7 +382,12 @@ async fn historical_merge_audience_reconciliation_moves_source_only_layer_and_is
     );
 
     let replay = service
-        .reconcile_merge_audience(tenant_id, merge_operation_id, admin.clone(), input.clone())
+        .reconcile_merge_audience(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            merge_operation_id,
+            admin.clone(),
+            input.clone(),
+        )
         .await?;
     assert_eq!(replay, reconciled);
     assert_eq!(reconciliation_count(&db, tenant_id).await?, 1);
@@ -310,7 +398,7 @@ async fn historical_merge_audience_reconciliation_moves_source_only_layer_and_is
 
     let drift = service
         .reconcile_merge_audience(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             merge_operation_id,
             admin.clone(),
             ReconcileForumTopicMergeAudienceInput {
@@ -326,7 +414,7 @@ async fn historical_merge_audience_reconciliation_moves_source_only_layer_and_is
 
     let second_operation = service
         .reconcile_merge_audience(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             merge_operation_id,
             admin,
             ReconcileForumTopicMergeAudienceInput {
@@ -405,7 +493,7 @@ async fn historical_merge_audience_reconciliation_rejects_different_dual_layers_
     let audience = ForumTopicAudiencePolicyService::new(db.clone());
     audience
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             source_topic_id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -415,7 +503,7 @@ async fn historical_merge_audience_reconciliation_rejects_different_dual_layers_
         .await?;
     audience
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             target_topic_id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -425,19 +513,15 @@ async fn historical_merge_audience_reconciliation_rejects_different_dual_layers_
         .await?;
 
     let merge_operation_id = Uuid::new_v4();
-    ForumTopicMergeService::new(
-        db.clone(),
-        event_bus.clone(),
+    seed_historical_merge_receipt(
+        &db,
         rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
-    )
-    .merge_topic(
+        merge_operation_id,
+        source_topic_id,
         target_topic_id,
-        admin.clone(),
-        MergeForumTopicInput {
-            operation_id: merge_operation_id,
-            source_topic_id,
-            reason: "Create a conflicting pre-FORUM-21G historical merge".to_string(),
-        },
+        category_id,
+        actor_id,
+        "Create a conflicting pre-FORUM-21G historical merge",
     )
     .await?;
     apply_forum_21g(&db, forum_21g_migration).await?;
@@ -446,7 +530,7 @@ async fn historical_merge_audience_reconciliation_rejects_different_dual_layers_
     let event_count_before = reconciliation_event_count(&db, tenant_id).await?;
     let result = ForumTopicMergeAudienceReconciliationService::new(db.clone(), event_bus)
         .reconcile_merge_audience(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             merge_operation_id,
             admin.clone(),
             ReconcileForumTopicMergeAudienceInput {
@@ -470,10 +554,18 @@ async fn historical_merge_audience_reconciliation_rejects_different_dual_layers_
     );
 
     let source_after = ForumTopicAudiencePolicyService::new(db.clone())
-        .get(tenant_id, source_topic_id, admin.clone())
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            source_topic_id,
+            admin.clone(),
+        )
         .await?;
     let target_after = ForumTopicAudiencePolicyService::new(db.clone())
-        .get(tenant_id, target_topic_id, admin)
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            target_topic_id,
+            admin,
+        )
         .await?;
     assert_eq!(
         source_after.configured_constraints,
@@ -522,7 +614,7 @@ async fn topic_merge_rejects_incompatible_source_audience_before_commit() -> Tes
     .normalize()?;
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             source_topic_id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -570,10 +662,18 @@ async fn topic_merge_rejects_incompatible_source_audience_before_commit() -> Tes
     assert_eq!(topic_status(&db, tenant_id, target_topic_id).await?, "open");
 
     let source_after = ForumTopicAudiencePolicyService::new(db.clone())
-        .get(tenant_id, source_topic_id, admin.clone())
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            source_topic_id,
+            admin.clone(),
+        )
         .await?;
     let target_after = ForumTopicAudiencePolicyService::new(db)
-        .get(tenant_id, target_topic_id, admin)
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            target_topic_id,
+            admin,
+        )
         .await?;
     assert_eq!(
         source_after.configured_constraints,
@@ -591,7 +691,7 @@ async fn merge_audience_reconciliation_requires_a_real_merge_receipt() -> TestRe
     insert_user(&db, tenant_id, actor_id).await?;
     let result = ForumTopicMergeAudienceReconciliationService::new(db, event_bus)
         .reconcile_merge_audience(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             Uuid::new_v4(),
             SecurityContext::new(UserRole::Admin, Some(actor_id)),
             ReconcileForumTopicMergeAudienceInput {

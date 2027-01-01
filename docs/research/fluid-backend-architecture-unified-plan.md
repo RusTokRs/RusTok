@@ -645,6 +645,96 @@ writes and old sequencing; the same five failures were reproduced from
 unchanged HEAD, independently of this public-read cut.
 
 
+Forum transparent storage continuation (2027-01-01): the prior Topic/Reply
+storage cut left compile-time UUID callers in Forum integration tests.
+The full Forum test-target check now passes with the existing admitted
+`StorageScope`. Category exact/list/tree audience reads, inherited category
+visibility and normalized policy loader, SEO public discovery and Search
+projection dispatch use the same typed binding; selected Taxonomy and
+audience-facts ports still receive the exact wire identity at the adapter.
+No owner package or edge has changed. The current Forum SEO language policy,
+richer Topic audience internals and remaining write-side policy/worker paths
+are not yet complete; keep physical partition constraints independent of
+the Channel language cutover.
+Runtime verification: 397 distinct scoped Rust tests passed after correcting
+the stale partition/provider/authorization fixtures and the owner-only
+repeated-delete preflight. All Forum test targets and native Admin/Storefront
+SSR libraries compiled, and the locked/offline server `mod-forum,mod-seo`
+profile compiled after fixing its mis-typed Flex topic locale argument;
+focused Taxonomy, anonymous discovery, public SEO
+discovery and deletion source guards passed. No live PostgreSQL acceptance
+claimed. The broad architecture guard identifies three separate findings
+(Blog's neutral proof field, Order's test fixture and rustok-test-utils'
+Channel ports edge). Three historical Forum source scripts reference files
+already absent from the pre-cut HEAD; do not treat them as runtime evidence.
+
+
+Forum Topic audience continuation (2027-01-02): CodeGraph traced the
+internal audience read/visibility, notification/reaction, Search projection,
+author edit and structural consumers. The same admitted scope now binds
+policy get/set, inherited/local selectors, pre/post-hydration admission,
+transaction-owned author checks and merge reconciliation. The normal policy
+service and reconciliation share the bounded normalized reader and one
+local-layer writer; the source timestamp and original lock hash/order are
+preserved. Explicit foreign storage admission fails before the selected
+provider. No new owner dependency; locked FBA inventory remains 71/48/104/4.
+All Forum test targets compiled; 401 distinct Rust cases (350 library)
+passed after targeted fixture repairs, plus 32 structural source mutation
+checks. The exact 21G historical receipt/event fixture no longer runs the
+current full merge against its pre-migration schema. The selected server
+`mod-forum,mod-seo` library and two PostgreSQL fixture targets compiled;
+no live PostgreSQL execution claimed. Remaining create/moderation policies
+and Channel language work are still open.
+
+Forum creation-policy continuation (2027-01-02): CodeGraph traced category
+Topic-create/Reply-create and Topic-local Reply-create policy services,
+authorizers, split/fork and reply-range move. The existing admitted
+`StorageScope` now flows through managed policies and preview/transactional
+authorizations, including the shared exact transport-context verifier.
+One existing ancestry materializer, normalized selector writer, command facts
+resolver and ordered Reply-create lock owner replace repeated implementations.
+The selected hierarchy is reached only after Forum membership proof; the
+borrowed Topic row must match the request binding. Existing physical keys,
+lock hashes, layer conjunction and fail-closed facts semantics are preserved.
+All Forum test targets compiled; 388 distinct Rust cases (351 library,
+37 integration; focused reruns corrected the missing selected native
+Taxonomy fixtures) and 62 structural/create source mutation cases passed.
+The selected server `mod-forum,mod-seo` library compiled. No live
+PostgreSQL execution or owner-edge count change. Moderation and Channel-language
+policy remain separate open work.
+
+Forum moderation-policy continuation (2027-01-02): CodeGraph traced
+the managed category moderation policy, exact Topic/Reply authorization,
+and native moderation writer admission. These paths carry the admitted
+storage scope and reuse the shared bounded hierarchy, selector write and
+command facts resolver. A foreign target is rejected before selected owner
+reads. Existing category and solution locks, layer conjunction, explicit
+author-owned solution permission, and transactional publication effects
+remain intact. No dependency or schema changes. 420 successful Rust case
+results (414 executed, six PostgreSQL fixtures not executed without a database)
+and 84 source mutation checks, exact selected Taxonomy guards, and the locked
+FBA table 71/48/104/4 passed. The expanded owner fixtures now explicitly bind
+the selected Events publisher and transaction-aware settings providers;
+locked-topic authorization tests distinguish ordinary authors and moderators.
+All Forum test targets and the selected locked/offline server
+`mod-forum,mod-seo` library compiled separately.
+
+Forum moderation-entry continuation (2027-01-02): CodeGraph traced
+`ModerationService`, `ForumModerationReportService` and the shared subject
+revision reader across all exposed callers. The already-admitted scope reaches
+command and reporting owners from GraphQL, HTTP, native SSR and Starter.
+Author solution commands validate any supplied context before effects.
+Reports validate exact reporter identity and storage before lookup, read
+the same owner revision within the locked read transaction, and submit
+only after that transaction commits. Native report composition now forwards
+the selected Taxonomy capability, matching GraphQL. No dependency or schema
+change. All Forum test targets compiled; 424 executed Rust cases, six
+PostgreSQL fixture cases without live execution, 584 source mutation cases
+and 263 selected Taxonomy edges passed. Native storefront SSR, Starter Forum,
+and the selected server profile with both affected PostgreSQL test targets
+compiled. The locked table remains 71/48/104/4.
+The trusted application/effect adapter remains its own follow-up.
+
 Sequence (remaining implementation and verification):
 
 1. Native owner and migration source implemented as above; retain real
@@ -1454,7 +1544,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`finance`](../../crates/modules/rustok-finance/docs/implementation-plan.md) | [`FinanceSearchProjectionSource`](../../crates/modules/rustok-finance/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether financial records may enter public Search. Verify the approved scope or exclusion. |
 | [`flex`](../../crates/modules/flex/docs/implementation-plan.md) [ports](../../crates/modules/flex/ports/Cargo.toml) | [`FlexAttachedSchemaReadPort`](../../crates/modules/flex/ports/src/lib.rs), [`FlexAttachedValuesTransactionPort`](../../crates/modules/flex/ports/src/attached_values.rs) | — | — | Pass | Partial | [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): six registered donors; Order values closed, Product values and schema ports partly selected, Forum and Auth/User ordinary value paths migrated; Taxonomy Category selected generic values, revision and hard-delete cleanup now implemented. Accounting annotations now use selected owner and Flex generic schema ports. Shared definition command authority, remaining schema selection, policy/Translation, Tenant and standalone reference semantics remain. The strict graph second pass requires a complete refreshed index. [Uniform Flex donor standard and conformity queue](../../crates/modules/flex/docs/implementation-plan.md#uniform-donor-conformity-queue): single historical definition adapter, canonical DTOs and schema fence; remaining owner-by-owner and scaffold evidence tracked explicitly. The opt-in native headless Flex scaffold now registers namespaced donors and consumes selected native transaction/value ports; generic values GraphQL, Translation target and FFA/standalone profiles remain pending. Mandatory [dynamic language acceptance](../../crates/modules/flex/docs/implementation-plan.md#mandatory-dynamic-language-and-locale-lifecycle-acceptance) verifies live Tenant language addition/default/disable/re-enable, exact authoring and fallback across all donor profiles; scoped static/build evidence is insufficient. [Selected Product attached-schema composition](../../crates/modules/flex/docs/implementation-plan.md#selected-product-attached-schema-composition-2027-01-01): one selected HTTP/event reader, contextual administration and storefront projection, preserved native transaction schema and explicit withdrawal. Verification recorded in the owner checkpoint. [Selected administrative definition directory](../../crates/modules/flex/docs/implementation-plan.md#selected-administrative-definition-directory-2027-01-01): mounted list/find and policy observations now use the selected bounded full directory; 123 Rust tests (one ignored), strict Flex layout and Product/Flex production + historical Product fixture compile passed. [Selected receipt-bound definition create](../../crates/modules/flex/docs/implementation-plan.md#selected-receipt-bound-definition-create-2027-01-01) now shares one native executor, owner permission/admission, generation lock, Outbox and immutable receipt. 128 Rust tests (one ignored), two affected source boundary tests, strict Flex layout, Product/Flex production + historical Product create fixture compilation, Leptos SSR and scoped Next TypeScript passed. [Selected receipt-bound update/reactivation](../../crates/modules/flex/docs/implementation-plan.md#selected-receipt-bound-definition-update-2027-01-01) shares the tagged journal and uses exact locked predecessor CAS plus monotonic definition timestamp. 133 Rust tests (one ignored), one ABA repeat, two source boundary tests, strict Flex layout and Product/Flex production + historical fixture compile passed; [Selected receipt-bound deactivate/reorder](../../crates/modules/flex/docs/implementation-plan.md#selected-receipt-bound-definition-deactivate-and-reorder-2027-01-01) shares the original owner transaction and full-set CAS; reorder now atomically persists existing row-updated events and one receipt. 136 Rust tests (one ignored), two source boundary tests, strict Flex layout and Product/Flex production + historical Product fixture compile passed. The four administrative definition mutation commands now share one selected authority/journal. [Selected standalone Tenant transaction](../../crates/modules/flex/docs/implementation-plan.md#selected-standalone-tenant-locale-transaction-2027-01-01): all eight locale-dependent native standalone operations replace direct Tenant SQL with the same host-selected policy as generic donor admission; exact tenant/default proof, withdrawal and transaction snapshot preserved. 196 scoped Rust cases, strict layouts and source checks passed; Product/Flex/Taxonomy production server and affected selected/Translation fixtures compile. No new owner-root or portable pair. [Selected attached exact authoring locale](../../crates/modules/flex/docs/implementation-plan.md#selected-attached-authoring-locale-2027-01-01): six mounted native donor update paths now admit enabled exact language through selected Tenant on the existing write transaction; all-locales clear retains its separate lifecycle. 532 scoped Rust cases, strict layouts and targeted source guards passed; the combined Product/Flex/Order/Forum/Accounting/Taxonomy server and affected integration targets compile. Ordinary donor-specific and remote/display locale acceptance remains open. [Independent standalone operation locale](../../crates/modules/flex/docs/implementation-plan.md#independent-standalone-operation-locale-2027-01-01): exact typed language passed through REST/GraphQL; physical namespace/Modules and transactional events retained; obsolete Tenant authoring port removed; 193 verified Rust cases. |
 | [`forms`](../../crates/modules/rustok-forms/docs/implementation-plan.md) | [Submission intake](../../crates/modules/rustok-forms/docs/README.md) | email | **P** email | No package | Review | Check persisted submission and Email retry without duplicate intake. |
-| [`forum`](../../crates/modules/rustok-forum/docs/implementation-plan.md) | [`ForumModerationReportPort`](../../crates/modules/rustok-forum/src/moderation_report.rs) | content, events, media, taxonomy | **P** channel, flex, media, moderation, notifications, profiles, reactions, search / **R** flex | No package | Partial | Profiles mention contract, portable richtext/content and Reactions cutovers verified; Moderation now uses portable subject contracts and native registry; Notifications source and reconciliation now use its portable/native registration packages (owner dev-only); the Flex owner root is historical migration-only (MP-05). Selected native Flex storage covers admitted administration, ordinary Topic create/edit/import and bounded detail/list projections via one host binding; the serving feature no longer activates Flex attached runtime. Reversible deletion and visibility verified; remote evidence open. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): ordinary Topic paths migrated following the inventory; separate schema/locale/lifecycle review stays open. |
+| [`forum`](../../crates/modules/rustok-forum/docs/implementation-plan.md) | [`ForumModerationReportPort`](../../crates/modules/rustok-forum/src/moderation_report.rs) | content, events, media, taxonomy | **P** channel, flex, media, moderation, notifications, profiles, reactions, search / **R** flex | No package | Partial | Profiles mention contract, portable richtext/content and Reactions cutovers verified; Moderation now uses portable subject contracts and native registry; Notifications source and reconciliation now use its portable/native registration packages (owner dev-only); the Flex owner root is historical migration-only (MP-05). Selected native Flex storage covers admitted administration, ordinary Topic create/edit/import and bounded detail/list projections via one host binding; the serving feature no longer activates Flex attached runtime. Reversible deletion and visibility verified; remote evidence open. [Flex CodeGraph inventory](../../crates/modules/flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation): ordinary Topic paths migrated following the inventory; separate schema/locale/lifecycle review stays open. [Transparent storage](../../crates/modules/rustok-forum/docs/implementation-plan.md#storage-isolation): all Forum test targets compile; 397 scoped Rust tests passed, native Admin/Storefront SSR compiled. Category audience/discovery and inherited policy reads use the same admitted scope. Topic richer audience is now scope-bound with a common normalized policy reader/writer (401 Rust cases, 32 source mutation checks, selected server and two PostgreSQL fixtures compile); Topic/Reply create policy and authorizations now use the admitted binding and common owner facts/selector logic (388 Rust cases, 62 mutation cases, selected server compiled); moderation policy/authorization and native writer admission use the existing scope and shared selector/facts owners (414 executed Rust cases, six PostgreSQL fixtures not run, 84 mutation cases, Forum test targets and selected server compiled); moderation and report command entry owners now retain the admitted scope (424 executed Rust cases, 584 mutations, 263 Taxonomy edges, SSR and server/Starter compiled); the trusted moderation effect adapter, worker and Channel-language work remain. |
 | [`fulfillment`](../../crates/modules/rustok-fulfillment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-fulfillment/ports/Cargo.toml) | [`ShippingOptionReadPort`](../../crates/modules/rustok-fulfillment/ports/src/lib.rs) | — | — | Pass | Partial | Cart consumes a selected shipping reader through the public contract; 108 scoped tests include missing owner, wrong scope/currency, timeout and rollback. Other Fulfillment consumers remain reviewable. |
 | [`groups`](../../crates/modules/rustok-groups/docs/implementation-plan.md) | [`GroupTaxonomyPort`](../../crates/modules/rustok-groups/src/ports/taxonomy.rs) | — | **P** moderation, notifications | No package | Queued | Category scope and direct tag-port rollback verified on SQLite; no group-level tag mutation claim. Notifications source uses portable/native registration; Moderation uses its named portable/native package; no foreign owner root remains. |
 | [`inventory`](../../crates/modules/rustok-inventory/docs/implementation-plan.md) [ports](../../crates/modules/rustok-inventory/ports/Cargo.toml) | [`ProductVariantInventoryReferenceReadPort`](../../crates/modules/rustok-product/ports/src/inventory_reference.rs) | events, product | **P** product | Pass | Partial | Selected public availability read and storefront identity port; nonlocking policy reads verify scope without Product tables. Selected native SKU lock for reservation/quantity and reverse stock lifecycle use public declarations. Deletion lock, baseline cursor, source parent proof and reverse stock reads now traverse the native reference contract; 170 scoped Rust tests, 46 source-contract cases and Commerce server/Inventory Admin SSR checks passed. Normal/build Cargo graph is now free of Product runtime; dev tests keep the real owner. Official strict owner layout passes; selected Commerce server, Inventory Admin SSR and Cart Storefront SSR compile, and Commerce and Distribution test targets and the two migration smoke targets type-check. No remote reservation claim. [Product CodeGraph inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#cross-owner-public-contract-inventory--2026-12-23-codegraph-audit): separate Inventory Admin SSR still constructs Product CatalogService for list/detail; root Inventory runtime cutover remains complete. |

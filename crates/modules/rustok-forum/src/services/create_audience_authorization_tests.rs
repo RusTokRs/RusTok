@@ -7,8 +7,7 @@ use crate::{
 use rustok_api::{Permission, PortActor, PortContext};
 use rustok_core::SecurityContext;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    EntityTrait, Statement, TransactionTrait,
+    ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, Statement, TransactionTrait,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -78,25 +77,37 @@ async fn transactional_require_enforces_ancestor_denial_and_recovers_after_rollb
             [port.tenant.into(), port.parent.into(), user.into()])).await.unwrap();
     }
     assert!(
-        matches!(topics.require_in_tx(&txn, port.tenant, port.category, &security(user), None).await,
+        matches!(topics.require_in_tx(&txn, rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"), port.category, &security(user), None).await,
         Err(ForumError::Forbidden(message)) if message == "Forum topic creation is unavailable for the current audience")
     );
     assert!(
-        matches!(replies.require_in_tx(&txn, port.tenant, &topic, &security(user), None).await,
+        matches!(replies.require_in_tx(&txn, rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"), &topic, &security(user), None).await,
         Err(ForumError::Forbidden(message)) if message == "Forum reply creation is unavailable for the current audience")
     );
     txn.rollback().await.unwrap();
     let txn = db.begin().await.unwrap();
     assert!(
         topics
-            .require_in_tx(&txn, port.tenant, port.category, &security(user), None)
+            .require_in_tx(
+                &txn,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                port.category,
+                &security(user),
+                None
+            )
             .await
             .unwrap()
             .allowed
     );
     assert!(
         replies
-            .require_in_tx(&txn, port.tenant, &topic, &security(user), None)
+            .require_in_tx(
+                &txn,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                &topic,
+                &security(user),
+                None
+            )
             .await
             .unwrap()
             .allowed
@@ -118,14 +129,20 @@ async fn transactional_require_enforces_topic_local_reply_denial_without_blockin
     let replies = ForumReplyCreateAudienceAuthorizationService::new(db.clone(), None)
         .with_taxonomy_port(Arc::new(port.clone()));
     assert!(
-        matches!(replies.require_in_tx(&txn, port.tenant, &topic, &security(user), None).await,
+        matches!(replies.require_in_tx(&txn, rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"), &topic, &security(user), None).await,
         Err(ForumError::Forbidden(message)) if message == "Forum reply creation is unavailable for the current audience")
     );
     let topics = ForumTopicCreateAudienceAuthorizationService::new(db, None)
         .with_taxonomy_port(Arc::new(port.clone()));
     assert!(
         topics
-            .require_in_tx(&txn, port.tenant, port.category, &security(user), None)
+            .require_in_tx(
+                &txn,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                port.category,
+                &security(user),
+                None
+            )
             .await
             .unwrap()
             .allowed
@@ -159,7 +176,7 @@ async fn create_admission_rejects_mismatched_context_before_policy_reads() {
         assert!(matches!(
             topics
                 .evaluate(
-                    port.tenant,
+                    rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                     port.category,
                     &principal,
                     Some(invalid.clone())
@@ -169,7 +186,12 @@ async fn create_admission_rejects_mismatched_context_before_policy_reads() {
         ));
         assert!(matches!(
             replies
-                .evaluate(port.tenant, topic.id, &principal, Some(invalid.clone()))
+                .evaluate(
+                    rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                    topic.id,
+                    &principal,
+                    Some(invalid.clone())
+                )
                 .await,
             Err(ForumError::Validation(_))
         ));
@@ -178,7 +200,7 @@ async fn create_admission_rejects_mismatched_context_before_policy_reads() {
             topics
                 .require_in_tx(
                     &txn,
-                    port.tenant,
+                    rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                     port.category,
                     &principal,
                     Some(invalid.clone())
@@ -188,7 +210,13 @@ async fn create_admission_rejects_mismatched_context_before_policy_reads() {
         ));
         assert!(matches!(
             replies
-                .require_in_tx(&txn, port.tenant, &topic, &principal, Some(invalid))
+                .require_in_tx(
+                    &txn,
+                    rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                    &topic,
+                    &principal,
+                    Some(invalid)
+                )
                 .await,
             Err(ForumError::Validation(_))
         ));
@@ -204,7 +232,7 @@ async fn create_admission_rejects_mismatched_context_before_policy_reads() {
         topics
             .require_in_tx(
                 &txn,
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                 port.category,
                 &principal,
                 Some(valid.clone())
@@ -215,7 +243,57 @@ async fn create_admission_rejects_mismatched_context_before_policy_reads() {
     );
     assert!(
         replies
-            .require_in_tx(&txn, port.tenant, &topic, &principal, Some(valid))
+            .require_in_tx(
+                &txn,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                &topic,
+                &principal,
+                Some(valid)
+            )
+            .await
+            .unwrap()
+            .allowed
+    );
+    txn.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn foreign_category_and_borrowed_topic_are_denied_before_selected_policy_reads() {
+    let (db, port, topic) = fixture().await;
+    let local = rustok_api::StorageScope::try_from(port.tenant).unwrap();
+    let foreign = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
+    let user = Uuid::new_v4();
+    let principal = security(user);
+    let topics = ForumTopicCreateAudienceAuthorizationService::new(db.clone(), None)
+        .with_taxonomy_port(Arc::new(port.clone()));
+    let replies = ForumReplyCreateAudienceAuthorizationService::new(db.clone(), None)
+        .with_taxonomy_port(Arc::new(port.clone()));
+    let foreign_context =
+        foreign.port_context(PortActor::user(user.to_string()), "en", "foreign-create");
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        topics.require_in_tx(&txn, foreign, port.category, &principal, Some(foreign_context.clone())).await,
+        Err(ForumError::CategoryNotFound(id)) if id == port.category
+    ));
+    assert!(matches!(
+        replies.require_in_tx(&txn, foreign, &topic, &principal, Some(foreign_context)).await,
+        Err(ForumError::TopicNotFound(id)) if id == topic.id
+    ));
+    assert!(
+        port.calls.lock().unwrap().is_empty(),
+        "foreign binding cannot reach the selected hierarchy"
+    );
+    let valid = local.port_context(PortActor::user(user.to_string()), "en", "local-create");
+    assert!(
+        topics
+            .require_in_tx(&txn, local, port.category, &principal, Some(valid.clone()))
+            .await
+            .unwrap()
+            .allowed
+    );
+    assert!(
+        replies
+            .require_in_tx(&txn, local, &topic, &principal, Some(valid))
             .await
             .unwrap()
             .allowed

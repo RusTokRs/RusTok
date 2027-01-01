@@ -95,8 +95,13 @@ async fn category_reply_create_audience_is_separate_inherited_and_database_bound
     let tenant_id = Uuid::new_v4();
     let foreign_tenant_id = Uuid::new_v4();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    let categories = CategoryService::new(db.clone());
-    let policies = ForumCategoryReplyCreateAudiencePolicyService::new(db.clone());
+    let categories = CategoryService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
+    let policies = ForumCategoryReplyCreateAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ));
 
     let root = create_category(&categories, tenant_id, admin.clone(), "root", None).await;
     let child = create_category(&categories, tenant_id, admin.clone(), "child", Some(root)).await;
@@ -115,7 +120,7 @@ async fn category_reply_create_audience_is_separate_inherited_and_database_bound
         .collect::<Vec<_>>();
     let root_policy = policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             root,
             admin.clone(),
             SetForumCategoryReplyCreateAudiencePolicyInput {
@@ -141,19 +146,33 @@ async fn category_reply_create_audience_is_separate_inherited_and_database_bound
     );
     assert!(matches!(
         policies
-            .get(tenant_id, root, SecurityContext::public_read())
+            .get(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                root,
+                SecurityContext::public_read()
+            )
             .await,
         Err(ForumError::Forbidden(_))
     ));
 
     let visibility_policy = ForumCategoryAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .get(tenant_id, root, admin.clone())
         .await
         .expect("visibility audience policy should remain readable");
     assert!(visibility_policy.configured_constraints.is_none());
     assert!(visibility_policy.effective_layers.is_empty());
     let topic_create_policy = ForumCategoryTopicCreateAudiencePolicyService::new(db.clone())
-        .get(tenant_id, root, admin.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            root,
+            admin.clone(),
+        )
         .await
         .expect("topic-create audience policy should remain readable");
     assert!(topic_create_policy.configured_constraints.is_none());
@@ -164,7 +183,7 @@ async fn category_reply_create_audience_is_separate_inherited_and_database_bound
     let denied_user_id = Uuid::new_v4();
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             child,
             admin.clone(),
             SetForumCategoryReplyCreateAudiencePolicyInput {
@@ -181,7 +200,11 @@ async fn category_reply_create_audience_is_separate_inherited_and_database_bound
         .expect("child reply-create audience layer should persist");
 
     let inherited = policies
-        .get(tenant_id, leaf, admin.clone())
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            leaf,
+            admin.clone(),
+        )
         .await
         .expect("leaf effective reply-create audience should resolve");
     assert!(inherited.configured_constraints.is_none());
@@ -214,7 +237,7 @@ async fn category_reply_create_audience_is_separate_inherited_and_database_bound
 
     let cleared = policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             child,
             admin.clone(),
             SetForumCategoryReplyCreateAudiencePolicyInput {
@@ -234,7 +257,7 @@ async fn category_reply_create_audience_is_separate_inherited_and_database_bound
     );
 
     assert!(matches!(
-        policies.get(foreign_tenant_id, root, admin.clone()).await,
+        policies.get(rustok_api::StorageScope::try_from(foreign_tenant_id).expect("fixture storage"), root, admin.clone()).await,
         Err(ForumError::CategoryNotFound(id)) if id == root
     ));
 

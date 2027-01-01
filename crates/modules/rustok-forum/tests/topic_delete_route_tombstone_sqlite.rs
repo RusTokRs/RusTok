@@ -237,7 +237,7 @@ async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() 
 
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -258,7 +258,7 @@ async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() 
     topics.restore(storage, topic, admin.clone()).await?;
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {

@@ -201,16 +201,14 @@ for (const marker of [
 ]) {
   requireText(hostPublication, marker, `server audience facts publication is missing ${marker}`);
 }
-requireText(
-  hostGraphql,
-  "runtime_extensions.apply_to_host_runtime(host_runtime)",
-  "GraphQL host must transfer runtime extension values into GraphqlRuntimeInputs",
-);
-requireText(
-  hostHttp,
-  ".apply_to_host_runtime(runtime_ctx)",
-  "HTTP module router host must transfer runtime extension values",
-);
+const hostComposition = read("apps/server/src/services/host_runtime.rs");
+requireText(hostComposition, ".apply_to_host_runtime(host)", "host composition must install runtime extension values");
+requireText(hostComposition, "ctx.shared_insert(SharedHostRuntimeContext(host))", "host composition must publish the selected immutable host");
+requireText(hostComposition, "ctx.shared_get::<SharedHostRuntimeContext>()", "runtime consumers must retrieve the selected host");
+requireText(hostGraphql, "host_runtime_context_from_context(ctx)?", "GraphQL must obtain the selected host");
+requireText(hostGraphql, "GraphqlRuntimeInputs::new(host_runtime)", "GraphQL must transfer the selected host into GraphqlRuntimeInputs");
+requireText(hostHttp, "host_runtime_context_from_context(&middleware_runtime_ctx)?", "HTTP must obtain the selected host");
+requireText(hostHttp, "append_optional_module_axum_routers(router, &server_fn_runtime_ctx)", "HTTP must mount modules with the selected runtime");
 for (const marker of [
   "impl ForumAudienceFactsPort for ServerForumAudienceGroupFactsPort",
   "GroupMembershipEnforcementService::new(db)",

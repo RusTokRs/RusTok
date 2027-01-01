@@ -365,6 +365,7 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
         "services/category_command.rs", "services/category_policy.rs",
         "services/category_visibility.rs", "services/category_taxonomy_read.rs",
         "services/category_audience_read.rs", "services/public_discovery.rs",
+        "services/topic_audience_lock.rs",
         "services/category_taxonomy_tree_read.rs", "services/category_taxonomy_sync.rs",
         "graphql/category_command_mutation.rs", "graphql/category_policy.rs",
     )
@@ -375,6 +376,20 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
             if explicit_binding.search(code) or access.search(code):
                 errors.append(f"{path.relative_to(root)}:{line}: use the bound Forum storage context.")
 
+    # Borrowed Forum policy/visibility/create operations must pass the admitted scope.
+    # Wire facts and physical model fields are still inspected by their adapters.
+    for name in (
+        "services/topic_audience.rs", "services/topic_audience_visibility.rs",
+        "services/category_topic_create_audience.rs", "services/category_reply_create_audience.rs",
+        "services/topic_reply_create_audience.rs", "services/topic_create_audience_authorization.rs",
+        "services/reply_create_audience_authorization.rs",
+        "services/category_moderation_audience.rs", "services/moderation_audience_authorization.rs",
+        "services/moderation_owner.rs", "services/moderation_report.rs",
+    ):
+        path = forum / name
+        production = path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        if re.search(r"\btenant_id\s*:\s*Uuid\b", production):
+            errors.append(f"{path.relative_to(root)}: pass StorageScope to Forum audience owners.")
     # These rows are used by several owners. Exact reads and inserts must
     # carry the same binding as the enclosing owner command.
     unbound_forum_rows = re.compile(

@@ -25,14 +25,12 @@ const native = 'crates/modules/rustok-forum/storefront/src/transport';
 includes(`${forum}/services/engagement_mode.rs`,
   'pub async fn anonymous_reading_allowed(', 'FORUM_PUBLIC_SETTINGS_UNAVAILABLE',
   'self.module_settings(tenant_id).await?.allow_anonymous_reading');
-for (const owner of [
-  'topic_audience_visibility.rs',
-  'search_result_eligibility.rs',
-]) {
-  includes(`${forum}/services/${owner}`, 'anonymous_reading_allowed(tenant_id)');
-}
-includes(`${forum}/services/topic_audience_list.rs`,
+includes(`${forum}/services/topic_audience_visibility.rs`,
   'storage: StorageScope', 'anonymous_reading_allowed(storage.for_adapter())');
+includes(`${forum}/services/search_result_eligibility.rs`,
+  'anonymous_reading_allowed(crate::services::storage_scope(tenant_id)?)');
+includes(`${forum}/services/topic_audience_list.rs`,
+  'storage: StorageScope', 'anonymous_reading_allowed(storage)');
 includes(`${forum}/services/category_audience_visibility.rs`,
   'storage: StorageScope', 'anonymous_reading_allowed(storage.for_adapter())',
   'self.policy_allows(&self.db, storage, category_id, viewer)');

@@ -195,7 +195,7 @@ contains(
     "lock_topic_audience_scopes_in_tx",
     "deleted_at IS NULL FOR SHARE",
     "hashtextextended($1, 5)",
-    'format!("{tenant_id}:{topic_id}")',
+    'format!("{}:{topic_id}", storage.for_adapter())',
     "cannot be changed after topic archival",
   ],
   "audience lock",
@@ -203,7 +203,7 @@ contains(
 contains(
   audienceOwner,
   [
-    "lock_category_tree_in_tx(&txn, tenant_id).await?;",
+    "lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;",
     "lock_active_topic_audience_write_in_tx",
     "lock_topic_audience_scopes_in_tx",
     "forum_topic_audience_policy::Entity::delete_many()",
@@ -240,8 +240,8 @@ contains(
   [
     "allow_user_ids",
     "deny_user_ids",
-    "ForumCategoryAudienceUserEffect::Allow",
-    "ForumCategoryAudienceUserEffect::Deny",
+    '"allow"',
+    '"deny"',
     "load_topic_layer",
   ],
   "audience semantics",
@@ -269,7 +269,8 @@ contains(
     "ForumTopicMergeAudienceOutcome::EqualLayersDeduplicated",
     "source_constraints == target_constraints",
     "TopicMergeAudiencePolicyConflict",
-    "insert_local_layer_in_tx",
+    "insert_topic_layer_in_tx",
+    "load_topic_layer(txn, storage, merge.source_topic_id)",
     "delete_local_layer_in_tx",
     "ensure_source_audience_empty_in_tx",
     '"forum.topic.merge.audience_reconciled"',
@@ -383,11 +384,22 @@ contains(
 const historicalStart = test.indexOf(
   "historical_merge_audience_reconciliation_moves_source_only_layer_and_is_idempotent",
 );
+const historicalSeed = test.indexOf("seed_historical_merge_receipt(", historicalStart);
+const historicalUpgrade = test.indexOf("apply_forum_21g(&db", historicalStart);
 assert.ok(
-  test.indexOf("ForumTopicMergeService::new", historicalStart) <
-    test.indexOf("apply_forum_21g(&db", historicalStart),
-  "historical receipt must predate migration 000015",
+  historicalStart < historicalSeed && historicalSeed < historicalUpgrade,
+  "historical receipt must predate the exact 21G migration",
 );
+const seedStart = test.indexOf("async fn seed_historical_merge_receipt(");
+const seedBlock = test.slice(seedStart, historicalStart);
+contains(seedBlock, [
+  "status = 'archived', is_locked = TRUE",
+  "insert_generated_on::<forum_domain_event::Entity>",
+  'event_type: Set("forum.topic.merged".into())',
+  "insert_legacy_on::<forum_topic_merge_operation::Entity>",
+  "event_id: Set(operation_id)",
+  "txn.commit().await?;",
+], "pre-21G archived source and exact immutable receipt/event fixture");
 
 contains(
   docs,

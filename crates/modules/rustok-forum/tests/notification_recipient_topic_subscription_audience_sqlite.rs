@@ -245,7 +245,7 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
 
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin,
             SetForumTopicAudiencePolicyInput {

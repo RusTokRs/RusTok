@@ -173,19 +173,28 @@ async fn exercise(db: &DatabaseConnection, events: TransactionalEventBus) {
                     .unwrap();
                 if solution {
                     moderation
-                        .mark_solution(tenant, topic, reply.id, admin.clone())
+                        .mark_solution(
+                            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                            topic,
+                            reply.id,
+                            admin.clone(),
+                        )
                         .await
                         .unwrap();
                 }
                 if archived {
                     moderation
-                        .archive_topic(tenant, topic, admin)
+                        .archive_topic(
+                            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                            topic,
+                            admin,
+                        )
                         .await
                         .unwrap();
                 }
                 let reviewed = revision(db, tenant, reply.id).await;
                 let adapter = ForumModerationSubjectAdapterFactory::reply()
-                    .build(&HostRuntimeContext::new(db.clone()))
+                    .build(&HostRuntimeContext::new(db.clone()).with_shared_value(events.clone()))
                     .unwrap();
                 let mut command = ApplyModerationDecisionCommand {
                     decision_id: Uuid::new_v4(),

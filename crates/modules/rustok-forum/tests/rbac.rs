@@ -302,7 +302,7 @@ async fn moderation_requires_moderate_scope() {
 
     let denied = moderation_service
         .hide_reply(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             reply.id,
             topic.id,
             SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4())),
@@ -313,7 +313,7 @@ async fn moderation_requires_moderate_scope() {
 
     let denied_solution = moderation_service
         .mark_solution(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             reply.id,
             SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4())),
@@ -324,7 +324,7 @@ async fn moderation_requires_moderate_scope() {
 
     moderation_service
         .mark_solution(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             reply.id,
             SecurityContext::new(UserRole::Manager, Some(Uuid::new_v4())),
@@ -333,7 +333,12 @@ async fn moderation_requires_moderate_scope() {
         .expect("manager should mark solutions");
 
     moderation_service
-        .hide_reply(tenant_id, reply.id, topic.id, manager)
+        .hide_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            topic.id,
+            manager,
+        )
         .await
         .expect("manager should moderate replies");
 }

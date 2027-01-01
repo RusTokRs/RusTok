@@ -260,7 +260,11 @@ impl TopicService {
         if topic_id.is_nil() {
             return Err(ForumError::Validation("topic_id must not be nil".into()));
         }
-        let existing = self.inner.find_topic(storage, topic_id).await?;
+        // Owner-only deletion must distinguish an already-deleted topic after
+        // verifying its original author; do not expose a tombstone on public reads.
+        // The transaction claim still fences the live row and returns TopicDeleted.
+        let existing =
+            topic::TopicService::find_topic_raw(&self.db, storage, topic_id, false).await?;
         enforce_owned_scope(
             &security,
             Resource::ForumTopics,

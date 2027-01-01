@@ -162,7 +162,12 @@ async fn exercise_delete_admission(db: DatabaseConnection, events: Transactional
                 .await
                 .unwrap();
             ModerationService::new(db.clone(), events.clone())
-                .mark_solution(tenant, topic, reply.id, admin.clone())
+                .mark_solution(
+                    rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                    topic,
+                    reply.id,
+                    admin.clone(),
+                )
                 .await
                 .unwrap();
             let static_reads = Arc::new(AtomicUsize::new(0));

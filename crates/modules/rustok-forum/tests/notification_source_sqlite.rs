@@ -584,7 +584,11 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     assert_eq!(cross_tenant, NotificationOpenAuthorization::Unavailable);
 
     ModerationService::new(db.clone(), event_bus)
-        .close_topic(tenant_id, topic.id, admin)
+        .close_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic.id,
+            admin,
+        )
         .await
         .expect("topic should close through owner workflow");
     let closed = provider

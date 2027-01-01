@@ -653,7 +653,9 @@ impl TopicService {
     /// `m20260713_000009_add_forum_soft_delete_revisions`) but is intentionally
     /// not modelled on `forum_topic::Model`, so the filter is expressed as raw
     /// SQL, consistent with the other soft-delete helpers in this module.
-    async fn find_topic_raw<C: ConnectionTrait + std::marker::Send + std::marker::Sync>(
+    pub(super) async fn find_topic_raw<
+        C: ConnectionTrait + std::marker::Send + std::marker::Sync,
+    >(
         db: &C,
         storage: StorageScope,
         topic_id: Uuid,
@@ -2032,11 +2034,7 @@ impl TopicService {
     ) -> ForumResult<TopicResponse> {
         let (input, quote_inputs) = input.into_parts();
         enforce_scope(&security, Resource::ForumTopics, Action::Create)?;
-        crate::audience::validate_create_transport_context(
-            storage.for_adapter(),
-            &security,
-            context.as_ref(),
-        )?;
+        crate::audience::validate_create_transport_context(storage, &security, context.as_ref())?;
         validate_topic_title(&input.title)?;
         let content_limits =
             ForumContentLimits::resolve(&self.settings, storage.for_adapter()).await?;
@@ -2087,13 +2085,7 @@ impl TopicService {
         let txn = begin_storage_write(&self.db).await?;
         lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         create_audience
-            .require_in_tx(
-                &txn,
-                storage.for_adapter(),
-                input.category_id,
-                &security,
-                context,
-            )
+            .require_in_tx(&txn, storage, input.category_id, &security, context)
             .await?;
         CategoryService::ensure_exists_in_tx(&txn, storage, input.category_id).await?;
         super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
@@ -2267,7 +2259,7 @@ impl TopicService {
             )
             .with_taxonomy_port(self.taxonomy_port.clone());
         let author_viewer = visibility.author_edit_viewer(
-            storage.for_adapter(),
+            storage,
             &security,
             Resource::ForumTopics,
             self.quote_context.clone(),
@@ -2401,7 +2393,7 @@ impl TopicService {
         // the current topic policy while that lock and the source row are held.
         if let Some(viewer) = &author_viewer
             && !visibility
-                .is_topic_owner_visible_in_tx(&txn, storage.for_adapter(), topic_id, viewer)
+                .is_topic_owner_visible_in_tx(&txn, storage, topic_id, viewer)
                 .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -3064,12 +3056,7 @@ impl TopicService {
                     continue;
                 }
                 if !visibility
-                    .is_topic_visible(
-                        storage.for_adapter(),
-                        topic.id,
-                        channel_slug.as_deref(),
-                        &viewer,
-                    )
+                    .is_topic_visible(storage, topic.id, channel_slug.as_deref(), &viewer)
                     .await?
                 {
                     continue;

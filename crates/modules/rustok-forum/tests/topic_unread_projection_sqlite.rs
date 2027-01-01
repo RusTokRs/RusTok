@@ -290,7 +290,12 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
     assert!(revision_unread.is_unread);
 
     moderation
-        .hide_reply(tenant_id, second_reply.id, reply_topic, author.clone())
+        .hide_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            second_reply.id,
+            reply_topic,
+            author.clone(),
+        )
         .await
         .expect("moderator should hide the unread reply");
     let after_hide = projection
@@ -478,7 +483,12 @@ async fn late_approval_below_read_position_becomes_unread() {
 
     let moderation = ModerationService::new(db.clone(), event_bus);
     moderation
-        .approve_reply(tenant_id, second_pending.id, topic_id, author.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            second_pending.id,
+            topic_id,
+            author.clone(),
+        )
         .await
         .expect("position two should be approved first");
     ForumTopicReadStateService::new(db.clone())
@@ -510,7 +520,12 @@ async fn late_approval_below_read_position_becomes_unread() {
     assert!(before_late_approval.items.is_empty());
 
     moderation
-        .approve_reply(tenant_id, first_pending.id, topic_id, author)
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            first_pending.id,
+            topic_id,
+            author,
+        )
         .await
         .expect("position one should be approved after the read snapshot");
     let after_late_approval = projection

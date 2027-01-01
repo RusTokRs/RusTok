@@ -50,7 +50,7 @@ async fn inherited_base_floor_hides_descendant_topic_across_read_and_discovery_o
     assert!(
         visibility
             .is_topic_visible(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                 topic,
                 None,
                 &ForumTopicAudienceViewer::public()
@@ -76,7 +76,7 @@ async fn inherited_base_floor_hides_descendant_topic_across_read_and_discovery_o
     assert!(
         !visibility
             .is_topic_visible(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                 topic,
                 None,
                 &ForumTopicAudienceViewer::public()
@@ -86,7 +86,11 @@ async fn inherited_base_floor_hides_descendant_topic_across_read_and_discovery_o
     );
     assert!(
         !visibility
-            .is_topic_owner_visible(port.tenant, topic, &ForumTopicAudienceViewer::public())
+            .is_topic_owner_visible(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                &ForumTopicAudienceViewer::public()
+            )
             .await
             .unwrap()
     );
@@ -264,13 +268,22 @@ async fn inherited_richer_topic_layer_is_required_even_when_topic_local_layer_al
         .with_settings_providers(public_read_settings());
     assert!(
         !visibility
-            .is_topic_owner_visible(port.tenant, topic, &viewer)
+            .is_topic_owner_visible(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                &viewer
+            )
             .await
             .unwrap()
     );
     assert!(
         !visibility
-            .is_topic_visible(port.tenant, topic, None, &viewer)
+            .is_topic_visible(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                None,
+                &viewer
+            )
             .await
             .unwrap()
     );
@@ -300,13 +313,22 @@ async fn inherited_richer_topic_layer_is_required_even_when_topic_local_layer_al
     .unwrap();
     assert!(
         visibility
-            .is_topic_owner_visible(port.tenant, topic, &viewer)
+            .is_topic_owner_visible(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                &viewer
+            )
             .await
             .unwrap()
     );
     assert!(
         visibility
-            .is_topic_visible(port.tenant, topic, None, &viewer)
+            .is_topic_visible(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                None,
+                &viewer
+            )
             .await
             .unwrap()
     );
@@ -362,7 +384,11 @@ async fn topic_provider_failure_is_not_a_successful_absence_or_public_list() {
         .with_taxonomy_port(Arc::new(port.clone()));
     assert!(matches!(
         visibility
-            .is_topic_owner_visible(port.tenant, topic, &viewer)
+            .is_topic_owner_visible(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                &viewer
+            )
             .await,
         Err(ForumError::CapabilityFailure { .. })
     ));
@@ -386,7 +412,11 @@ async fn topic_policy_read_retains_transaction_for_inherited_provider_projection
     let reader = rustok_forum::ForumTopicAudiencePolicyService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()));
     let result = reader
-        .get(port.tenant, topic, rustok_core::SecurityContext::system())
+        .get(
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+            topic,
+            rustok_core::SecurityContext::system(),
+        )
         .await
         .unwrap();
     assert_eq!(result.inherited_category_layers.len(), 1);
@@ -398,7 +428,11 @@ async fn topic_policy_read_retains_transaction_for_inherited_provider_projection
         .with_taxonomy_port(Arc::new(port.clone()));
     assert!(matches!(
         failing
-            .get(port.tenant, topic, rustok_core::SecurityContext::system())
+            .get(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                rustok_core::SecurityContext::system()
+            )
             .await,
         Err(ForumError::CapabilityFailure { .. })
     ));
@@ -464,10 +498,10 @@ async fn engagement_writes_keep_provider_transaction_and_refuse_inherited_denial
     let reports = rustok_forum::ForumModerationReportService::new(db.clone(), None, None)
         .with_taxonomy_port(Arc::new(port.clone()));
     assert!(
-        matches!(reports.report_topic(port.tenant, topic, security.clone(), context.clone(), rustok_moderation_ports::ModerationReasonCode::Spam).await, Err(ForumError::TopicNotFound(id)) if id == topic)
+        matches!(reports.report_topic(rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"), topic, security.clone(), context.clone(), rustok_moderation_ports::ModerationReasonCode::Spam).await, Err(ForumError::TopicNotFound(id)) if id == topic)
     );
     assert!(
-        matches!(reports.report_reply(port.tenant, reply, security.clone(), context.clone(), rustok_moderation_ports::ModerationReasonCode::Spam).await, Err(ForumError::ReplyNotFound(id)) if id == reply)
+        matches!(reports.report_reply(rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"), reply, security.clone(), context.clone(), rustok_moderation_ports::ModerationReasonCode::Spam).await, Err(ForumError::ReplyNotFound(id)) if id == reply)
     );
     let read_state = rustok_forum::ForumVisibilityScopedReadStateService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()));

@@ -29,7 +29,8 @@ impl ForumStorefrontAudienceTopicQuery {
 
         locale: Option<String>,
     ) -> Result<Option<GqlForumTopic>> {
-        let (tenant_id, topic) = load_storefront_audience_topic(ctx, id, locale.as_deref()).await?;
+        let (storage, topic) = load_storefront_audience_topic(ctx, id, locale.as_deref()).await?;
+        let tenant_id = storage.for_adapter();
         let Some(topic) = topic else {
             return Ok(None);
         };
@@ -46,7 +47,7 @@ impl ForumStorefrontAudienceTopicQuery {
         .await;
         let cover_url = covers.remove(&topic.id);
         let can_manage_solution = crate::ModerationService::can_manage_solution_as_author(
-            tenant_id,
+            storage,
             &topic,
             ctx.data_opt::<AuthContext>(),
         );
@@ -70,7 +71,8 @@ impl ForumStorefrontAudienceTopicQuery {
 
         locale: Option<String>,
     ) -> Result<Option<String>> {
-        let (tenant_id, topic) = load_storefront_audience_topic(ctx, id, locale.as_deref()).await?;
+        let (storage, topic) = load_storefront_audience_topic(ctx, id, locale.as_deref()).await?;
+        let tenant_id = storage.for_adapter();
         let Some(topic) = topic else {
             return Ok(None);
         };
@@ -101,7 +103,7 @@ async fn load_storefront_audience_topic(
     ctx: &Context<'_>,
     id: Uuid,
     requested_locale: Option<&str>,
-) -> Result<(Uuid, Option<TopicResponse>)> {
+) -> Result<(rustok_api::StorageScope, Option<TopicResponse>)> {
     require_module_enabled(ctx, MODULE_SLUG).await?;
     super::require_public_forum_channel_enabled(ctx).await?;
 
@@ -148,7 +150,7 @@ async fn load_storefront_audience_topic(
             .await?
     };
 
-    Ok((tenant_id, topic))
+    Ok((storage, topic))
 }
 
 fn public_channel_slug(ctx: &Context<'_>) -> Option<String> {

@@ -118,7 +118,7 @@ pub(crate) async fn reconcile_topic_merge_follow_up_relations_in_tx(
     ForumTopicMergeAudienceReconciliationService::new(db.clone(), event_bus.clone())
         .reconcile_in_tx(
             txn,
-            storage.for_adapter(),
+            storage,
             merge_operation_id,
             actor_id,
             derive_follow_up_operation_id(merge_operation_id, FOLLOW_UP_DOMAIN_AUDIENCE),

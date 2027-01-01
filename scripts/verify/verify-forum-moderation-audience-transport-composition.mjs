@@ -234,26 +234,28 @@ for (const oldRoute of [
 
 for (const marker of [
   "fn exact_transport_context(",
-  "context.tenant_id != tenant_id.to_string()",
+  "context.tenant_id != storage.for_adapter().to_string()",
   "context.actor.kind != PortActorKind::User",
   "context.actor.id != user_id.to_string()",
 ]) {
   requireText(authorization, marker, `owner authorization is missing ${marker}`);
 }
-const topicContextIndex = authorization.indexOf(
-  "let context = exact_transport_context(tenant_id, security, context)?;",
-);
-const topicLookupIndex = authorization.indexOf("let topic = forum_topic::Entity::find_by_id(topic_id)");
-if (topicContextIndex < 0 || topicLookupIndex < 0 || topicContextIndex > topicLookupIndex) {
-  failures.push("topic moderation context identity must be validated before target lookup");
-}
-const replyContextIndex = authorization.indexOf(
-  "let context = exact_transport_context(tenant_id, security, context)?;",
-  topicContextIndex + 1,
-);
-const replyLookupIndex = authorization.indexOf("let reply = forum_reply::Entity::find_by_id(reply_id)");
-if (replyContextIndex < 0 || replyLookupIndex < 0 || replyContextIndex > replyLookupIndex) {
-  failures.push("reply moderation context identity must be validated before target lookup");
+// Scope the ordering assertion to each entry point. A check in a different
+// method must not satisfy a missing authorization check on this method.
+for (const [method, entity] of [
+  ["evaluate_topic", "forum_topic"],
+  ["evaluate_topic_in_tx", "forum_topic"],
+  ["require_reply_in_tx", "forum_reply"],
+  ["evaluate_reply", "forum_reply"],
+]) {
+  const start = authorization.indexOf(`pub async fn ${method}(`);
+  const end = authorization.indexOf("\n    pub async fn ", start + 1);
+  const body = start < 0 ? "" : authorization.slice(start, end < 0 ? undefined : end);
+  const contextIndex = body.indexOf("let context = exact_transport_context(storage, security, context)?;");
+  const lookupIndex = body.indexOf(`rows::<${entity}::Entity>()`);
+  if (contextIndex < 0 || lookupIndex < 0 || contextIndex > lookupIndex) {
+    failures.push(`${method}: moderation context identity must be validated before target lookup`);
+  }
 }
 rejectText(
   authorization,
@@ -266,21 +268,21 @@ for (const marker of [
   "pub async fn clear_solution_with_audience_context(",
   "if is_exact_topic_author(&security, locked_topic.author_id)",
   "enforce_owned_scope(",
-  ".require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)",
-  "let txn = self.db.begin().await?",
+  ".require_topic_in_tx(&txn, storage, topic_id, &security, context)",
+  "let txn = rustok_api::bound_table::begin_storage_write(&self.db).await?",
 ]) {
   requireText(owner, marker, `ModerationService owner is missing ${marker}`);
 }
-const ownerAuthorizationIndex = owner.indexOf(
-  ".require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)",
-);
-const ownerWriteIndex = owner.indexOf("forum_solution::Entity::delete_many()");
-if (
-  ownerAuthorizationIndex < 0 ||
-  ownerWriteIndex < 0 ||
-  ownerAuthorizationIndex > ownerWriteIndex
-) {
-  failures.push("moderator audience authorization must remain before solution writes");
+for (const method of ["mark_solution_with_optional_audience_context", "clear_solution_with_optional_audience_context"]) {
+  const start = owner.indexOf(`async fn ${method}(`);
+  const end = owner.indexOf("\n    async fn ", start + 1);
+  const body = start < 0 ? "" : owner.slice(start, end < 0 ? undefined : end);
+  const authIndex = body.indexOf(".require_topic_in_tx(&txn, storage, topic_id, &security, context)");
+  const writeIndex = body.indexOf("forum_solution::Entity::delete_many()");
+  const lockIndex = body.indexOf("lock_category_tree_in_tx(&txn, storage.for_adapter())");
+  if (lockIndex < 0 || authIndex < lockIndex || writeIndex < 0 || authIndex > writeIndex) {
+    failures.push(`${method}: moderator audience authorization must remain after the category lock and before solution writes`);
+  }
 }
 
 requireText(crateRoot, "mod moderation_transport;", "Forum crate root must register moderation transport helper");

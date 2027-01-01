@@ -183,7 +183,11 @@ async fn exact_visibility_scope_is_bounded_ordered_and_non_oracular() {
     )
     .await;
     ModerationService::new(db.clone(), event_bus.clone())
-        .close_topic(tenant_id, closed_topic, admin.clone())
+        .close_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            closed_topic,
+            admin.clone(),
+        )
         .await
         .expect("topic should close");
     let foreign_topic = create_topic(

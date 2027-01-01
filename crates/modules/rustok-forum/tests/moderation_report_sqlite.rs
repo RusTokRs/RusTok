@@ -253,7 +253,7 @@ async fn topic_report_hands_current_revision_and_reporter_to_moderation_intake()
 
     let returned = service
         .report_topic(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic_id,
             reporter.clone(),
             write_context(tenant_id, &reporter),
@@ -307,7 +307,7 @@ async fn reply_report_hands_forum_post_subject_to_moderation_intake() {
 
     service
         .report_reply(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             reply_id,
             reporter.clone(),
             write_context(tenant_id, &reporter),
@@ -345,7 +345,7 @@ async fn author_cannot_report_own_topic_and_intake_is_not_called() {
 
     let error = service
         .report_topic(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic_id,
             author.clone(),
             write_context(tenant_id, &author),
@@ -378,7 +378,7 @@ async fn unknown_topic_is_reported_as_not_found_without_intake_call() {
 
     let error = service
         .report_topic(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             unknown_topic,
             reporter.clone(),
             write_context(tenant_id, &reporter),
@@ -407,7 +407,7 @@ async fn missing_moderation_intake_fails_closed_with_capability_failure() {
     let service = ForumModerationReportService::new(db.clone(), None, None);
     let error = service
         .report_topic(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic_id,
             reporter.clone(),
             write_context(tenant_id, &reporter),
@@ -439,13 +439,17 @@ async fn archived_and_deleted_topics_cannot_be_reported_through_hidden_subjects(
     let service = ForumModerationReportService::new(db.clone(), None, Some(recording.clone()));
 
     ModerationService::new(db.clone(), event_bus.clone())
-        .archive_topic(tenant_id, topic_id, admin.clone())
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await
         .expect("topic archive should succeed");
     assert!(matches!(
         service
             .report_topic(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 topic_id,
                 reporter.clone(),
                 write_context(tenant_id, &reporter),
@@ -457,7 +461,7 @@ async fn archived_and_deleted_topics_cannot_be_reported_through_hidden_subjects(
     assert!(matches!(
         service
             .report_reply(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 reply_id,
                 reporter.clone(),
                 write_context(tenant_id, &reporter),
@@ -479,7 +483,7 @@ async fn archived_and_deleted_topics_cannot_be_reported_through_hidden_subjects(
     assert!(matches!(
         service
             .report_topic(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 topic_id,
                 admin.clone(),
                 write_context(tenant_id, &admin),
@@ -491,7 +495,7 @@ async fn archived_and_deleted_topics_cannot_be_reported_through_hidden_subjects(
     assert!(matches!(
         service
             .report_reply(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 reply_id,
                 admin.clone(),
                 write_context(tenant_id, &admin),
@@ -540,4 +544,72 @@ async fn selected_moderation_subject_factories_require_native_event_bus() {
     assert!(adapters.contains("forum", ModerationSubjectKind::ForumTopic));
     assert!(adapters.contains("forum", ModerationSubjectKind::ForumPost));
     assert!(!adapters.contains("groups", ModerationSubjectKind::GroupMembership));
+}
+
+#[tokio::test]
+async fn wrong_storage_or_actor_cannot_submit_a_report() {
+    let (db, events, tenant_id) = setup().await;
+    let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let replier = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let reporter = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let (topic, reply) = seed_topic_and_reply(&db, &events, tenant_id, &author, &replier).await;
+    let recording = Arc::new(RecordingReportIntake {
+        report_id: Uuid::new_v4(),
+        submissions: Mutex::new(Vec::new()),
+    });
+    let service = ForumModerationReportService::new(db, None, Some(recording.clone()));
+    let local = rustok_api::StorageScope::try_from(tenant_id).unwrap();
+    let foreign_id = Uuid::new_v4();
+    let foreign = rustok_api::StorageScope::try_from(foreign_id).unwrap();
+    assert!(matches!(
+        service.report_topic(foreign, topic, reporter.clone(), write_context(foreign_id, &reporter), ModerationReasonCode::Spam).await,
+        Err(ForumError::TopicNotFound(id)) if id == topic
+    ));
+    assert!(matches!(
+        service.report_reply(foreign, reply, reporter.clone(), write_context(foreign_id, &reporter), ModerationReasonCode::Spam).await,
+        Err(ForumError::ReplyNotFound(id)) if id == reply
+    ));
+    for context in [
+        write_context(foreign_id, &reporter),
+        write_context(tenant_id, &author),
+    ] {
+        assert!(matches!(
+            service
+                .report_topic(
+                    local,
+                    topic,
+                    reporter.clone(),
+                    context.clone(),
+                    ModerationReasonCode::Spam
+                )
+                .await,
+            Err(ForumError::Validation(_))
+        ));
+        assert!(matches!(
+            service
+                .report_reply(
+                    local,
+                    reply,
+                    reporter.clone(),
+                    context,
+                    ModerationReasonCode::Spam
+                )
+                .await,
+            Err(ForumError::Validation(_))
+        ));
+    }
+    assert!(recording.submissions.lock().unwrap().is_empty());
+    assert_eq!(
+        service
+            .report_topic(
+                local,
+                topic,
+                reporter.clone(),
+                write_context(tenant_id, &reporter),
+                ModerationReasonCode::Spam
+            )
+            .await
+            .unwrap(),
+        recording.report_id
+    );
 }

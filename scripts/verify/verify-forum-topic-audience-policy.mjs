@@ -201,19 +201,19 @@ for (const marker of [
   "pub async fn get(",
   "pub async fn set(",
   "enforce_scope(&security, Resource::ForumTopics, Action::Manage)?",
-  "lock_category_tree_in_tx(&txn, tenant_id).await?",
-  "lock_topic_audience_in_tx(&txn, tenant_id, topic_id).await?",
-  "load_category_audience_policy_with_port( self.inner.taxonomy_port.as_ref(), &txn, (&txn).into(), tenant_id, topic.category_id, )",
+  "lock_category_tree_in_tx(&txn, storage.for_adapter()).await?",
+  "lock_topic_audience_scopes_in_tx(&txn, storage, &[topic_id])",
+  "load_category_audience_policy_with_port( self.inner.taxonomy_port.as_ref(), &txn, (&txn).into(), storage, topic.category_id, )",
   "forum_topic_audience_policy::Entity::delete_many()",
-  "insert_roles(&txn, tenant_id, topic_id, &constraints).await?",
-  "insert_channels(&txn, tenant_id, topic_id, &constraints).await?",
-  "insert_groups(&txn, tenant_id, topic_id, &constraints).await?",
-  "insert_users(&txn, tenant_id, topic_id, &constraints).await?",
+  "insert_roles(txn, storage, topic_id, &constraints).await?",
+  "insert_channels(txn, storage, topic_id, &constraints).await?",
+  "insert_groups(txn, storage, topic_id, &constraints).await?",
+  "insert_users(txn, storage, topic_id, &constraints).await?",
   "inherited_category_layers",
   "Every layer remains independently required.",
   "configured_constraints",
   "load_topic_layer",
-  "Forum topic audience storage contains an empty local layer",
+  "super::audience_storage::load_audience_layers_raw(",
 ]) {
   requireText(owner, marker, `topic audience owner is missing ${marker}`);
 }
@@ -231,13 +231,14 @@ requireText(storage, "Forum audience storage contains an empty local layer",
 // `lock_topic_audience_in_tx` never existed: the seam takes the category tree lock, then the active
 // topic write lock and the scope lock, and only then reads the category snapshot. Asserting both
 // topic locks is strictly stronger than the single name the guard asked for.
+requireText(owner, ".insert_legacy_on::<forum_topic_audience_policy::Entity>", "canonical writer must bind the policy row before writing selectors");
 const topicAudienceOrder = [
   "lock_category_tree_in_tx",
   "lock_active_topic_audience_write_in_tx",
   "lock_topic_audience_scopes_in_tx",
   "load_category_audience_policy",
   "forum_topic_audience_policy::Entity::delete_many()",
-  "forum_topic_audience_policy::ActiveModel",
+  "insert_topic_layer_in_tx(&txn, storage, topic_id, &constraints",
   "txn.commit().await?",
 ];
 // The order must hold inside one `set` implementation, whichever file the seam composes it from.

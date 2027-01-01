@@ -72,6 +72,9 @@ async fn create_category(
     parent_id: Option<Uuid>,
 ) -> Uuid {
     CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
@@ -101,6 +104,9 @@ async fn create_topic(
     slug: &str,
 ) -> Uuid {
     TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -161,7 +167,9 @@ async fn topic_audience_layer_narrows_inherited_category_layers_and_remains_boun
     )
     .await;
 
-    let category_policies = ForumCategoryAudiencePolicyService::new(db.clone());
+    let category_policies = ForumCategoryAudiencePolicyService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     category_policies
         .set(
             tenant_id,
@@ -196,10 +204,12 @@ async fn topic_audience_layer_narrows_inherited_category_layers_and_remains_boun
         .collect::<Vec<_>>();
     let allowed_user_id = Uuid::new_v4();
     let denied_user_id = Uuid::new_v4();
-    let topic_policies = ForumTopicAudiencePolicyService::new(db.clone());
+    let topic_policies = ForumTopicAudiencePolicyService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     let persisted = topic_policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -233,14 +243,18 @@ async fn topic_audience_layer_narrows_inherited_category_layers_and_remains_boun
 
     assert!(matches!(
         topic_policies
-            .get(tenant_id, topic, SecurityContext::public_read())
+            .get(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic,
+                SecurityContext::public_read()
+            )
             .await,
         Err(ForumError::Forbidden(_))
     ));
 
     let cleared = topic_policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -261,7 +275,7 @@ async fn topic_audience_layer_narrows_inherited_category_layers_and_remains_boun
 
     topic_policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -278,7 +292,7 @@ async fn topic_audience_layer_narrows_inherited_category_layers_and_remains_boun
 
     assert!(matches!(
         topic_policies
-            .get(tenant_id, foreign_topic, admin.clone())
+            .get(rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), foreign_topic, admin.clone())
             .await,
         Err(ForumError::TopicNotFound(id)) if id == foreign_topic
     ));
@@ -356,7 +370,7 @@ async fn topic_audience_layer_narrows_inherited_category_layers_and_remains_boun
     .await
     .expect("direct empty layer fixture should insert");
     assert!(matches!(
-        topic_policies.get(tenant_id, empty_topic, admin).await,
+        topic_policies.get(rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), empty_topic, admin).await,
         Err(ForumError::Validation(message)) if message.contains("empty local layer")
     ));
 }

@@ -48,9 +48,21 @@ async fn owner_reply_commands_enforce_lock_moderation_and_soft_delete() {
     )
     .await;
 
-    let service = ReplyService::new(db.clone(), event_bus(db.clone()))
-        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
-    let owner = SecurityContext::new(UserRole::Manager, Some(author_id));
+    let service = ReplyService::new(db.clone(), event_bus(db.clone())).with_settings_providers(
+        posting_cooldown::zero_cooldown_providers_with(
+            serde_json::json!({"allow_user_content_deletion": true}),
+        ),
+    );
+    let owner = SecurityContext::from_permissions(
+        UserRole::Customer,
+        Some(author_id),
+        [
+            rustok_api::Permission::FORUM_TOPICS_READ,
+            rustok_api::Permission::FORUM_REPLIES_CREATE,
+            rustok_api::Permission::FORUM_REPLIES_READ,
+            rustok_api::Permission::FORUM_REPLIES_DELETE,
+        ],
+    );
     let locked_error = service
         .create(
             storage,
@@ -60,7 +72,10 @@ async fn owner_reply_commands_enforce_lock_moderation_and_soft_delete() {
         )
         .await
         .expect_err("locked topic must reject owner reply command");
-    assert!(matches!(locked_error, ForumError::TopicLocked));
+    assert!(
+        matches!(locked_error, ForumError::TopicLocked),
+        "{locked_error:?}"
+    );
 
     let pending = service
         .create(
@@ -78,7 +93,7 @@ async fn owner_reply_commands_enforce_lock_moderation_and_soft_delete() {
 
     ModerationService::new(db.clone(), event_bus(db.clone()))
         .approve_reply(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             pending.id,
             moderated_topic_id,
             SecurityContext::new(UserRole::Admin, Some(moderator_id)),
@@ -198,15 +213,28 @@ async fn owner_topic_restore_rehydrates_closed_locked_solution_thread() {
     assert_eq!(reply.status, "approved");
 
     moderation_service
-        .mark_solution(tenant_id, topic_id, reply.id, moderator.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            reply.id,
+            moderator.clone(),
+        )
         .await
         .expect("reply should become solution");
     moderation_service
-        .close_topic(tenant_id, topic_id, moderator.clone())
+        .close_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            moderator.clone(),
+        )
         .await
         .expect("topic should be closed before deletion");
     moderation_service
-        .lock_topic(tenant_id, topic_id, moderator.clone())
+        .lock_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            moderator.clone(),
+        )
         .await
         .expect("topic should be locked before deletion");
 
@@ -726,7 +754,7 @@ async fn restore_rejects_mismatched_snapshot_author_without_consuming_tombstone(
             scalar_i64(
                 &db,
                 format!(
-                    "SELECT COUNT(*) FROM {table} WHERE tenant_id = {} AND reply_id = {}",
+                    "SELECT COUNT(*) AS value FROM {table} WHERE tenant_id = {} AND reply_id = {}",
                     sql_uuid(tenant_id),
                     sql_uuid(reply.id),
                 )
@@ -790,7 +818,7 @@ async fn reply_relocation_rejects_tombstones_before_mutation() {
     let position = scalar_i64(
         &db,
         format!(
-            "SELECT position FROM forum_replies WHERE id = {}",
+            "SELECT position AS value FROM forum_replies WHERE id = {}",
             sql_uuid(deleted.id),
         ),
     )

@@ -1,4 +1,4 @@
-use rustok_api::{Action, PortActorKind, PortContext, Resource};
+use rustok_api::{Action, PortActorKind, PortContext, Resource, StorageScope};
 use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
@@ -101,6 +101,7 @@ impl ForumTopicAudienceViewer {
 /// or treat this value as a reusable grant.
 #[derive(PartialEq)]
 pub(super) struct TopicReadAdmission {
+    storage: StorageScope,
     topic_id: Uuid,
     category_id: Uuid,
     author_id: Option<Uuid>,
@@ -114,7 +115,8 @@ impl TopicReadAdmission {
     }
 
     pub(super) fn matches_model(&self, topic: &ForumTopicModel) -> bool {
-        topic.id == self.topic_id
+        self.storage.matches(topic.tenant_id)
+            && topic.id == self.topic_id
             && topic.category_id == self.category_id
             && topic.author_id == self.author_id
             && topic.status == self.status
@@ -180,8 +182,10 @@ impl ForumTopicAudienceVisibilityService {
         Self::new(db, None)
     }
 
-    pub async fn anonymous_reading_allowed(&self, tenant_id: Uuid) -> ForumResult<bool> {
-        self.settings.anonymous_reading_allowed(tenant_id).await
+    pub async fn anonymous_reading_allowed(&self, storage: StorageScope) -> ForumResult<bool> {
+        self.settings
+            .anonymous_reading_allowed(storage.for_adapter())
+            .await
     }
 
     /// Missing, foreign, closed, category-denied, route-channel-denied or
@@ -189,13 +193,17 @@ impl ForumTopicAudienceVisibilityService {
     /// which policy rejected the target.
     pub async fn is_topic_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         channel_slug: Option<&str>,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<bool> {
-        self.validate_viewer_context(tenant_id, viewer)?;
-        if !viewer.is_authenticated() && !self.settings.anonymous_reading_allowed(tenant_id).await?
+        self.validate_viewer_context(storage, viewer)?;
+        if !viewer.is_authenticated()
+            && !self
+                .settings
+                .anonymous_reading_allowed(storage.for_adapter())
+                .await?
         {
             return Ok(false);
         }
@@ -206,13 +214,13 @@ impl ForumTopicAudienceVisibilityService {
         )?;
         if !ForumTopicVisibilityService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .is_topic_visible(super::storage_scope(tenant_id)?, topic_id, &scope)
+            .is_topic_visible(storage, topic_id, &scope)
             .await?
         {
             return Ok(false);
         }
 
-        self.policy_allows(tenant_id, topic_id, viewer).await
+        self.policy_allows(storage, topic_id, viewer).await
     }
 
     /// Exact owner-read visibility for a topic and resources owned by that topic.
@@ -223,30 +231,26 @@ impl ForumTopicAudienceVisibilityService {
     /// both resolve to `false`.
     pub async fn is_topic_owner_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<bool> {
-        self.validate_viewer_context(tenant_id, viewer)?;
+        self.validate_viewer_context(storage, viewer)?;
         if !ForumTopicVisibilityService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .is_topic_category_visible_to_viewer(
-                super::storage_scope(tenant_id)?,
-                topic_id,
-                viewer.is_authenticated(),
-            )
+            .is_topic_category_visible_to_viewer(storage, topic_id, viewer.is_authenticated())
             .await?
         {
             return Ok(false);
         }
         if !self
-            .non_public_topic_visible(tenant_id, topic_id, viewer)
+            .non_public_topic_visible(storage, topic_id, viewer)
             .await?
         {
             return Ok(false);
         }
 
-        self.policy_allows(tenant_id, topic_id, viewer).await
+        self.policy_allows(storage, topic_id, viewer).await
     }
 
     /// Authors exercise Update:Own only while admitted to the current
@@ -254,7 +258,7 @@ impl ForumTopicAudienceVisibilityService {
     /// Validate the supplied author transport identity before reading rows.
     pub(super) fn author_edit_viewer(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: &SecurityContext,
         resource: Resource,
         context: Option<PortContext>,
@@ -263,7 +267,7 @@ impl ForumTopicAudienceVisibilityService {
             return Ok(None);
         }
         let viewer = ForumTopicAudienceViewer::for_owner_command(security.clone(), context)?;
-        self.validate_viewer_context(tenant_id, &viewer)?;
+        self.validate_viewer_context(storage, &viewer)?;
         Ok(Some(viewer))
     }
 
@@ -272,19 +276,19 @@ impl ForumTopicAudienceVisibilityService {
     /// inputs after hydration before releasing any content.
     pub(super) async fn admit_exact_read(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         scope: Option<&ForumTopicVisibilityScope>,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<Option<TopicReadAdmission>> {
         let Some(admission) = self
-            .exact_read_snapshot(tenant_id, topic_id, scope, viewer)
+            .exact_read_snapshot(storage, topic_id, scope, viewer)
             .await?
         else {
             return Ok(None);
         };
         if !self
-            .policy_allows_loaded(tenant_id, &admission.policy, viewer)
+            .policy_allows_loaded(storage, &admission.policy, viewer)
             .await?
         {
             return Ok(None);
@@ -296,13 +300,16 @@ impl ForumTopicAudienceVisibilityService {
     /// facts request. A changed input is a denial, not a grant for the new state.
     pub(super) async fn exact_read_still_current(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         admission: &TopicReadAdmission,
         scope: Option<&ForumTopicVisibilityScope>,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<bool> {
+        if admission.storage != storage {
+            return Ok(false);
+        }
         Ok(self
-            .exact_read_snapshot(tenant_id, admission.topic_id, scope, viewer)
+            .exact_read_snapshot(storage, admission.topic_id, scope, viewer)
             .await?
             .as_ref()
             == Some(admission))
@@ -310,31 +317,29 @@ impl ForumTopicAudienceVisibilityService {
 
     async fn exact_read_snapshot(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         scope: Option<&ForumTopicVisibilityScope>,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<Option<TopicReadAdmission>> {
-        self.validate_viewer_context(tenant_id, viewer)?;
+        self.validate_viewer_context(storage, viewer)?;
         if scope.is_some()
             && !viewer.is_authenticated()
-            && !self.settings.anonymous_reading_allowed(tenant_id).await?
+            && !self
+                .settings
+                .anonymous_reading_allowed(storage.for_adapter())
+                .await?
         {
             return Ok(None);
         }
         // Read identity before the category/channel check so a later move cannot
         // pair a new category policy with the previous category's admission.
-        let topic = match find_topic(&self.db, tenant_id, topic_id).await {
+        let topic = match find_topic(&self.db, storage, topic_id).await {
             Ok(topic) => topic,
             Err(ForumError::TopicNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
-        if super::topic::TopicService::is_topic_deleted(
-            &self.db,
-            crate::services::storage_scope(tenant_id)?,
-            topic_id,
-        )
-        .await?
+        if super::topic::TopicService::is_topic_deleted(&self.db, storage, topic_id).await?
             != Some(false)
         {
             return Ok(None);
@@ -346,7 +351,7 @@ impl ForumTopicAudienceVisibilityService {
                 return Ok(None);
             }
             visibility
-                .is_topic_visible(super::storage_scope(tenant_id)?, topic_id, scope)
+                .is_topic_visible(storage, topic_id, scope)
                 .await?
         } else {
             if !matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
@@ -355,11 +360,7 @@ impl ForumTopicAudienceVisibilityService {
                 return Ok(None);
             }
             visibility
-                .is_topic_category_visible_to_viewer(
-                    super::storage_scope(tenant_id)?,
-                    topic_id,
-                    viewer.is_authenticated(),
-                )
+                .is_topic_category_visible_to_viewer(storage, topic_id, viewer.is_authenticated())
                 .await?
         };
         if !visible {
@@ -369,11 +370,12 @@ impl ForumTopicAudienceVisibilityService {
             self.taxonomy_port.as_ref(),
             &self.db,
             (&self.db).into(),
-            tenant_id,
+            storage,
             &topic,
         )
         .await?;
         Ok(Some(TopicReadAdmission {
+            storage,
             topic_id,
             category_id: topic.category_id,
             author_id: topic.author_id,
@@ -390,12 +392,12 @@ impl ForumTopicAudienceVisibilityService {
     pub(crate) async fn is_topic_owner_visible_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<bool> {
-        self.validate_viewer_context(tenant_id, viewer)?;
-        let topic = match find_topic(txn, tenant_id, topic_id).await {
+        self.validate_viewer_context(storage, viewer)?;
+        let topic = match find_topic(txn, storage, topic_id).await {
             Ok(topic) => topic,
             Err(ForumError::TopicNotFound(_)) => return Ok(false),
             Err(error) => return Err(error),
@@ -405,7 +407,7 @@ impl ForumTopicAudienceVisibilityService {
                 self.taxonomy_port.as_ref(),
                 txn,
                 txn.into(),
-                super::storage_scope(tenant_id)?,
+                storage,
                 topic.category_id,
             )
             .await?
@@ -417,18 +419,18 @@ impl ForumTopicAudienceVisibilityService {
         {
             return Ok(false);
         }
-        self.policy_allows_for_topic(txn, tenant_id, &topic, viewer)
+        self.policy_allows_for_topic(txn, storage, &topic, viewer)
             .await
     }
 
     /// A non-public topic is visible only to its author and to moderators.
     async fn non_public_topic_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<bool> {
-        let topic = match find_topic(&self.db, tenant_id, topic_id).await {
+        let topic = match find_topic(&self.db, storage, topic_id).await {
             Ok(topic) => topic,
             Err(ForumError::TopicNotFound(_)) => return Ok(false),
             Err(error) => return Err(error),
@@ -441,23 +443,23 @@ impl ForumTopicAudienceVisibilityService {
 
     async fn policy_allows(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<bool> {
-        let topic = match find_topic(&self.db, tenant_id, topic_id).await {
+        let topic = match find_topic(&self.db, storage, topic_id).await {
             Ok(topic) => topic,
             Err(ForumError::TopicNotFound(_)) => return Ok(false),
             Err(error) => return Err(error),
         };
-        self.policy_allows_for_topic(&self.db, tenant_id, &topic, viewer)
+        self.policy_allows_for_topic(&self.db, storage, &topic, viewer)
             .await
     }
 
     async fn policy_allows_for_topic<C: ConnectionTrait + crate::AsForumTaxonomyConnection>(
         &self,
         connection: &C,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic: &ForumTopicModel,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<bool> {
@@ -465,32 +467,30 @@ impl ForumTopicAudienceVisibilityService {
             self.taxonomy_port.as_ref(),
             connection,
             connection.as_forum_taxonomy_connection(),
-            tenant_id,
+            storage,
             topic,
         )
         .await?;
 
-        self.policy_allows_loaded(tenant_id, &policy, viewer).await
+        self.policy_allows_loaded(storage, &policy, viewer).await
     }
 
     async fn policy_allows_loaded(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         policy: &ForumTopicAudiencePolicy,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<bool> {
         for layer in &policy.inherited_category_layers {
             if !self
-                .constraints_allow(tenant_id, &layer.constraints, viewer)
+                .constraints_allow(storage, &layer.constraints, viewer)
                 .await?
             {
                 return Ok(false);
             }
         }
         if let Some(constraints) = &policy.configured_constraints
-            && !self
-                .constraints_allow(tenant_id, constraints, viewer)
-                .await?
+            && !self.constraints_allow(storage, constraints, viewer).await?
         {
             return Ok(false);
         }
@@ -499,7 +499,7 @@ impl ForumTopicAudienceVisibilityService {
 
     pub(super) fn validate_viewer_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<()> {
         let Some(context) = viewer.port_context.as_ref() else {
@@ -510,7 +510,7 @@ impl ForumTopicAudienceVisibilityService {
                 "Forum topic audience facts context tenant is invalid".to_string(),
             )
         })?;
-        if context_tenant_id != tenant_id {
+        if !storage.matches(context_tenant_id) {
             return Err(ForumError::Validation(
                 "Forum topic audience facts context tenant does not match the request".to_string(),
             ));
@@ -520,10 +520,11 @@ impl ForumTopicAudienceVisibilityService {
 
     async fn constraints_allow(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         constraints: &ForumAudienceConstraints,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<bool> {
+        let tenant_id = storage.for_adapter();
         if viewer.security.is_public_read() {
             return Ok(ForumAudienceEvaluator::decide(
                 tenant_id,

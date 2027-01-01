@@ -366,8 +366,7 @@ impl FlexAttachedValuesService {
                         .map_err(|error| Error::BadRequest(error.message))?,
                     entity_id,
                     preferred_locale,
-                    rustok_api::StorageScope::try_from(tenant_default_locale)
-                        .expect("fixture storage"),
+                    tenant_default_locale,
                 )
                 .await
                 .map_err(map_flex_host_error)

@@ -410,7 +410,7 @@ impl ForumReadModelService {
         let mut admissions = Vec::with_capacity(topic_ids.len());
         for id in topic_ids.iter().copied().filter(|id| seen.insert(*id)) {
             let admission = visibility
-                .admit_exact_read(storage.for_adapter(), id, scope.as_ref(), &viewer)
+                .admit_exact_read(storage, id, scope.as_ref(), &viewer)
                 .await?
                 .ok_or(ForumError::TopicNotFound(id))?;
             admissions.push(admission);
@@ -563,7 +563,12 @@ impl ForumReadModelService {
                 .with_taxonomy_port(self.taxonomy_port.clone())
                 .with_settings_providers(self.settings.clone());
         let Some(admission) = visibility
-            .admit_exact_read(tenant_id, topic_id, scope.as_ref(), &viewer)
+            .admit_exact_read(
+                crate::services::storage_scope(tenant_id)?,
+                topic_id,
+                scope.as_ref(),
+                &viewer,
+            )
             .await?
         else {
             return denied();
@@ -682,7 +687,12 @@ impl ForumReadModelService {
             }
         }
         if !visibility
-            .exact_read_still_current(tenant_id, &admission, scope.as_ref(), &viewer)
+            .exact_read_still_current(
+                crate::services::storage_scope(tenant_id)?,
+                &admission,
+                scope.as_ref(),
+                &viewer,
+            )
             .await?
         {
             return denied();
@@ -724,7 +734,11 @@ impl ForumReadModelService {
             ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
                 .with_taxonomy_port(self.taxonomy_port.clone())
                 .with_settings_providers(self.settings.clone());
-        if scope.is_some() && !visibility.anonymous_reading_allowed(tenant_id).await? {
+        if scope.is_some()
+            && !visibility
+                .anonymous_reading_allowed(crate::services::storage_scope(tenant_id)?)
+                .await?
+        {
             return Ok(AdmittedTopicRows::default());
         }
         let hidden_category_ids =
@@ -801,7 +815,12 @@ impl ForumReadModelService {
             for topic in candidates.into_iter().take(limit as usize) {
                 after = Some(topic_list_cursor(&topic));
                 let Some(admission) = visibility
-                    .admit_exact_read(tenant_id, topic.id, scope.as_ref(), &viewer)
+                    .admit_exact_read(
+                        crate::services::storage_scope(tenant_id)?,
+                        topic.id,
+                        scope.as_ref(),
+                        &viewer,
+                    )
                     .await?
                 else {
                     continue;
@@ -847,7 +866,12 @@ impl ForumReadModelService {
                 .with_settings_providers(self.settings.clone());
         for admission in admissions {
             if !visibility
-                .exact_read_still_current(tenant_id, admission, scope.as_ref(), &viewer)
+                .exact_read_still_current(
+                    crate::services::storage_scope(tenant_id)?,
+                    admission,
+                    scope.as_ref(),
+                    &viewer,
+                )
                 .await?
             {
                 return Err(ForumError::TopicNotFound(admission.topic_id()));

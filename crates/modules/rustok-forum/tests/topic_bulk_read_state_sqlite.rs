@@ -475,7 +475,12 @@ async fn repeated_topic_mark_clears_late_approval_without_regression() {
         .expect("second pending reply should be created");
     let moderation = ModerationService::new(db.clone(), event_bus);
     moderation
-        .approve_reply(tenant_id, second_pending.id, topic_id, author.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            second_pending.id,
+            topic_id,
+            author.clone(),
+        )
         .await
         .expect("position two should be approved first");
 
@@ -493,7 +498,12 @@ async fn repeated_topic_mark_clears_late_approval_without_regression() {
         .await
         .expect("position two should be marked read");
     moderation
-        .approve_reply(tenant_id, first_pending.id, topic_id, author)
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            first_pending.id,
+            topic_id,
+            author,
+        )
         .await
         .expect("position one should be approved later");
 

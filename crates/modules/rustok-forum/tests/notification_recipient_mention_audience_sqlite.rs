@@ -154,7 +154,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
 
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -445,7 +445,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
 
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -475,7 +475,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
 
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin,
             SetForumTopicAudiencePolicyInput {

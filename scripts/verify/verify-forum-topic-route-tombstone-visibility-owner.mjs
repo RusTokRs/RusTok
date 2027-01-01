@@ -136,9 +136,9 @@ requireText(
 );
 
 for (const marker of [
-  "lock_topic_audience_scopes_in_tx(txn, storage.for_adapter(), &[topic_id]).await",
+  "lock_topic_audience_scopes_in_tx(txn, storage, &[topic_id]).await",
   "is_category_public_to_anonymous_with_port( port, txn, txn.into(), storage, topic.category_id, )",
-  "load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), topic)",
+  "load_policy_for_topic_with_port(port, txn, txn.into(), storage, topic)",
   "ForumAudienceEvaluator::decide(",
   "SecurityContext::public_read()",
   "topic.status == TopicStatus::Open",

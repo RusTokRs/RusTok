@@ -77,7 +77,7 @@ pub async fn mark_topic_solution(
     runtime
         .moderation_service()
         .mark_solution_with_audience_context(
-            tenant.id,
+            super::engagement_storage(&tenant, &auth)?,
             topic_id,
             reply_id,
             forum_security(&auth),
@@ -144,7 +144,7 @@ pub async fn clear_topic_solution(
     runtime
         .moderation_service()
         .clear_solution_with_audience_context(
-            tenant.id,
+            super::engagement_storage(&tenant, &auth)?,
             topic_id,
             forum_security(&auth),
             audience_context,

@@ -265,7 +265,7 @@ impl ForumNotificationSourceProvider {
         }
         if !self
             .visibility_service()
-            .is_topic_visible(storage.for_adapter(), topic_id, None, viewer)
+            .is_topic_visible(storage, topic_id, None, viewer)
             .await
             .map_err(forum_owner_error)?
         {

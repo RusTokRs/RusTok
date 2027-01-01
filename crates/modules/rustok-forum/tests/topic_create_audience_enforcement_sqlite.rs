@@ -117,6 +117,9 @@ async fn create_category(
     parent_id: Option<Uuid>,
 ) -> Uuid {
     CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
@@ -189,10 +192,13 @@ async fn topic_create_command_enforces_inherited_audience_before_writes() {
     let explicit_deny =
         create_category(&db, tenant_id, policy_admin.clone(), "explicit-deny", None).await;
 
-    let policies = ForumCategoryTopicCreateAudiencePolicyService::new(db.clone());
+    let policies = ForumCategoryTopicCreateAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ));
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             role_only,
             policy_admin.clone(),
             SetForumCategoryTopicCreateAudiencePolicyInput {
@@ -206,7 +212,7 @@ async fn topic_create_command_enforces_inherited_audience_before_writes() {
         .expect("role-only topic-create layer should persist");
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             root,
             policy_admin.clone(),
             SetForumCategoryTopicCreateAudiencePolicyInput {
@@ -221,7 +227,7 @@ async fn topic_create_command_enforces_inherited_audience_before_writes() {
     let required_group_id = Uuid::new_v4();
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             group_child,
             policy_admin.clone(),
             SetForumCategoryTopicCreateAudiencePolicyInput {
@@ -235,7 +241,7 @@ async fn topic_create_command_enforces_inherited_audience_before_writes() {
         .expect("group child topic-create layer should persist");
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             explicit_allow,
             policy_admin.clone(),
             SetForumCategoryTopicCreateAudiencePolicyInput {
@@ -250,7 +256,7 @@ async fn topic_create_command_enforces_inherited_audience_before_writes() {
         .expect("explicit allow topic-create layer should persist");
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             explicit_deny,
             policy_admin.clone(),
             SetForumCategoryTopicCreateAudiencePolicyInput {
@@ -265,6 +271,9 @@ async fn topic_create_command_enforces_inherited_audience_before_writes() {
         .expect("explicit deny topic-create layer should persist");
 
     let ordinary = TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     ordinary
         .create(
@@ -336,6 +345,9 @@ async fn topic_create_command_enforces_inherited_audience_before_writes() {
         requests: requests.clone(),
     });
     let composed = TopicService::with_audience_facts(db.clone(), event_bus.clone(), facts_port)
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
 
     assert!(matches!(

@@ -1120,7 +1120,12 @@ async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
     }
 
     ModerationService::new(db.clone(), event_bus.clone())
-        .approve_reply(tenant_id, reply.id, topic.id, admin)
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            topic.id,
+            admin,
+        )
         .await
         .expect("moderator should approve the held reply");
     assert_eq!(
@@ -1211,7 +1216,11 @@ async fn pre_moderation_holds_new_topics_until_a_moderator_approves_them() {
     );
 
     ModerationService::new(db.clone(), event_bus.clone())
-        .reopen_topic(tenant_id, topic.id, admin)
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic.id,
+            admin,
+        )
         .await
         .expect("moderator should approve the held topic");
     assert_eq!(stored_topic_status(&db, topic.id).await, TopicStatus::Open);

@@ -76,7 +76,7 @@ async fn set_moderator(db: &DatabaseConnection, port: &TestTaxonomy, category: U
     ForumCategoryModerationAudiencePolicyService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()))
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).unwrap(),
             category,
             rustok_core::SecurityContext::system(),
             SetForumCategoryModerationAudiencePolicyInput {
@@ -151,7 +151,7 @@ async fn category_policy_management_retains_selected_transaction_and_inheritance
         .with_taxonomy_port(Arc::new(port.clone()));
     let narrowed = moderators
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).unwrap(),
             port.category,
             manager.clone(),
             SetForumCategoryModerationAudiencePolicyInput {
@@ -164,7 +164,7 @@ async fn category_policy_management_retains_selected_transaction_and_inheritance
     assert_eq!(narrowed.effective_layers.len(), 2);
     let cleared = moderators
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).unwrap(),
             port.category,
             manager.clone(),
             SetForumCategoryModerationAudiencePolicyInput {
@@ -178,7 +178,11 @@ async fn category_policy_management_retains_selected_transaction_and_inheritance
     assert_eq!(cleared.effective_layers[0].category_id, port.parent);
     assert_eq!(
         moderators
-            .get(port.tenant, port.category, manager)
+            .get(
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+                port.category,
+                manager
+            )
             .await
             .unwrap(),
         cleared
@@ -229,7 +233,7 @@ async fn category_policy_replacement_rolls_back_when_selected_provider_reload_fa
     assert!(matches!(
         failing
             .set(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
                 port.category,
                 manager.clone(),
                 SetForumCategoryModerationAudiencePolicyInput {
@@ -251,7 +255,11 @@ async fn category_policy_replacement_rolls_back_when_selected_provider_reload_fa
     );
     let intact = ForumCategoryModerationAudiencePolicyService::new(db)
         .with_taxonomy_port(Arc::new(port.clone()))
-        .get(port.tenant, port.category, manager)
+        .get(
+            rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+            port.category,
+            manager,
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -270,14 +278,19 @@ async fn moderation_local_allow_cannot_broaden_ancestor_and_positive_authorizati
     let owner = ForumModerationAudienceAuthorizationService::new(db.clone(), None)
         .with_taxonomy_port(Arc::new(port.clone()));
     let denied = owner
-        .evaluate_topic(port.tenant, topic, &security(user), None)
+        .evaluate_topic(
+            rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+            topic,
+            &security(user),
+            None,
+        )
         .await
         .unwrap();
     assert!(!denied.allowed);
     assert_eq!(denied.denied_by_category_id, Some(port.parent));
     let denied = owner
         .evaluate_reply(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).unwrap(),
             reply,
             topic,
             &security(user),
@@ -289,14 +302,24 @@ async fn moderation_local_allow_cannot_broaden_ancestor_and_positive_authorizati
     assert_eq!(denied.denied_by_category_id, Some(port.parent));
     assert!(matches!(
         owner
-            .require_topic(port.tenant, topic, &security(user), None)
+            .require_topic(
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+                topic,
+                &security(user),
+                None
+            )
             .await,
         Err(ForumError::Forbidden(_))
     ));
     set_moderator(&db, &port, port.parent, user).await;
     assert_eq!(
         owner
-            .require_topic(port.tenant, topic, &security(user), None)
+            .require_topic(
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+                topic,
+                &security(user),
+                None
+            )
             .await
             .unwrap()
             .evaluated_layers,
@@ -304,7 +327,13 @@ async fn moderation_local_allow_cannot_broaden_ancestor_and_positive_authorizati
     );
     assert!(
         owner
-            .require_reply(port.tenant, reply, topic, &security(user), None)
+            .require_reply(
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+                reply,
+                topic,
+                &security(user),
+                None
+            )
             .await
             .unwrap()
             .allowed
@@ -322,7 +351,13 @@ async fn moderation_admission_reads_uncommitted_ancestor_policy_on_the_writer_tr
     let txn = db.begin().await.unwrap();
     assert!(
         owner
-            .evaluate_topic_in_tx(&txn, port.tenant, topic, &security(user), None)
+            .evaluate_topic_in_tx(
+                &txn,
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+                topic,
+                &security(user),
+                None
+            )
             .await
             .unwrap()
             .allowed
@@ -340,13 +375,26 @@ async fn moderation_admission_reads_uncommitted_ancestor_policy_on_the_writer_tr
     // unavailable capability, never unrestricted access or a successful absence.
     assert!(matches!(
         owner
-            .evaluate_topic_in_tx(&txn, port.tenant, topic, &security(user), None)
+            .evaluate_topic_in_tx(
+                &txn,
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+                topic,
+                &security(user),
+                None
+            )
             .await,
         Err(ForumError::CapabilityUnavailable { .. })
     ));
     assert!(matches!(
         owner
-            .require_reply_in_tx(&txn, port.tenant, reply, topic, &security(user), None)
+            .require_reply_in_tx(
+                &txn,
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+                reply,
+                topic,
+                &security(user),
+                None
+            )
             .await,
         Err(ForumError::CapabilityUnavailable { .. })
     ));
@@ -354,7 +402,13 @@ async fn moderation_admission_reads_uncommitted_ancestor_policy_on_the_writer_tr
     let txn = db.begin().await.unwrap();
     assert!(
         owner
-            .require_topic_in_tx(&txn, port.tenant, topic, &security(user), None)
+            .require_topic_in_tx(
+                &txn,
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
+                topic,
+                &security(user),
+                None
+            )
             .await
             .unwrap()
             .allowed
@@ -375,22 +429,39 @@ async fn moderation_commands_deny_inherited_audience_before_mutation_and_keep_pr
     let owner =
         ModerationService::new(db.clone(), bus.clone()).with_taxonomy_port(Arc::new(port.clone()));
     for result in [
-        owner.pin_topic(port.tenant, topic, security(user)).await,
-        owner.close_topic(port.tenant, topic, security(user)).await,
+        owner
+            .pin_topic(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                security(user),
+            )
+            .await,
+        owner
+            .close_topic(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                security(user),
+            )
+            .await,
         owner
             .lock_topic_with_audience_context(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                 topic,
                 security(user),
                 context(&port, user),
             )
             .await,
         owner
-            .approve_reply(port.tenant, reply, topic, security(user))
+            .approve_reply(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                reply,
+                topic,
+                security(user),
+            )
             .await,
         owner
             .approve_reply_with_audience_context(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                 reply,
                 topic,
                 security(user),
@@ -398,10 +469,19 @@ async fn moderation_commands_deny_inherited_audience_before_mutation_and_keep_pr
             )
             .await,
         owner
-            .mark_solution(port.tenant, topic, reply, security(user))
+            .mark_solution(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                reply,
+                security(user),
+            )
             .await,
         owner
-            .clear_solution(port.tenant, topic, security(user))
+            .clear_solution(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                security(user),
+            )
             .await,
     ] {
         assert!(
@@ -428,7 +508,11 @@ async fn moderation_commands_deny_inherited_audience_before_mutation_and_keep_pr
     set_moderator(&db, &port, port.parent, user).await;
     // Positive idempotent command still authorizes, but needs no event journal.
     owner
-        .unpin_topic(port.tenant, topic, security(user))
+        .unpin_topic(
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+            topic,
+            security(user),
+        )
         .await
         .unwrap();
     port.calls.lock().unwrap().clear();
@@ -436,7 +520,11 @@ async fn moderation_commands_deny_inherited_audience_before_mutation_and_keep_pr
     let failing = ModerationService::new(db, bus).with_taxonomy_port(Arc::new(port));
     assert!(matches!(
         failing
-            .pin_topic(unchanged.tenant_id, topic, security(user))
+            .pin_topic(
+                rustok_api::StorageScope::try_from(unchanged.tenant_id).expect("fixture storage"),
+                topic,
+                security(user)
+            )
             .await,
         Err(ForumError::CapabilityFailure { .. })
     ));
@@ -520,6 +608,10 @@ async fn graphql_and_mounted_http_moderation_factories_retain_selected_provider(
                 .uri(format!("/api/forum/topics/{topic}/solution"))
                 .extension(TenantContextExtension(tenant))
                 .extension(AuthContextExtension(auth))
+                .extension(rustok_api::ResolvedRequestLocale {
+                    requested_locale: None,
+                    effective_locale: "en".into(),
+                })
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -536,5 +628,63 @@ async fn graphql_and_mounted_http_moderation_factories_retain_selected_provider(
             .unwrap()
             .unwrap()
             .is_pinned
+    );
+}
+
+#[tokio::test]
+async fn foreign_moderation_targets_never_reach_selected_hierarchy() {
+    let port = TestTaxonomy::new();
+    let (db, topic, reply) = moderation_fixture(&port).await;
+    let user = Uuid::new_v4();
+    let local = rustok_api::StorageScope::try_from(port.tenant).unwrap();
+    let foreign = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
+    let manager = rustok_core::SecurityContext::system();
+    let policy = ForumCategoryModerationAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(Arc::new(port.clone()));
+    let owner = ForumModerationAudienceAuthorizationService::new(db.clone(), None)
+        .with_taxonomy_port(Arc::new(port.clone()));
+    port.calls.lock().unwrap().clear();
+    assert!(matches!(
+        policy.get(foreign, port.category, manager.clone()).await,
+        Err(ForumError::CategoryNotFound(id)) if id == port.category
+    ));
+    assert!(matches!(
+        policy.set(foreign, port.category, manager, SetForumCategoryModerationAudiencePolicyInput {
+            constraints: constraints(user),
+        }).await,
+        Err(ForumError::CategoryNotFound(id)) if id == port.category
+    ));
+    assert!(matches!(
+        owner.evaluate_topic(foreign, topic, &security(user), None).await,
+        Err(ForumError::TopicNotFound(id)) if id == topic
+    ));
+    assert!(matches!(
+        owner.evaluate_reply(foreign, reply, topic, &security(user), None).await,
+        Err(ForumError::ReplyNotFound(id)) if id == reply
+    ));
+    assert!(matches!(
+        owner
+            .evaluate_topic(
+                local,
+                topic,
+                &security(user),
+                Some(context(&port, Uuid::new_v4()))
+            )
+            .await,
+        Err(ForumError::Validation(_))
+    ));
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        owner.require_reply_in_tx(&txn, foreign, reply, topic, &security(user), None).await,
+        Err(ForumError::ReplyNotFound(id)) if id == reply
+    ));
+    txn.rollback().await.unwrap();
+    assert!(port.calls.lock().unwrap().is_empty());
+    assert!(
+        owner
+            .evaluate_topic(local, topic, &security(user), Some(context(&port, user)))
+            .await
+            .unwrap()
+            .allowed
     );
 }

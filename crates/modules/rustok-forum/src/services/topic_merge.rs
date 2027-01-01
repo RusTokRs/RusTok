@@ -411,7 +411,7 @@ impl ForumTopicMergeService {
             self.taxonomy_port.as_ref(),
             &txn,
             (&txn).into(),
-            storage.for_adapter(),
+            storage,
             &target,
         )
         .await?;

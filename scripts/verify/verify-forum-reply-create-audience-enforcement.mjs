@@ -33,6 +33,8 @@ const contractPath =
 const contract = JSON.parse(read(contractPath) || "{}");
 const upstream = JSON.parse(read(contract.policy_contract ?? "") || "{}");
 const authorization = read(contract.authorization_service ?? "");
+const factsOwner = read("crates/modules/rustok-forum/src/audience.rs");
+const topicOwner = read("crates/modules/rustok-forum/src/services/topic_audience.rs");
 const facade = read(contract.reply_facade ?? "");
 const rawOwner = read(contract.raw_reply_owner ?? "");
 const createStart = rawOwner.indexOf("pub(crate) async fn create_command_with_audience_authorization(");
@@ -100,17 +102,19 @@ for (const marker of [
   "pub struct ForumReplyCreateAudienceAuthorization",
   "pub struct ForumReplyCreateAudienceAuthorizationService",
   "enforce_scope(security, Resource::ForumReplies, Action::Create)?",
-  "forum_topic::Entity::find_by_id(topic_id)",
-  ".filter(forum_topic::Column::TenantId.eq(tenant_id))",
+  "super::topic_audience::find_topic(&self.db, storage, topic_id)",
+  "if !storage.matches(topic.tenant_id)",
   "ForumAudienceEvaluator::decide(",
-  "owner_facts_still_required(constraints, security)",
-  "context.ok_or_else(||",
-  "resolve_for_constraints(tenant_id, context, security, constraints)",
+  ".resolve_for_command(",
   "Forum reply creation is unavailable for the current audience",
 ]) {
   requireText(authorization, marker, `reply-create authorization is missing ${marker}`);
 }
-requireText(authorization, "load_topic_reply_create_audience_policy_for_topic( self.taxonomy_port.as_ref(), &self.db, tenant_id, &topic, )", "reply admission must retain selected hierarchy");
+requireText(authorization, "load_topic_reply_create_audience_policy_for_topic( self.taxonomy_port.as_ref(), &self.db, storage, &topic, )", "reply admission must retain selected hierarchy");
+requireText(topicOwner, "storage.rows::<forum_topic::Entity>()", "shared topic reader must bind owner storage");
+requireText(factsOwner, "if owner_facts_required(&constraints, security)", "reply admission must use the canonical owner facts decision");
+requireText(factsOwner, "context.ok_or_else", "missing required command context must fail closed");
+requireText(factsOwner, "FORUM_AUDIENCE_FACTS_CAPABILITY_UNAVAILABLE", "missing required facts must yield a typed capability failure");
 requireText(authorization, "for layer in policy.inherited_category_layers", "reply admission must enforce category layers");
 requireText(authorization, "if let Some(constraints) = policy.configured_constraints", "reply admission must enforce topic narrowing");
 if (topicLocalContract?.composition?.root_category_to_topic_conjunction !== true) failures.push("reply admission contract must retain category-to-topic conjunction");
@@ -149,7 +153,7 @@ if (facadeDelegationIndex < 0) {
   failures.push("reply facade must delegate audience authorization into the raw owner command");
 }
 const authorizationIndex = rawInline.indexOf(
-  ".require_in_tx(&txn, storage.for_adapter(), &topic, &security, context)",
+  ".require_in_tx(&txn, storage, &topic, &security, context)",
 );
 const firstWriteIndex = rawInline.indexOf("forum_reply::ActiveModel");
 if (authorizationIndex < 0 || firstWriteIndex < 0 || authorizationIndex > firstWriteIndex) {
@@ -157,7 +161,7 @@ if (authorizationIndex < 0 || firstWriteIndex < 0 || authorizationIndex > firstW
     "reply-create audience authorization must run inside the owner transaction before reply writes",
   );
 }
-const audienceLockIndex = rawInline.indexOf("lock_topic_reply_create_audience_in_tx(");
+const audienceLockIndex = rawInline.indexOf("lock_topic_reply_create_scopes_in_tx(");
 if (audienceLockIndex < 0 || audienceLockIndex > authorizationIndex) {
   failures.push(
     "reply-create audience authorization must run after the audience scope lock inside the owner transaction",

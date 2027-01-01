@@ -315,7 +315,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
     let moderation = rustok_forum::ModerationService::new(db.clone(), event_bus);
     moderation
         .archive_topic(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4())),
         )

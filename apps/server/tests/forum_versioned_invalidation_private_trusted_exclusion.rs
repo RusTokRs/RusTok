@@ -868,7 +868,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
     ForumTopicAudiencePolicyService::new(db.clone())
         .with_event_bus(event_bus(db.clone()))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             private_topic.id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -896,7 +896,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
     ForumTopicAudiencePolicyService::new(db.clone())
         .with_event_bus(event_bus(db.clone()))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             trusted_topic.id,
             admin,
             SetForumTopicAudiencePolicyInput {

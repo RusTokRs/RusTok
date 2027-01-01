@@ -117,6 +117,9 @@ async fn create_category(
     parent_id: Option<Uuid>,
 ) -> Uuid {
     CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
@@ -146,6 +149,9 @@ async fn create_topic(
     suffix: &str,
 ) -> Uuid {
     TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -280,10 +286,13 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
     )
     .await;
 
-    let policies = ForumCategoryReplyCreateAudiencePolicyService::new(db.clone());
+    let policies = ForumCategoryReplyCreateAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ));
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             role_only,
             policy_admin.clone(),
             SetForumCategoryReplyCreateAudiencePolicyInput {
@@ -297,7 +306,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
         .expect("role-only reply-create layer should persist");
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             root,
             policy_admin.clone(),
             SetForumCategoryReplyCreateAudiencePolicyInput {
@@ -312,7 +321,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
     let required_group_id = Uuid::new_v4();
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             group_child,
             policy_admin.clone(),
             SetForumCategoryReplyCreateAudiencePolicyInput {
@@ -326,7 +335,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
         .expect("group child reply-create layer should persist");
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             explicit_allow,
             policy_admin.clone(),
             SetForumCategoryReplyCreateAudiencePolicyInput {
@@ -341,7 +350,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
         .expect("explicit allow reply-create layer should persist");
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             explicit_deny,
             policy_admin,
             SetForumCategoryReplyCreateAudiencePolicyInput {
@@ -356,6 +365,9 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
         .expect("explicit deny reply-create layer should persist");
 
     let ordinary = ReplyService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     ordinary
         .create(
@@ -432,6 +444,9 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
         requests: requests.clone(),
     });
     let composed = ReplyService::with_audience_facts(db.clone(), event_bus, facts_port)
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
 
     assert!(matches!(

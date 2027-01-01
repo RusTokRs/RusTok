@@ -831,7 +831,12 @@ async fn validate_new_quote_read_access_in_tx(
             )
             .map_err(|_| ForumError::quote_target_unavailable())?;
             if !visibility
-                .is_topic_owner_visible_in_tx(txn, prepared.tenant_id, topic_id, &viewer)
+                .is_topic_owner_visible_in_tx(
+                    txn,
+                    crate::services::storage_scope(prepared.tenant_id)?,
+                    topic_id,
+                    &viewer,
+                )
                 .await
                 .map_err(|_| ForumError::quote_target_unavailable())?
             {

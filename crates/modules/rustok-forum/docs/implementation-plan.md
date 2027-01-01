@@ -55,9 +55,139 @@ binding. Physical partition columns and portable wire fields remain at the
 storage and integration boundaries. Richer audience policy management,
 portable import/export envelopes and projection/worker adapters still need
 coordinated migration with their consumers.
-The current work has library compilation evidence. SQLite and PostgreSQL
-runtime checks for replay, concurrent writes, audience denial and isolation
-remain pending.
+2027-01-01 continuation: the unfinished Topic/Reply signature migration
+had left test call sites with raw UUIDs; all Forum test targets now compile
+with the typed binding. Category audience exact/list/tree reads, public
+discovery, inherited category visibility and the normalized read-side
+audience storage use `StorageScope` instead of reconstructing it in owner
+reads. REST, GraphQL, native storefront, Search projection and SEO discovery
+adapt at their established entrypoints. The original category subscription
+transaction and selected hierarchy/facts decisions retain the same identity.
+The normalized SQL reader uses the platform partition binding without changing
+the existing schema. The scoped Taxonomy contract and anonymous-discovery
+source guards pass; the locked FBA inventory remains 71/48/104/4.
+Grouped runtime evidence: 397 distinct Rust tests passed (349 library,
+30 Taxonomy wiring, eight exact audience, six lifecycle, two anonymous
+discovery and one each Topic/Reply create-admission test). Initial failures
+revealed missing physical partition columns in test-only tables, a stale
+failure-injection counter, missing selected Taxonomy and resolved-locale
+fixture bindings, and moderator-vs-author permission drift. Corrected the
+fixtures against current contracts. The owner-only Topic deletion preflight
+now authorizes against the original stored author before the live-row claim;
+an authorized repeated deletion returns the typed tombstone error and public
+reads remain tombstone-filtered. All four formerly failing targets passed
+on targeted reruns; no PostgreSQL execution is claimed. Forum admin and
+storefront SSR libraries compiled with their native adapters. The minimal
+server `mod-forum,mod-seo` library compiled after correcting the mounted
+Flex topic read adapter's final locale argument (it is a language string,
+not a storage scope). The new foreign viewer regression proves no selected
+Taxonomy call before rejection.
+2027-01-02 continuation (Topic richer audience): policy get/set and
+visibility use the same admitted `StorageScope`, including exact
+post-hydration admission, author edits, votes, subscriptions and the
+original borrowed transactions. The read admission captures the binding
+and refuses a cross-scope recheck before a provider call; the selected
+policy loader refuses a foreign topic row. The existing normalized category
+audience storage reader now also resolves Topic policies for both normal
+reads and merge reconciliation. The single local-layer writer preserves the
+source policy timestamp during merge, while new authoring uses current
+time. The existing row/advisory lock order and hash identities are preserved;
+SQLite policy replacement and standalone merge repair now enter the
+platform writer transaction. Notification, Reactions, Search and structural
+paths pass the binding, not a second scope authority.
+No direct Tenant owner dependency was introduced; no physical partition,
+wire identity, receipt or database guard was removed. The complete Forum
+test-target compilation passed. 401 distinct Rust cases passed after
+targeted reruns (350 library, 30 Taxonomy wiring, eight exact audience,
+two notification visibility, one each Topic policy and Topic visibility,
+four merge reconciliation, five tombstone source contracts).
+The initial integration failures exposed missing selected Taxonomy /
+Modules providers, the missing Flex-generation schema prerequisite and
+an obsolete historical fixture that called today's complete merge before
+its required reconciliation schema. The test now seeds the exact archived
+source and append-only merge receipt/event before the actual 21G migration,
+then exercises current repair; no alternate runtime was introduced.
+32 structural source mutation tests and the focused policy, ownership and
+anonymous-discovery guards passed. The locked server `mod-forum,mod-seo`
+library and two affected PostgreSQL versioned-invalidation fixture targets
+compiled. PostgreSQL runtime execution remains separate.
+2027-01-02 continuation (Topic/Reply creation): category Topic-create,
+category Reply-create and local Topic Reply-create policy commands and
+admission receive the already admitted `StorageScope`. Category visibility
+and the two inherited creation policies share the bounded ancestry
+materializer; the Topic Reply-create policy uses the common normalized
+selector reader/writer. The Topic and Reply command evaluators share the
+same owner-facts resolver, including local role/allow/deny short-circuit
+and missing-required-context refusal. Before calling the selected hierarchy,
+the category owner proves that the category belongs to its bound storage;
+the borrowed Reply-create topic row is checked against the same scope.
+The single ordered Reply-create scope lock now belongs to its policy owner
+and is reused by ordinary Reply creation, split, fork and reply-range move.
+The preserved lock hash and lock order, platform SQLite writer admission,
+owner RBAC and caller transaction continue to fence the policy replacement
+and content effects. There are no new owner dependencies or schema changes.
+All Forum test targets compile. Grouped execution passed 388 distinct
+Rust cases (351 library, 30 selected Taxonomy wiring, one each category
+Topic-create/Reply-create policy, Topic-create/Reply-create enforcement
+and Topic visibility policy, and two Topic Reply-create cases), after a
+focused integration rerun. Two inherited fixtures had used standalone
+no-op hierarchy selection instead of a real selected owner; all five
+affected create integration targets now explicitly bind the native
+Taxonomy adapter and passed. 62 structural/create-policy source mutation
+checks and the selected locked/offline server `mod-forum,mod-seo` library
+compile passed. PostgreSQL runtime was not executed.
+2027-01-02 continuation (moderation): CodeGraph traced the category
+moderation policy, moderation authorization and six native writer paths.
+The category policy uses the shared bounded ancestry materializer and
+normalized selector writer; exact Topic/Reply lookup and command facts use
+the admitted storage scope. Target mismatch fails before selected hierarchy
+or owner facts. Native moderation commands derive the scope once and retain
+the existing category-tree/advisory and solution lock order, platform writer
+admission and transaction-bound status, counters and invalidations. The
+explicit author solution permission path is unchanged. No new dependency,
+migration, or transport DTO change.
+The grouped verification returned 420 successful Rust test cases: 414
+executed and six PostgreSQL cases returned early without a configured test
+database. The selected Taxonomy suite includes a foreign category/topic/reply
+regression that proves zero hierarchy calls before refusal. Expanded owner
+tests exposed stale fixtures: the trusted adapter and quote command needed
+the selected Events publisher; anonymous quote reads needed both settings
+readers; the locked-topic test now distinguishes the ordinary author from
+the admitted moderator, consistent with the canonical engagement rule.
+After focused rerun all affected cases passed. 84 source mutation cases,
+moderation policy/transport/subject/effect and Taxonomy source guards,
+the locked FBA table (71/48/104/4) and documentation governance passed.
+All Forum test targets and the selected server `mod-forum,mod-seo` library
+compile separately. A combined server `--tests` check under that restricted
+profile attempted a Comments-only test without its feature; that is not
+Forum production-profile evidence. Live PostgreSQL remains unverified.
+
+2027-01-02 continuation (moderation entry commands and reporting): CodeGraph
+traced the owner commands, public report service and shared subject revision
+reader across GraphQL, REST, native storefront, Starter and integration
+fixtures. The command and report owners now accept the already-admitted
+`StorageScope`; raw project identity is derived only for physical locks,
+Events, wire requests or the existing statistics adapter. Author solution
+commands validate any supplied exact actor/scope before effects, even when
+moderation facts are unnecessary. Reports verify reporter context before
+target lookup and use the bound subject revision in the original read
+transaction, then release it before selected Moderation intake. Native
+storefront reports now forward the host-selected Taxonomy capability just
+like GraphQL. No external owner or schema dependency was added.
+All Forum test targets compiled. One grouped test run returned 430 passing
+case results (424 executed; six PostgreSQL cases returned early because no
+test DB URL was configured), including foreign target/reporter and author
+solution context regressions. The selected Taxonomy source guard now covers
+263 bounded edges and five structural lock orders; 584 source mutation
+cases passed. Locked FBA table 71/48/104/4 and documentation governance passed.
+The native storefront SSR library and the selected server `mod-forum,mod-seo`
+profile (including Starter Forum and both deletion-ACL and translation-moderation
+PostgreSQL integration test targets) compiled; live PostgreSQL was not run.
+
+Remaining trusted moderation effect adapter and category audience policy
+management, import/export
+envelopes, projection/worker adapters, Channel-owned Forum language selection
+and PostgreSQL live concurrency still require separate evidence.
 
 ## Attached Flex boundary (2026-12-24 CodeGraph review)
 

@@ -43,6 +43,7 @@ const contractPath =
   "crates/modules/rustok-forum/contracts/forum-topic-create-audience-enforcement.json";
 const contract = JSON.parse(read(contractPath) || "{}");
 const authorization = read(contract.authorization_service_file ?? "");
+const factsOwner = read("crates/modules/rustok-forum/src/audience.rs");
 const policy = read(contract.policy_service_file ?? "");
 const facade = read(contract.topic_facade_file ?? "");
 const rawOwner = read(contract.raw_topic_owner ?? "");
@@ -95,9 +96,7 @@ for (const marker of [
   "enforce_scope(security, Resource::ForumTopics, Action::Create)?",
   "load_category_topic_create_audience_policy",
   "for layer in policy.effective_layers",
-  "owner_facts_still_required",
-  "context.ok_or_else",
-  "FORUM_AUDIENCE_FACTS_CAPABILITY_UNAVAILABLE",
+  ".resolve_for_command(",
   "ForumAudienceEvaluator::decide",
   "Forum topic creation is unavailable for the current audience",
   "denied_by_category_id: Some(layer.category_id)",
@@ -105,20 +104,23 @@ for (const marker of [
   requireText(authorization, marker, `topic-create authorization owner is missing ${marker}`);
 }
 requireText(
-  authorization,
+  factsOwner,
   "constraints.deny_user_ids.binary_search(&user_id).is_ok()",
   "topic-create authorization must let explicit deny short-circuit owner facts",
 );
 requireText(
-  authorization,
+  factsOwner,
   "constraints.allow_user_ids.binary_search(&user_id).is_ok()",
   "topic-create authorization must let explicit allow short-circuit owner facts",
 );
 requireText(
-  authorization,
+  factsOwner,
   "constraints.roles_any.contains(&security.role)",
   "topic-create authorization must let a matching role short-circuit owner facts",
 );
+requireText(factsOwner, "if owner_facts_required(&constraints, security)", "canonical command facts resolver requires unresolved owner evidence");
+requireText(factsOwner, "context.ok_or_else", "missing required command context must fail closed");
+requireText(factsOwner, "FORUM_AUDIENCE_FACTS_CAPABILITY_UNAVAILABLE", "missing required facts must yield a typed capability failure");
 rejectText(
   authorization,
   "forum_topic::ActiveModel",

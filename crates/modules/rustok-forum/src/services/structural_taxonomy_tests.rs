@@ -52,10 +52,40 @@ async fn fixture() -> (DatabaseConnection, TestTaxonomy, forum_topic::Model) {
         .unwrap();
     table!(forum_topic_channel_access);
     table!(forum_reply);
-    table!(forum_solution);
-    table!(forum_topic_move_operation);
+    let mut bound = schema.create_table_from_entity(forum_solution::Entity);
+    bound.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(DatabaseBackend::Sqlite.build(&bound))
+        .await
+        .unwrap();
+    let mut bound = schema.create_table_from_entity(forum_topic_move_operation::Entity);
+    bound.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(DatabaseBackend::Sqlite.build(&bound))
+        .await
+        .unwrap();
     table!(forum_topic_merge_operation);
-    table!(forum_domain_event);
+    let mut bound = schema.create_table_from_entity(forum_domain_event::Entity);
+    bound.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(DatabaseBackend::Sqlite.build(&bound))
+        .await
+        .unwrap();
     db.execute_unprepared("ALTER TABLE forum_topics ADD COLUMN deleted_at TEXT NULL")
         .await
         .unwrap();
@@ -263,13 +293,16 @@ async fn move_rolls_back_placement_when_selected_post_write_policy_fails() {
         },
     )
     .await;
-    assert!(matches!(
-        result,
-        Err(ForumError::CapabilityFailure {
-            retryable: true,
-            ..
-        })
-    ));
+    assert!(
+        matches!(
+            result,
+            Err(ForumError::CapabilityFailure {
+                retryable: true,
+                ..
+            })
+        ),
+        "expected selected provider failure, got {result:?}"
+    );
     assert_eq!(*port.calls.lock().unwrap(), vec!["parents"; 4]);
     assert_eq!(
         forum_topic::Entity::find_by_id(topic.id)

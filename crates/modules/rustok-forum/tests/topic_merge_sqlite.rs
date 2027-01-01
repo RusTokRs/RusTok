@@ -393,7 +393,12 @@ async fn topic_merge_transfers_source_only_solution_and_preserves_target_only_so
     )
     .await?;
     ModerationService::new(db.clone(), event_bus.clone())
-        .mark_solution(tenant_id, source_topic_id, source_reply_id, admin.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            source_topic_id,
+            source_reply_id,
+            admin.clone(),
+        )
         .await?;
     let source_solution_before = solution_snapshot(&db, tenant_id, source_topic_id)
         .await?
@@ -490,7 +495,7 @@ async fn topic_merge_transfers_source_only_solution_and_preserves_target_only_so
     .await?;
     ModerationService::new(db.clone(), event_bus.clone())
         .mark_solution(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             retained_target_topic_id,
             target_reply_id,
             admin.clone(),
@@ -576,10 +581,20 @@ async fn topic_merge_rejects_competing_solutions_without_partial_state() -> Test
     .await?;
     let moderation = ModerationService::new(db.clone(), event_bus.clone());
     moderation
-        .mark_solution(tenant_id, source_topic_id, source_reply_id, admin.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            source_topic_id,
+            source_reply_id,
+            admin.clone(),
+        )
         .await?;
     moderation
-        .mark_solution(tenant_id, target_topic_id, target_reply_id, admin.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            target_topic_id,
+            target_reply_id,
+            admin.clone(),
+        )
         .await?;
     let source_solution_before = solution_snapshot(&db, tenant_id, source_topic_id).await?;
     let target_solution_before = solution_snapshot(&db, tenant_id, target_topic_id).await?;

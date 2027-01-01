@@ -553,7 +553,7 @@ async fn category_global_topic_counter_is_not_the_viewers_page_size_or_cursor() 
     .await;
     ForumTopicAudiencePolicyService::new(fixture.db.clone())
         .set(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
             members_topic,
             admin,
             SetForumTopicAudiencePolicyInput {
@@ -798,7 +798,12 @@ async fn solved_selection_pages_the_canonical_solution_relation_not_a_loaded_sub
             .await
             .expect("solution reply");
         rustok_forum::ModerationService::new(fixture.db.clone(), fixture.event_bus.clone())
-            .mark_solution(fixture.tenant_id, topic.id, reply.id, admin)
+            .mark_solution(
+                rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
+                topic.id,
+                reply.id,
+                admin,
+            )
             .await
             .expect("canonical solution");
     }

@@ -153,20 +153,14 @@ impl ForumTopicAudienceReadService {
             ));
         }
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
-        self.visibility
-            .validate_viewer_context(storage.for_adapter(), &viewer)?;
+        self.visibility.validate_viewer_context(storage, &viewer)?;
         let resolution = self
             .topic_service
             .resolve_canonical_topic(storage, security.clone(), topic_id)
             .await?;
         let Some(admission) = self
             .visibility
-            .admit_exact_read(
-                storage.for_adapter(),
-                resolution.canonical_topic_id,
-                None,
-                &viewer,
-            )
+            .admit_exact_read(storage, resolution.canonical_topic_id, None, &viewer)
             .await?
         else {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -186,7 +180,7 @@ impl ForumTopicAudienceReadService {
             || !admission.matches_response(&topic)
             || !self
                 .visibility
-                .exact_read_still_current(storage.for_adapter(), &admission, None, &viewer)
+                .exact_read_still_current(storage, &admission, None, &viewer)
                 .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -205,15 +199,14 @@ impl ForumTopicAudienceReadService {
         channel_slug: Option<&str>,
     ) -> ForumResult<Option<TopicResponse>> {
         enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
-        self.visibility
-            .validate_viewer_context(storage.for_adapter(), viewer)?;
+        self.visibility.validate_viewer_context(storage, viewer)?;
         let scope = ForumTopicVisibilityScope::storefront_for_viewer(
             channel_slug,
             viewer.is_authenticated(),
         )?;
         let Some(source_admission) = self
             .visibility
-            .admit_exact_read(storage.for_adapter(), topic_id, Some(&scope), viewer)
+            .admit_exact_read(storage, topic_id, Some(&scope), viewer)
             .await?
         else {
             return Ok(None);
@@ -235,12 +228,7 @@ impl ForumTopicAudienceReadService {
         } else {
             let Some(admission) = self
                 .visibility
-                .admit_exact_read(
-                    storage.for_adapter(),
-                    resolution.canonical_topic_id,
-                    Some(&scope),
-                    viewer,
-                )
+                .admit_exact_read(storage, resolution.canonical_topic_id, Some(&scope), viewer)
                 .await?
             else {
                 return Ok(None);
@@ -268,7 +256,7 @@ impl ForumTopicAudienceReadService {
             || !admission.matches_response(&topic)
             || !self
                 .visibility
-                .exact_read_still_current(storage.for_adapter(), admission, Some(&scope), viewer)
+                .exact_read_still_current(storage, admission, Some(&scope), viewer)
                 .await?
         {
             return Ok(None);
@@ -276,12 +264,7 @@ impl ForumTopicAudienceReadService {
         if canonical_admission.is_some()
             && !self
                 .visibility
-                .exact_read_still_current(
-                    storage.for_adapter(),
-                    &source_admission,
-                    Some(&scope),
-                    viewer,
-                )
+                .exact_read_still_current(storage, &source_admission, Some(&scope), viewer)
                 .await?
         {
             return Ok(None);

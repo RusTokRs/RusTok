@@ -141,7 +141,7 @@ async fn notification_target_open_uses_exact_recipient_role_for_topics_and_repli
 
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin,
             SetForumTopicAudiencePolicyInput {

@@ -40,7 +40,7 @@ const cases = [
   ['category-owner-read-visibility', 'crates/modules/rustok-forum/src/services/category_owner.rs',
     'enforce_scope(&security, Resource::ForumCategories, access.action())?;'],
   ['topic-route-tombstone-visibility-owner', 'crates/modules/rustok-forum/src/services/topic_route_tombstone_visibility.rs',
-    'load_policy_for_topic_with_port(port, txn, txn.into(), tenant_id, topic)'],
+    'load_policy_for_topic_with_port(port, txn, txn.into(), storage, topic)'],
   ['topic-move-owner', 'crates/modules/rustok-forum/src/services/topic_move.rs',
     'load_policy_for_topic_with_port(\n'],
 ];

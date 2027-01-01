@@ -279,7 +279,7 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
     let policies = ForumCategoryModerationAudiencePolicyService::new(db.clone());
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             role_category,
             policy_admin.clone(),
             SetForumCategoryModerationAudiencePolicyInput {
@@ -294,7 +294,12 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
 
     let moderation = ModerationService::new(db.clone(), event_bus.clone());
     moderation
-        .approve_reply(tenant_id, allowed_reply, role_topic, allowed_admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            allowed_reply,
+            role_topic,
+            allowed_admin.clone(),
+        )
         .await
         .expect("matching moderation role should approve a reply");
     assert_eq!(
@@ -305,7 +310,7 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
     assert!(matches!(
         moderation
             .approve_reply(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 denied_reply,
                 role_topic,
                 denied_super.clone(),
@@ -322,13 +327,21 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
 
     assert!(matches!(
         moderation
-            .pin_topic(tenant_id, role_topic, denied_super.clone())
+            .pin_topic(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                role_topic,
+                denied_super.clone()
+            )
             .await,
         Err(ForumError::Forbidden(_))
     ));
     assert!(!topic_model(&db, tenant_id, role_topic).await.is_pinned);
     moderation
-        .pin_topic(tenant_id, role_topic, allowed_admin.clone())
+        .pin_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            role_topic,
+            allowed_admin.clone(),
+        )
         .await
         .expect("matching moderation role should pin a topic");
     assert!(topic_model(&db, tenant_id, role_topic).await.is_pinned);
@@ -353,7 +366,7 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
     .await;
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             explicit_deny_category,
             policy_admin.clone(),
             SetForumCategoryModerationAudiencePolicyInput {
@@ -368,7 +381,11 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
         .expect("explicit deny moderation layer should persist");
     assert!(matches!(
         moderation
-            .lock_topic(tenant_id, explicit_deny_topic, allowed_admin.clone())
+            .lock_topic(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                explicit_deny_topic,
+                allowed_admin.clone()
+            )
             .await,
         Err(ForumError::Forbidden(_))
     ));
@@ -399,7 +416,7 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
     let required_group_id = Uuid::new_v4();
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             group_category,
             policy_admin.clone(),
             SetForumCategoryModerationAudiencePolicyInput {
@@ -413,7 +430,11 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
         .expect("group moderation layer should persist");
     assert!(matches!(
         moderation
-            .lock_topic(tenant_id, group_topic, allowed_admin.clone())
+            .lock_topic(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                group_topic,
+                allowed_admin.clone()
+            )
             .await,
         Err(ForumError::CapabilityUnavailable { .. })
     ));
@@ -426,7 +447,7 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
     });
     ModerationService::with_audience_facts(db.clone(), event_bus.clone(), facts)
         .lock_topic_with_audience_context(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             group_topic,
             allowed_admin.clone(),
             read_context(tenant_id, allowed_admin_id, "moderation-group-lock"),
@@ -473,7 +494,7 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
     .await;
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             solution_category,
             policy_admin,
             SetForumCategoryModerationAudiencePolicyInput {
@@ -488,7 +509,12 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
 
     assert!(matches!(
         moderation
-            .mark_solution(tenant_id, solution_topic, solution_reply, denied_super,)
+            .mark_solution(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                solution_topic,
+                solution_reply,
+                denied_super,
+            )
             .await,
         Err(ForumError::Forbidden(_))
     ));
@@ -505,7 +531,12 @@ async fn moderation_audience_gates_topic_reply_and_solution_owner_paths() {
     );
 
     moderation
-        .mark_solution(tenant_id, solution_topic, solution_reply, author)
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            solution_topic,
+            solution_reply,
+            author,
+        )
         .await
         .expect("topic author owner scope should not be narrowed by moderator audience");
     assert!(
@@ -557,7 +588,7 @@ async fn moderation_audience_inherits_clears_and_enforces_database_bounds() {
         .with_taxonomy_port(std::sync::Arc::new(taxonomy));
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             root,
             admin.clone(),
             SetForumCategoryModerationAudiencePolicyInput {
@@ -574,7 +605,7 @@ async fn moderation_audience_inherits_clears_and_enforces_database_bounds() {
         .collect::<Vec<_>>();
     let child_policy = policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             child,
             admin.clone(),
             SetForumCategoryModerationAudiencePolicyInput {
@@ -632,7 +663,7 @@ async fn moderation_audience_inherits_clears_and_enforces_database_bounds() {
 
     let cleared = policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             child,
             admin,
             SetForumCategoryModerationAudiencePolicyInput {

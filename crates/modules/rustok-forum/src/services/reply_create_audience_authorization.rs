@@ -1,14 +1,13 @@
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::{Action, PortContext, Resource, StorageScope};
 use rustok_core::SecurityContext;
-use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
+use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::audience::{
-    FORUM_AUDIENCE_FACTS_CAPABILITY, FORUM_AUDIENCE_FACTS_CAPABILITY_UNAVAILABLE,
-    ForumAudienceConstraints, ForumAudienceDecisionReason, ForumAudienceEvaluator,
-    ForumAudienceFacts, ForumAudienceFactsResolver, SharedForumAudienceFactsPort,
+    ForumAudienceDecisionReason, ForumAudienceEvaluator, ForumAudienceFactsResolver,
+    SharedForumAudienceFactsPort,
 };
 use crate::entities::forum_topic;
 use crate::error::{ForumError, ForumResult};
@@ -63,59 +62,55 @@ impl ForumReplyCreateAudienceAuthorizationService {
 
     pub async fn evaluate(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumReplyCreateAudienceAuthorization> {
         enforce_scope(security, Resource::ForumReplies, Action::Create)?;
-        crate::audience::validate_create_transport_context(tenant_id, security, context.as_ref())?;
-        let topic = forum_topic::Entity::find_by_id(topic_id)
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
-            .await?
-            .ok_or(ForumError::TopicNotFound(topic_id))?;
+        crate::audience::validate_create_transport_context(storage, security, context.as_ref())?;
+        let topic = super::topic_audience::find_topic(&self.db, storage, topic_id).await?;
         let policy = load_topic_reply_create_audience_policy_for_topic(
             self.taxonomy_port.as_ref(),
             &self.db,
-            tenant_id,
+            storage,
             &topic,
         )
         .await?;
-        self.evaluate_policy(tenant_id, &topic, security, context, policy)
+        self.evaluate_policy(storage, &topic, security, context, policy)
             .await
     }
 
     pub(crate) async fn require_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic: &forum_topic::Model,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumReplyCreateAudienceAuthorization> {
         enforce_scope(security, Resource::ForumReplies, Action::Create)?;
-        crate::audience::validate_create_transport_context(tenant_id, security, context.as_ref())?;
-        // INVARIANT: database query filtered by tenant_id precedes in-memory topic tenant verification.
-        if topic.tenant_id != tenant_id {
+        crate::audience::validate_create_transport_context(storage, security, context.as_ref())?;
+        // The borrowed topic row must belong to the admitted storage before policy lookup.
+        if !storage.matches(topic.tenant_id) {
             return Err(ForumError::TopicNotFound(topic.id));
         }
         let policy = load_topic_reply_create_audience_policy_for_topic(
             self.taxonomy_port.as_ref(),
             txn,
-            tenant_id,
+            storage,
             topic,
         )
         .await?;
         let authorization = self
-            .evaluate_policy(tenant_id, topic, security, context, policy)
+            .evaluate_policy(storage, topic, security, context, policy)
             .await?;
         self.require_allowed(authorization)
     }
 
     async fn evaluate_policy(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic: &forum_topic::Model,
         security: &SecurityContext,
         context: Option<PortContext>,
@@ -128,10 +123,15 @@ impl ForumReplyCreateAudienceAuthorizationService {
         for layer in policy.inherited_category_layers {
             evaluated_layers += 1;
             let facts = self
-                .facts_for_layer(tenant_id, security, context.clone(), &layer.constraints)
+                .facts_resolver
+                .resolve_for_command(storage, context.clone(), security, &layer.constraints)
                 .await?;
-            let decision =
-                ForumAudienceEvaluator::decide(tenant_id, &layer.constraints, security, &facts)?;
+            let decision = ForumAudienceEvaluator::decide(
+                storage.for_adapter(),
+                &layer.constraints,
+                security,
+                &facts,
+            )?;
             last_reason = decision.reason;
             if !decision.allowed {
                 return Ok(ForumReplyCreateAudienceAuthorization {
@@ -148,10 +148,15 @@ impl ForumReplyCreateAudienceAuthorizationService {
         if let Some(constraints) = policy.configured_constraints {
             evaluated_layers += 1;
             let facts = self
-                .facts_for_layer(tenant_id, security, context, &constraints)
+                .facts_resolver
+                .resolve_for_command(storage, context, security, &constraints)
                 .await?;
-            let decision =
-                ForumAudienceEvaluator::decide(tenant_id, &constraints, security, &facts)?;
+            let decision = ForumAudienceEvaluator::decide(
+                storage.for_adapter(),
+                &constraints,
+                security,
+                &facts,
+            )?;
             last_reason = decision.reason;
             if !decision.allowed {
                 return Ok(ForumReplyCreateAudienceAuthorization {
@@ -177,14 +182,12 @@ impl ForumReplyCreateAudienceAuthorizationService {
 
     pub async fn require(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumReplyCreateAudienceAuthorization> {
-        let authorization = self
-            .evaluate(tenant_id, topic_id, security, context)
-            .await?;
+        let authorization = self.evaluate(storage, topic_id, security, context).await?;
         self.require_allowed(authorization)
     }
 
@@ -199,49 +202,4 @@ impl ForumReplyCreateAudienceAuthorizationService {
         }
         Ok(authorization)
     }
-
-    async fn facts_for_layer(
-        &self,
-        tenant_id: Uuid,
-        security: &SecurityContext,
-        context: Option<PortContext>,
-        constraints: &ForumAudienceConstraints,
-    ) -> ForumResult<ForumAudienceFacts> {
-        if owner_facts_still_required(constraints, security) {
-            let context = context.ok_or_else(|| {
-                ForumError::capability_unavailable(
-                    FORUM_AUDIENCE_FACTS_CAPABILITY,
-                    FORUM_AUDIENCE_FACTS_CAPABILITY_UNAVAILABLE,
-                )
-            })?;
-            return self
-                .facts_resolver
-                .resolve_for_constraints(tenant_id, context, security, constraints)
-                .await;
-        }
-
-        Ok(security
-            .user_id
-            .map(|user_id| ForumAudienceFacts {
-                tenant_id,
-                user_id,
-                ..ForumAudienceFacts::default()
-            })
-            .unwrap_or_default())
-    }
-}
-
-fn owner_facts_still_required(
-    constraints: &ForumAudienceConstraints,
-    security: &SecurityContext,
-) -> bool {
-    if !constraints.requires_owner_facts() || security.is_public_read() {
-        return false;
-    }
-    let Some(user_id) = security.user_id else {
-        return false;
-    };
-    !(constraints.deny_user_ids.binary_search(&user_id).is_ok()
-        || constraints.allow_user_ids.binary_search(&user_id).is_ok()
-        || constraints.roles_any.contains(&security.role))
 }

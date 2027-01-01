@@ -116,6 +116,9 @@ async fn create_category(
     parent_id: Option<Uuid>,
 ) -> Uuid {
     CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
@@ -144,6 +147,9 @@ async fn create_topic(
     security: SecurityContext,
 ) -> Uuid {
     TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -179,7 +185,9 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
     let child = create_category(&db, tenant_id, admin.clone(), "child", Some(root)).await;
     let topic = create_topic(&db, &event_bus, tenant_id, child, admin.clone()).await;
 
-    let category_policies = ForumCategoryAudiencePolicyService::new(db.clone());
+    let category_policies = ForumCategoryAudiencePolicyService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     category_policies
         .set(
             tenant_id,
@@ -209,8 +217,11 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
         .await
         .expect("child trust layer should persist");
     ForumTopicAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic,
             admin,
             SetForumTopicAudiencePolicyInput {
@@ -231,7 +242,13 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
             channel_member_id: allowed_user_id,
             requests: requests.clone(),
         })),
-    );
+    )
+    .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+        db.clone(),
+    ))
+    .with_settings_providers(posting_cooldown::zero_cooldown_providers_with(
+        serde_json::json!({"allow_anonymous_reading": true}),
+    ));
     let allowed_viewer = ForumTopicAudienceViewer::authenticated(
         SecurityContext::new(UserRole::Customer, Some(allowed_user_id)),
         read_context(tenant_id, allowed_user_id, "allowed-viewer"),
@@ -240,7 +257,12 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
 
     assert!(
         visibility
-            .is_topic_visible(tenant_id, topic, Some("WEB"), &allowed_viewer)
+            .is_topic_visible(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic,
+                Some("WEB"),
+                &allowed_viewer
+            )
             .await
             .expect("allowed exact visibility should resolve")
     );
@@ -256,7 +278,12 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
     let calls_before_base_rejection = recorded.len();
     assert!(
         !visibility
-            .is_topic_visible(tenant_id, topic, None, &allowed_viewer)
+            .is_topic_visible(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic,
+                None,
+                &allowed_viewer
+            )
             .await
             .expect("route-channel rejection should resolve as absent")
     );
@@ -272,7 +299,7 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
     assert!(
         !visibility
             .is_topic_visible(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 topic,
                 Some("web"),
                 &ForumTopicAudienceViewer::public(),
@@ -288,7 +315,12 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
     .expect("manager viewer should validate");
     assert!(
         !visibility
-            .is_topic_visible(tenant_id, topic, Some("web"), &manager_viewer)
+            .is_topic_visible(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic,
+                Some("web"),
+                &manager_viewer
+            )
             .await
             .expect("nonmatching local role should resolve as denied")
     );
@@ -300,7 +332,12 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
     .expect("denied viewer should validate");
     assert!(
         !visibility
-            .is_topic_visible(tenant_id, topic, Some("web"), &denied_viewer)
+            .is_topic_visible(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic,
+                Some("web"),
+                &denied_viewer
+            )
             .await
             .expect("topic explicit deny should win")
     );
@@ -312,14 +349,24 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
     .expect("no-membership viewer should validate");
     assert!(
         !visibility
-            .is_topic_visible(tenant_id, topic, Some("web"), &no_membership_viewer)
+            .is_topic_visible(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic,
+                Some("web"),
+                &no_membership_viewer
+            )
             .await
             .expect("missing exact membership should deny")
     );
 
     assert!(matches!(
         ForumTopicAudienceVisibilityService::without_facts_provider(db.clone())
-            .is_topic_visible(tenant_id, topic, Some("web"), &allowed_viewer)
+            .is_topic_visible(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic,
+                Some("web"),
+                &allowed_viewer
+            )
             .await,
         Err(ForumError::CapabilityUnavailable { .. })
     ));
@@ -331,7 +378,7 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
     .expect("foreign context viewer should be structurally valid");
     assert!(matches!(
         visibility
-            .is_topic_visible(tenant_id, topic, Some("web"), &foreign_context_viewer)
+            .is_topic_visible(rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), topic, Some("web"), &foreign_context_viewer)
             .await,
         Err(ForumError::Validation(message)) if message.contains("tenant does not match")
     ));
@@ -344,7 +391,7 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
     assert!(
         !visibility
             .is_topic_visible(
-                foreign_tenant_id,
+                rustok_api::StorageScope::try_from(foreign_tenant_id).expect("fixture storage"),
                 topic,
                 Some("web"),
                 &foreign_request_viewer,

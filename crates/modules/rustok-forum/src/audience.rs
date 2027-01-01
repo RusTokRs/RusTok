@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
+use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError, StorageScope};
 use rustok_core::{SecurityActorKind, SecurityContext, UserRole};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -249,15 +249,7 @@ impl ForumAudienceFactsResolver {
         validate_identity(tenant_id, "tenant")?;
         let constraints = constraints.clone().normalize()?;
         let user_id = security.user_id;
-        if !constraints.requires_owner_facts()
-            || security.is_public_read()
-            || user_id.is_none()
-            || user_id.is_some_and(|id| {
-                constraints.deny_user_ids.binary_search(&id).is_ok()
-                    || constraints.allow_user_ids.binary_search(&id).is_ok()
-            })
-            || constraints.roles_any.contains(&security.role)
-        {
+        if !owner_facts_required(&constraints, security) {
             return Ok(ForumAudienceFacts::default());
         }
 
@@ -281,6 +273,53 @@ impl ForumAudienceFactsResolver {
             .map_err(map_audience_port_error)?
             .validate_for_request(&request)
     }
+    /// Commands require owner evidence only if a normalized local selector
+    /// cannot make the decision. Unlike an unadmitted anonymous read, missing
+    /// required context is an explicit capability refusal.
+    pub(crate) async fn resolve_for_command(
+        &self,
+        storage: StorageScope,
+        context: Option<PortContext>,
+        security: &SecurityContext,
+        constraints: &ForumAudienceConstraints,
+    ) -> ForumResult<ForumAudienceFacts> {
+        let constraints = constraints.clone().normalize()?;
+        let tenant_id = storage.for_adapter();
+        if owner_facts_required(&constraints, security) {
+            let context = context.ok_or_else(|| {
+                ForumError::capability_unavailable(
+                    FORUM_AUDIENCE_FACTS_CAPABILITY,
+                    FORUM_AUDIENCE_FACTS_CAPABILITY_UNAVAILABLE,
+                )
+            })?;
+            return self
+                .resolve_for_constraints(tenant_id, context, security, &constraints)
+                .await;
+        }
+        Ok(security
+            .user_id
+            .map(|user_id| ForumAudienceFacts {
+                tenant_id,
+                user_id,
+                ..ForumAudienceFacts::default()
+            })
+            .unwrap_or_default())
+    }
+}
+
+fn owner_facts_required(
+    constraints: &ForumAudienceConstraints,
+    security: &SecurityContext,
+) -> bool {
+    if !constraints.requires_owner_facts() || security.is_public_read() {
+        return false;
+    }
+    let Some(user_id) = security.user_id else {
+        return false;
+    };
+    !(constraints.deny_user_ids.binary_search(&user_id).is_ok()
+        || constraints.allow_user_ids.binary_search(&user_id).is_ok()
+        || constraints.roles_any.contains(&security.role))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -420,14 +459,13 @@ fn validate_identity(id: Uuid, label: &str) -> ForumResult<()> {
 /// Internal callers may omit the transport context; supplying one never grants
 /// authority to a different tenant or actor.
 pub(crate) fn validate_create_transport_context(
-    tenant_id: Uuid,
+    storage: StorageScope,
     security: &SecurityContext,
     context: Option<&PortContext>,
 ) -> ForumResult<()> {
     let Some(context) = context else {
         return Ok(());
     };
-    validate_identity(tenant_id, "tenant")?;
     if security.actor_kind != SecurityActorKind::User {
         return Err(ForumError::Validation(
             "Forum create transport requires a user security actor".to_string(),
@@ -437,7 +475,7 @@ pub(crate) fn validate_create_transport_context(
         ForumError::Validation("Forum create transport requires a user identity".to_string())
     })?;
     validate_identity(user_id, "user")?;
-    validate_port_context(context, tenant_id, user_id)
+    validate_port_context(context, storage.for_adapter(), user_id)
 }
 
 fn validate_port_context(context: &PortContext, tenant_id: Uuid, user_id: Uuid) -> ForumResult<()> {

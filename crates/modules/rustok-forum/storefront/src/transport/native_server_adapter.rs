@@ -553,7 +553,7 @@ async fn storefront_forum_native(
         let selected_topic = selected_topic.map(|topic| {
             let can_manage_solution =
                 rustok_forum::ModerationService::can_manage_solution_as_author(
-                    tenant.id,
+                    storage,
                     &topic,
                     auth.as_ref(),
                 );
@@ -2508,7 +2508,15 @@ async fn storefront_report_topic_native(
             runtime_ctx.shared_get::<SharedForumAudienceFactsPort>(),
             runtime_ctx.shared_get::<SharedForumModerationReportPort>(),
         )
-        .report_topic(tenant.id, topic_id, security, audience_context, reason_code)
+        .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
+        .report_topic(
+            rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+                .map_err(ServerFnError::new)?,
+            topic_id,
+            security,
+            audience_context,
+            reason_code,
+        )
         .await
         .map_err(server_error)?;
         Ok(report_id.to_string())
@@ -2585,7 +2593,15 @@ async fn storefront_report_reply_native(
             runtime_ctx.shared_get::<SharedForumAudienceFactsPort>(),
             runtime_ctx.shared_get::<SharedForumModerationReportPort>(),
         )
-        .report_reply(tenant.id, reply_id, security, audience_context, reason_code)
+        .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
+        .report_reply(
+            rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+                .map_err(ServerFnError::new)?,
+            reply_id,
+            security,
+            audience_context,
+            reason_code,
+        )
         .await
         .map_err(server_error)?;
         Ok(report_id.to_string())
@@ -2671,7 +2687,8 @@ async fn storefront_change_topic_solution_native(
         if clear {
             service
                 .clear_solution_if_current_with_audience_context(
-                    tenant.id,
+                    rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+                        .map_err(ServerFnError::new)?,
                     topic_id,
                     reply_id,
                     security,
@@ -2682,7 +2699,8 @@ async fn storefront_change_topic_solution_native(
         } else {
             service
                 .mark_solution_with_audience_context(
-                    tenant.id,
+                    rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+                        .map_err(ServerFnError::new)?,
                     topic_id,
                     reply_id,
                     security,

@@ -700,7 +700,7 @@ impl ReplyService {
             )
             .with_taxonomy_port(self.taxonomy_port.clone());
         let author_viewer = visibility.author_edit_viewer(
-            storage.for_adapter(),
+            storage,
             &security,
             Resource::ForumReplies,
             self.quote_context.clone(),
@@ -746,7 +746,7 @@ impl ReplyService {
             let admission = if let Some(viewer) = &author_viewer {
                 Some(
                     visibility
-                        .admit_exact_read(storage.for_adapter(), existing.topic_id, None, viewer)
+                        .admit_exact_read(storage, existing.topic_id, None, viewer)
                         .await?
                         .ok_or(ForumError::ReplyNotFound(reply_id))?,
                 )
@@ -761,7 +761,7 @@ impl ReplyService {
                     || response.status != existing.status.to_string()
                     || response.is_deleted
                     || !visibility
-                        .exact_read_still_current(storage.for_adapter(), admission, None, viewer)
+                        .exact_read_still_current(storage, admission, None, viewer)
                         .await?)
             {
                 return Err(ForumError::ReplyNotFound(reply_id));
@@ -881,12 +881,7 @@ impl ReplyService {
         )?;
         if let Some(viewer) = &author_viewer
             && !visibility
-                .is_topic_owner_visible_in_tx(
-                    &txn,
-                    storage.for_adapter(),
-                    existing.topic_id,
-                    viewer,
-                )
+                .is_topic_owner_visible_in_tx(&txn, storage, existing.topic_id, viewer)
                 .await?
         {
             return Err(ForumError::ReplyNotFound(reply_id));

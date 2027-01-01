@@ -48,7 +48,7 @@ impl ForumTopicRouteTombstoneVisibilityService {
         storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<()> {
-        lock_topic_audience_scopes_in_tx(txn, storage.for_adapter(), &[topic_id]).await
+        lock_topic_audience_scopes_in_tx(txn, storage, &[topic_id]).await
     }
 
     /// Records one exact immutable snapshot after the caller has locked and reloaded the topic row.
@@ -145,9 +145,7 @@ async fn topic_audience_allows_public_in_tx(
     storage: StorageScope,
     topic: &forum_topic::Model,
 ) -> ForumResult<bool> {
-    let policy =
-        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), topic)
-            .await?;
+    let policy = load_policy_for_topic_with_port(port, txn, txn.into(), storage, topic).await?;
     let security = SecurityContext::public_read();
     let facts = ForumAudienceFacts::default();
     for layer in &policy.inherited_category_layers {

@@ -88,7 +88,9 @@ impl ForumSearchResultEligibilityService {
     }
 
     pub async fn public_discovery_allowed(&self, tenant_id: Uuid) -> ForumResult<bool> {
-        self.visibility.anonymous_reading_allowed(tenant_id).await
+        self.visibility
+            .anonymous_reading_allowed(crate::services::storage_scope(tenant_id)?)
+            .await
     }
 
     pub async fn filter_public_storefront_visible(
@@ -188,7 +190,12 @@ impl ForumSearchResultEligibilityService {
         for topic_id in topic_ids {
             if self
                 .visibility
-                .is_topic_visible(tenant_id, topic_id, channel_slug, &viewer)
+                .is_topic_visible(
+                    crate::services::storage_scope(tenant_id)?,
+                    topic_id,
+                    channel_slug,
+                    &viewer,
+                )
                 .await?
             {
                 visible_topics.insert(topic_id);

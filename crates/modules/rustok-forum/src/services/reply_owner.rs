@@ -580,7 +580,7 @@ use super::reply;
 use super::reply_create_audience_authorization::ForumReplyCreateAudienceAuthorizationService;
 use super::topic_engagement_guard::{TopicEngagementKind, enforce_topic_engagement};
 use super::topic_owner::TopicService;
-use super::topic_reply_create_audience::lock_topic_reply_create_audience_in_tx;
+use super::topic_reply_create_audience::lock_topic_reply_create_scopes_in_tx;
 use super::user_stats::UserStatsService;
 
 /// Exact Forum-owned facts produced by the transactional reply removal path.
@@ -1473,11 +1473,7 @@ impl ReplyService {
     ) -> ForumResult<ReplyResponse> {
         let (input, quote_inputs) = input.into_parts();
         enforce_scope(&security, Resource::ForumReplies, Action::Create)?;
-        crate::audience::validate_create_transport_context(
-            storage.for_adapter(),
-            &security,
-            context.as_ref(),
-        )?;
+        crate::audience::validate_create_transport_context(storage, &security, context.as_ref())?;
         let locale = normalize_locale(&input.locale)?;
         let document = crate::richtext::normalize_discussion(input.content)?;
         let content_limits =
@@ -1520,14 +1516,14 @@ impl ReplyService {
 
         let txn = begin_storage_write(&self.db).await?;
         lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
-        lock_topic_reply_create_audience_in_tx(&txn, storage.for_adapter(), topic_id).await?;
+        lock_topic_reply_create_scopes_in_tx(&txn, storage, &[topic_id]).await?;
         let topic = TopicService::find_topic_for_update_in_tx(&txn, storage, topic_id).await?;
         let category =
             CategoryService::find_category_for_update_in_tx(&txn, storage, topic.category_id)
                 .await?;
 
         create_audience
-            .require_in_tx(&txn, storage.for_adapter(), &topic, &security, context)
+            .require_in_tx(&txn, storage, &topic, &security, context)
             .await?;
 
         enforce_topic_engagement(

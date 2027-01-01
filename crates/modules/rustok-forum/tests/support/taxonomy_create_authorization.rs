@@ -58,7 +58,7 @@ async fn restrict_parent(db: &DatabaseConnection, port: &TestTaxonomy, user: Uui
     ForumCategoryTopicCreateAudiencePolicyService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()))
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             port.parent,
             manager.clone(),
             SetForumCategoryTopicCreateAudiencePolicyInput {
@@ -70,7 +70,7 @@ async fn restrict_parent(db: &DatabaseConnection, port: &TestTaxonomy, user: Uui
     ForumCategoryReplyCreateAudiencePolicyService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()))
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             port.parent,
             manager,
             SetForumCategoryReplyCreateAudiencePolicyInput {
@@ -97,7 +97,11 @@ async fn create_policy_owners_keep_transaction_and_clearing_local_layer_keeps_in
         .with_taxonomy_port(Arc::new(port.clone()));
     assert_eq!(
         topics
-            .get(port.tenant, port.category, manager.clone())
+            .get(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                port.category,
+                manager.clone()
+            )
             .await
             .unwrap()
             .effective_layers[0]
@@ -106,7 +110,11 @@ async fn create_policy_owners_keep_transaction_and_clearing_local_layer_keeps_in
     );
     assert_eq!(
         replies
-            .get(port.tenant, port.category, manager.clone())
+            .get(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                port.category,
+                manager.clone()
+            )
             .await
             .unwrap()
             .effective_layers[0]
@@ -115,7 +123,7 @@ async fn create_policy_owners_keep_transaction_and_clearing_local_layer_keeps_in
     );
     let result = local
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             topic,
             manager.clone(),
             SetForumTopicReplyCreateAudiencePolicyInput {
@@ -128,7 +136,7 @@ async fn create_policy_owners_keep_transaction_and_clearing_local_layer_keeps_in
     assert!(result.configured_constraints.is_some());
     let result = local
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             topic,
             manager.clone(),
             SetForumTopicReplyCreateAudiencePolicyInput {
@@ -145,7 +153,14 @@ async fn create_policy_owners_keep_transaction_and_clearing_local_layer_keeps_in
         vec![allowed]
     );
     assert_eq!(
-        local.get(port.tenant, topic, manager).await.unwrap(),
+        local
+            .get(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                manager
+            )
+            .await
+            .unwrap(),
         result
     );
 }
@@ -160,7 +175,7 @@ async fn create_authorization_requires_ancestor_despite_local_allow_and_recovers
     ForumTopicReplyCreateAudiencePolicyService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()))
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             topic,
             rustok_core::SecurityContext::system(),
             SetForumTopicReplyCreateAudiencePolicyInput {
@@ -181,38 +196,70 @@ async fn create_authorization_requires_ancestor_despite_local_allow_and_recovers
     let replies = ForumReplyCreateAudienceAuthorizationService::new(db.clone(), None)
         .with_taxonomy_port(Arc::new(port.clone()));
     let denied = topics
-        .evaluate(port.tenant, port.category, &security, None)
+        .evaluate(
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+            port.category,
+            &security,
+            None,
+        )
         .await
         .unwrap();
     assert!(!denied.allowed);
     assert_eq!(denied.denied_by_category_id, Some(port.parent));
     let denied = replies
-        .evaluate(port.tenant, topic, &security, None)
+        .evaluate(
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+            topic,
+            &security,
+            None,
+        )
         .await
         .unwrap();
     assert!(!denied.allowed);
     assert_eq!(denied.denied_by_category_id, Some(port.parent));
     assert!(matches!(
         topics
-            .require(port.tenant, port.category, &security, None)
+            .require(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                port.category,
+                &security,
+                None
+            )
             .await,
         Err(ForumError::Forbidden(_))
     ));
     assert!(matches!(
-        replies.require(port.tenant, topic, &security, None).await,
+        replies
+            .require(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                &security,
+                None
+            )
+            .await,
         Err(ForumError::Forbidden(_))
     ));
     restrict_parent(&db, &port, user).await;
     assert!(
         topics
-            .require(port.tenant, port.category, &security, None)
+            .require(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                port.category,
+                &security,
+                None
+            )
             .await
             .unwrap()
             .allowed
     );
     assert_eq!(
         replies
-            .require(port.tenant, topic, &security, None)
+            .require(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                &security,
+                None
+            )
             .await
             .unwrap()
             .evaluated_layers,
@@ -301,7 +348,12 @@ async fn selected_create_provider_failure_is_not_unrestricted_and_owner_replace_
         .with_taxonomy_port(Arc::new(port.clone()));
     assert!(matches!(
         topics
-            .evaluate(port.tenant, port.category, &security, None)
+            .evaluate(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                port.category,
+                &security,
+                None
+            )
             .await,
         Err(ForumError::CapabilityFailure { .. })
     ));
@@ -309,7 +361,14 @@ async fn selected_create_provider_failure_is_not_unrestricted_and_owner_replace_
     let replies = ForumReplyCreateAudienceAuthorizationService::new(db.clone(), None)
         .with_taxonomy_port(Arc::new(port.clone()));
     assert!(matches!(
-        replies.evaluate(port.tenant, topic, &security, None).await,
+        replies
+            .evaluate(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                &security,
+                None
+            )
+            .await,
         Err(ForumError::CapabilityFailure { .. })
     ));
     port.calls.lock().unwrap().clear();
@@ -320,7 +379,7 @@ async fn selected_create_provider_failure_is_not_unrestricted_and_owner_replace_
     assert!(matches!(
         owner
             .set(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                 port.parent,
                 rustok_core::SecurityContext::system(),
                 SetForumCategoryTopicCreateAudiencePolicyInput {
@@ -334,7 +393,7 @@ async fn selected_create_provider_failure_is_not_unrestricted_and_owner_replace_
     let intact = ForumCategoryTopicCreateAudiencePolicyService::new(db)
         .with_taxonomy_port(Arc::new(port.clone()))
         .get(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             port.parent,
             rustok_core::SecurityContext::system(),
         )

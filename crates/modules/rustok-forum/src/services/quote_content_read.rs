@@ -168,7 +168,7 @@ impl ForumQuoteContentReadService {
         // Reject foreign or malformed authenticated context before any owner
         // data or settings reads, including when a target happens to exist.
         if visibility
-            .validate_viewer_context(tenant_id, &viewer)
+            .validate_viewer_context(crate::services::storage_scope(tenant_id)?, &viewer)
             .is_err()
         {
             return Ok(None);
@@ -283,7 +283,12 @@ async fn resolve_in_tx(
         }
     }
     match visibility
-        .is_topic_owner_visible_in_tx(txn, tenant_id, topic_id, viewer)
+        .is_topic_owner_visible_in_tx(
+            txn,
+            crate::services::storage_scope(tenant_id)?,
+            topic_id,
+            viewer,
+        )
         .await
     {
         Ok(true) => {}

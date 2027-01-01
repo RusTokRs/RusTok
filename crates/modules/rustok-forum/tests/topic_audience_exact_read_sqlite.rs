@@ -259,7 +259,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
         .expect("child trust layer should persist");
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic_id,
             admin,
             SetForumTopicAudiencePolicyInput {
@@ -497,14 +497,30 @@ async fn graphql_storefront_list_uses_guest_gate_but_keeps_authorized_viewer_rea
     let reader_id = Uuid::new_v4();
     insert_user(&db, tenant_id, admin_id).await;
     insert_user(&db, tenant_id, reader_id).await;
-    let category_id = create_category(
-        &db,
-        tenant_id,
-        SecurityContext::new(UserRole::Admin, Some(admin_id)),
-        "open",
-        None,
-    )
-    .await;
+    // The actual selected Taxonomy owner must persist the route and hierarchy,
+    // not the standalone no-op adapter used by unrelated read-only fixtures.
+    let category_id = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            SecurityContext::new(UserRole::Admin, Some(admin_id)),
+            CreateCategoryInput {
+                locale: "en".into(),
+                name: "open".into(),
+                slug: "open".into(),
+                description: None,
+                icon: None,
+                color: None,
+                parent_id: None,
+                position: Some(0),
+                moderated: false,
+            },
+        )
+        .await
+        .expect("selected owner category")
+        .id;
     let topic_id = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
@@ -531,6 +547,9 @@ async fn graphql_storefront_list_uses_guest_gate_but_keeps_authorized_viewer_rea
 
     let settings_reader = Arc::new(ClosedGraphqlForumSettings);
     let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_shared_value(SharedStaticModuleSettingsReader(settings_reader));
     let runtime = attach_schema_data(&GraphqlRuntimeInputs::new(host)).expect("GraphQL runtime");
     let schema = Schema::build(ForumQuery::default(), EmptyMutation, EmptySubscription)
@@ -666,14 +685,20 @@ impl ForumAudienceFactsPort for RacingFactsPort {
         match action {
             Some(ReadRace::Close) => {
                 ModerationService::new(self.db.clone(), self.event_bus.clone())
-                    .close_topic(request.tenant_id, self.topic_id, self.admin.clone())
+                    .close_topic(
+                        rustok_api::StorageScope::try_from(request.tenant_id)
+                            .expect("fixture storage"),
+                        self.topic_id,
+                        self.admin.clone(),
+                    )
                     .await
                     .expect("close during admission");
             }
             Some(ReadRace::Revoke) => {
                 ForumTopicAudiencePolicyService::new(self.db.clone())
                     .set(
-                        request.tenant_id,
+                        rustok_api::StorageScope::try_from(request.tenant_id)
+                            .expect("fixture storage"),
                         self.topic_id,
                         self.admin.clone(),
                         SetForumTopicAudiencePolicyInput {
@@ -705,7 +730,8 @@ impl ForumAudienceFactsPort for RacingFactsPort {
                 .expect("merge during admission");
                 ForumTopicAudiencePolicyService::new(self.db.clone())
                     .set(
-                        request.tenant_id,
+                        rustok_api::StorageScope::try_from(request.tenant_id)
+                            .expect("fixture storage"),
                         target,
                         self.admin.clone(),
                         SetForumTopicAudiencePolicyInput {
@@ -896,7 +922,7 @@ async fn reply_reads_discard_parent_revocation_and_page_cursor() {
         }
         ForumTopicAudiencePolicyService::new(db.clone())
             .set(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 topic.id,
                 admin.clone(),
                 SetForumTopicAudiencePolicyInput {
@@ -1071,7 +1097,7 @@ async fn author_edits_require_current_parent_audience_even_without_new_content()
     let policies = ForumTopicAudiencePolicyService::new(db.clone());
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -1105,7 +1131,7 @@ async fn author_edits_require_current_parent_audience_even_without_new_content()
     // must not invent it, but a real, matching request may satisfy it.
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -1215,7 +1241,12 @@ async fn reply_position_read_model_applies_parent_and_moderation_admission_befor
         );
     }
     ModerationService::new(db.clone(), event_bus.clone())
-        .hide_reply(tenant_id, reply_ids[1], topic.id, admin.clone())
+        .hide_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply_ids[1],
+            topic.id,
+            admin.clone(),
+        )
         .await
         .expect("hide middle reply");
 
@@ -1275,7 +1306,7 @@ async fn reply_position_read_model_applies_parent_and_moderation_admission_befor
     let policies = ForumTopicAudiencePolicyService::new(db.clone());
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
@@ -1293,7 +1324,7 @@ async fn reply_position_read_model_applies_parent_and_moderation_admission_befor
     ));
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin,
             SetForumTopicAudiencePolicyInput {
@@ -1354,7 +1385,7 @@ async fn topic_audience_lists_reject_revocation_during_external_fact_resolution(
             .expect("topic fixture");
         ForumTopicAudiencePolicyService::new(db.clone())
             .set(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 topic.id,
                 admin.clone(),
                 SetForumTopicAudiencePolicyInput {
@@ -1528,7 +1559,7 @@ async fn storefront_unread_scan_rechecks_topics_selected_in_earlier_batches() {
         .expect("middle topic is read");
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             ordered[2].id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {

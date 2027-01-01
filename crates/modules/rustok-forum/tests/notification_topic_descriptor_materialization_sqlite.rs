@@ -243,7 +243,11 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
     assert_eq!(page.recipients()[0].recipient_id, allowed_recipient);
 
     ModerationService::new(db.clone(), event_bus)
-        .close_topic(tenant_id, topic.id, admin)
+        .close_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic.id,
+            admin,
+        )
         .await
         .expect("topic should close");
     assert!(

@@ -1,3 +1,4 @@
+use super::topic_reply_create_audience::lock_topic_reply_create_scopes_in_tx;
 use rustok_api::{
     StorageScope,
     bound_table::{PARTITION, begin_storage_write},
@@ -231,7 +232,7 @@ impl ForumTopicSplitService {
 
         lock_topic_audience_scopes_in_tx(
             &txn,
-            storage.for_adapter(),
+            storage,
             &[source_topic_id, prepared.target_topic_id],
         )
         .await?;
@@ -814,33 +815,6 @@ async fn ensure_category_active_in_tx(
     ensure_category_tree_target_is_active_in_tx(port, txn, storage, category_id).await
 }
 
-pub(super) async fn lock_topic_reply_create_scopes_in_tx(
-    txn: &DatabaseTransaction,
-    storage: StorageScope,
-    topic_ids: &[Uuid],
-) -> ForumResult<()> {
-    match txn.get_database_backend() {
-        DatabaseBackend::Postgres => {
-            let mut ids = topic_ids.to_vec();
-            ids.sort();
-            ids.dedup();
-            for topic_id in ids {
-                txn.execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 5))",
-                    vec![format!("{}:{topic_id}:reply-create", storage.for_adapter()).into()],
-                ))
-                .await?;
-            }
-            Ok(())
-        }
-        DatabaseBackend::Sqlite => Ok(()),
-        backend => Err(ForumError::Validation(format!(
-            "Forum topic reply-create locking does not support {backend:?}"
-        ))),
-    }
-}
-
 async fn load_selected_replies_in_tx(
     txn: &DatabaseTransaction,
     storage: StorageScope,
@@ -1142,11 +1116,9 @@ async fn validate_cloned_access_in_tx(
     target: &forum_topic::Model,
 ) -> ForumResult<()> {
     let source_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), source)
-            .await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage, source).await?;
     let target_visibility =
-        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), target)
-            .await?;
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage, target).await?;
     if source_visibility.inherited_category_layers != target_visibility.inherited_category_layers
         || source_visibility.configured_constraints != target_visibility.configured_constraints
     {
@@ -1155,11 +1127,9 @@ async fn validate_cloned_access_in_tx(
         ));
     }
     let source_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), source)
-            .await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage, source).await?;
     let target_reply_create =
-        load_topic_reply_create_audience_policy_for_topic(port, txn, storage.for_adapter(), target)
-            .await?;
+        load_topic_reply_create_audience_policy_for_topic(port, txn, storage, target).await?;
     if source_reply_create.inherited_category_layers
         != target_reply_create.inherited_category_layers
         || source_reply_create.configured_constraints != target_reply_create.configured_constraints

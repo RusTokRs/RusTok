@@ -236,10 +236,20 @@ async fn fixture_with_shared_author(key: &str, shared_author: bool) -> TestResul
     .await?;
     let moderation = ModerationService::new(db.clone(), event_bus.clone());
     moderation
-        .mark_solution(tenant_id, source_topic_id, source_reply_id, admin.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            source_topic_id,
+            source_reply_id,
+            admin.clone(),
+        )
         .await?;
     moderation
-        .mark_solution(tenant_id, target_topic_id, target_reply_id, admin.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            target_topic_id,
+            target_reply_id,
+            admin.clone(),
+        )
         .await?;
     let source_solution = solution_snapshot(&db, tenant_id, source_topic_id)
         .await?

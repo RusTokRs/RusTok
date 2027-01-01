@@ -62,16 +62,19 @@ fn delete_matches_canonical_policy_lock_order_before_snapshot() {
 
 #[test]
 fn snapshot_reuses_visibility_and_lock_owners_and_seals_exact_channel_scope() {
+    assert!(TOPIC_OWNER.contains("lock_category_tree_in_tx(&txn, storage.for_adapter()).await?"));
     for marker in [
-        "lock_category_tree_in_tx(txn, tenant_id).await",
-        "lock_topic_audience_scopes_in_tx(txn, tenant_id, &[topic_id]).await",
+        "lock_topic_audience_scopes_in_tx(txn, storage, &[topic_id]).await",
         "is_category_public_to_anonymous_with_port(",
-        "load_policy_for_topic_with_port(port, txn, txn.into(), tenant_id, topic)",
+        "load_policy_for_topic_with_port(port, txn, txn.into(), storage, topic)",
         "ForumAudienceEvaluator::decide(",
         "SecurityContext::public_read()",
         "topic.status == TopicStatus::Open",
         "route_channel_digest(&channel_slugs)",
-        "Some(previous) => previous.deletion_generation.checked_add(1)",
+        "Some(previous) => previous
+                .deletion_generation
+                .checked_add(1)
+                .ok_or(ForumError::TopicRouteResolutionConflict)?",
         "None => 1",
         "snapshot.deletion_generation",
         "topic.deleted_at IS NOT NULL",
@@ -85,10 +88,9 @@ fn snapshot_reuses_visibility_and_lock_owners_and_seals_exact_channel_scope() {
         );
     }
     assert!(CATEGORY_VISIBILITY.contains("pub(crate) async fn is_category_public_to_anonymous"));
-    assert!(
-        CATEGORY_VISIBILITY
-            .contains("super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?")
-    );
+    assert!(CATEGORY_VISIBILITY.contains(
+        "super::category_audience::lock_category_tree_in_tx(&txn, storage.for_adapter()).await?"
+    ));
 
     for forbidden in [
         "forum_category_policy::",

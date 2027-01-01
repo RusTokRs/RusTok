@@ -367,7 +367,7 @@ async fn unread_only_skips_read_and_hidden_topics_without_sparse_pages_or_raw_cu
         if index == 4 {
             ForumTopicAudiencePolicyService::new(db.clone())
                 .set(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     topic.id,
                     author.clone(),
                     SetForumTopicAudiencePolicyInput {

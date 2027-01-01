@@ -57,7 +57,7 @@ async fn sqlite_enforces_locked_and_moderated_reply_semantics() -> TestResult<()
     let moderation = ModerationService::new(db.clone(), bus);
     moderation
         .approve_reply(
-            moderated.tenant_id,
+            rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
             reply.id,
             moderated.topic_id,
             admin_security(),
@@ -67,7 +67,7 @@ async fn sqlite_enforces_locked_and_moderated_reply_semantics() -> TestResult<()
 
     moderation
         .hide_reply(
-            moderated.tenant_id,
+            rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
             reply.id,
             moderated.topic_id,
             admin_security(),
@@ -77,7 +77,7 @@ async fn sqlite_enforces_locked_and_moderated_reply_semantics() -> TestResult<()
     // Reappearances repair counters without re-emitting the notification event.
     moderation
         .approve_reply(
-            moderated.tenant_id,
+            rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
             reply.id,
             moderated.topic_id,
             admin_security(),
@@ -86,7 +86,7 @@ async fn sqlite_enforces_locked_and_moderated_reply_semantics() -> TestResult<()
     assert_public_state(&db, &moderated, 1, 1).await?;
     moderation
         .reject_reply(
-            moderated.tenant_id,
+            rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
             reply.id,
             moderated.topic_id,
             admin_security(),
@@ -95,7 +95,7 @@ async fn sqlite_enforces_locked_and_moderated_reply_semantics() -> TestResult<()
     assert_public_state(&db, &moderated, 0, 1).await?;
     moderation
         .approve_reply(
-            moderated.tenant_id,
+            rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
             reply.id,
             moderated.topic_id,
             admin_security(),

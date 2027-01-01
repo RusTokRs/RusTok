@@ -1,9 +1,9 @@
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::{Action, PortContext, Resource, StorageScope};
 use rustok_core::SecurityContext;
 use rustok_moderation_ports::{
     ModerationReasonCode, ModerationScopeRef, ModerationSubjectKind, ModerationSubjectRef,
 };
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter, TransactionTrait};
 use uuid::Uuid;
 
 use crate::audience::SharedForumAudienceFactsPort;
@@ -67,7 +67,7 @@ impl ForumModerationReportService {
 
     pub async fn report_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
@@ -75,17 +75,13 @@ impl ForumModerationReportService {
     ) -> ForumResult<Uuid> {
         enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
         let reporter_id = require_reporter(&security)?;
+        crate::audience::validate_create_transport_context(storage, &security, Some(&context))?;
 
         // Use the same category-tree boundary as Forum lifecycle and audience
         // writers, and the canonical topic lookup that excludes soft deletes.
         let txn = self.db.begin().await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let topic = TopicService::find_topic_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            topic_id,
-        )
-        .await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        let topic = TopicService::find_topic_in_tx(&txn, storage, topic_id).await?;
         if !reportable_topic_status(&topic, &security) {
             return Err(ForumError::TopicNotFound(topic_id));
         }
@@ -94,7 +90,7 @@ impl ForumModerationReportService {
             &txn,
             self.audience_facts.clone(),
             self.taxonomy_port.clone(),
-            super::storage_scope(tenant_id)?,
+            storage,
             topic_id,
             &security,
             context.clone(),
@@ -113,7 +109,7 @@ impl ForumModerationReportService {
         // when a later revision lookup would fail. Keep the revision read in
         // the same locked transaction, after the audience and author gates.
         let revision =
-            current_subject_revision(&txn, tenant_id, ModerationSubjectKind::ForumTopic, topic_id)
+            current_subject_revision(&txn, storage, ModerationSubjectKind::ForumTopic, topic_id)
                 .await
                 .map_err(map_intake_port_error)?;
 
@@ -135,7 +131,7 @@ impl ForumModerationReportService {
 
     pub async fn report_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         security: SecurityContext,
         context: PortContext,
@@ -143,11 +139,13 @@ impl ForumModerationReportService {
     ) -> ForumResult<Uuid> {
         enforce_scope(&security, Resource::ForumReplies, Action::Read)?;
         let reporter_id = require_reporter(&security)?;
+        crate::audience::validate_create_transport_context(storage, &security, Some(&context))?;
 
         let txn = self.db.begin().await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let reply = forum_reply::Entity::find_by_id(reply_id)
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        let reply = storage
+            .rows::<forum_reply::Entity>()
+            .filter(forum_reply::Column::Id.eq(reply_id))
             .one(&txn)
             .await?
             .ok_or(ForumError::ReplyNotFound(reply_id))?;
@@ -155,13 +153,7 @@ impl ForumModerationReportService {
         if reply.status != ReplyStatus::Approved {
             return Err(ForumError::ReplyNotFound(reply_id));
         }
-        let topic = match TopicService::find_topic_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            reply.topic_id,
-        )
-        .await
-        {
+        let topic = match TopicService::find_topic_in_tx(&txn, storage, reply.topic_id).await {
             Ok(topic) => topic,
             Err(ForumError::TopicNotFound(_)) => return Err(ForumError::ReplyNotFound(reply_id)),
             Err(error) => return Err(error),
@@ -174,7 +166,7 @@ impl ForumModerationReportService {
             &txn,
             self.audience_facts.clone(),
             self.taxonomy_port.clone(),
-            super::storage_scope(tenant_id)?,
+            storage,
             reply.topic_id,
             &security,
             context.clone(),
@@ -190,7 +182,7 @@ impl ForumModerationReportService {
         }
 
         let revision =
-            current_subject_revision(&txn, tenant_id, ModerationSubjectKind::ForumPost, reply_id)
+            current_subject_revision(&txn, storage, ModerationSubjectKind::ForumPost, reply_id)
                 .await
                 .map_err(map_intake_port_error)?;
 

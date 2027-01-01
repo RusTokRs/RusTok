@@ -18,7 +18,9 @@ use crate::dto::{MAX_FORUM_CATEGORY_TREE_DEPTH, MAX_FORUM_CATEGORY_TREE_NODES};
 use crate::entities::{forum_category, forum_category_audience_policy};
 use crate::error::{ForumError, ForumResult};
 use crate::ports::taxonomy::{ForumTaxonomyConnection, ForumTaxonomyPort, NoopForumTaxonomyPort};
-use crate::services::audience_policy::{AudienceLayer, AudiencePolicy, CategoryScope};
+use crate::services::audience_policy::{
+    AudienceLayer, AudiencePolicy, AudienceScope, CategoryScope,
+};
 use crate::services::rbac::enforce_scope;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -188,8 +190,13 @@ pub(crate) async fn load_category_audience_policy_with_port<C: ConnectionTrait>(
     let ancestor_ids =
         load_category_ancestor_ids_with_port(port, db, taxonomy_connection, storage, category_id)
             .await?;
-    let generic =
-        category_audience_policy_from_ancestors(db, storage, category_id, ancestor_ids).await?;
+    let generic = category_audience_policy_from_ancestors::<C, CategoryScope>(
+        db,
+        storage,
+        category_id,
+        ancestor_ids,
+    )
+    .await?;
     Ok(ForumCategoryAudiencePolicy {
         category_id: generic.subject_id,
         configured_constraints: generic.configured_constraints,
@@ -204,13 +211,16 @@ pub(crate) async fn load_category_audience_policy_with_port<C: ConnectionTrait>(
     })
 }
 
-async fn category_audience_policy_from_ancestors<C: ConnectionTrait>(
+pub(super) async fn category_audience_policy_from_ancestors<
+    C: ConnectionTrait,
+    S: AudienceScope,
+>(
     db: &C,
     storage: StorageScope,
     category_id: Uuid,
     ancestor_ids: Vec<Uuid>,
-) -> ForumResult<AudiencePolicy<CategoryScope>> {
-    let layers = load_local_layers(db, storage, &ancestor_ids).await?;
+) -> ForumResult<AudiencePolicy<S>> {
+    let layers = load_local_layers::<C, S>(db, storage, &ancestor_ids).await?;
     let configured_constraints = layers.get(&category_id).cloned();
     let effective_layers = ancestor_ids
         .into_iter()
@@ -251,6 +261,10 @@ where
     }
 
     let category_ids = categories.iter().map(|c| c.id).collect::<Vec<_>>();
+    // Refuse an absent/foreign Forum category before invoking owner hierarchy.
+    if !category_ids.contains(&category_id) {
+        return Err(ForumError::CategoryNotFound(category_id));
+    }
     let parents = port
         .load_category_parents(taxonomy_connection, storage.for_adapter(), &category_ids)
         .await?;
@@ -289,7 +303,7 @@ where
     Ok(ancestors)
 }
 
-async fn load_local_layers<C>(
+async fn load_local_layers<C, S: AudienceScope>(
     db: &C,
     storage: StorageScope,
     category_ids: &[Uuid],
@@ -301,7 +315,7 @@ where
         db,
         storage,
         category_ids,
-        "forum_category_audience",
+        S::TABLE_PREFIX,
         "category_id",
     )
     .await

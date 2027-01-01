@@ -5,26 +5,20 @@ use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, PaginatorTrait, QueryFilter, QuerySelect, Statement, TransactionTrait,
-    prelude::DateTimeWithTimeZone,
+    EntityTrait, PaginatorTrait, QueryFilter, Statement,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope, bound_table::begin_storage_write};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 
-use crate::audience::{
-    ForumAudienceConstraints, MAX_FORUM_AUDIENCE_CHANNELS, MAX_FORUM_AUDIENCE_EXPLICIT_USERS,
-    MAX_FORUM_AUDIENCE_GROUPS, MAX_FORUM_AUDIENCE_ROLES,
-};
 use crate::entities::{
-    forum_category_audience_user::ForumCategoryAudienceUserEffect, forum_domain_event,
-    forum_topic_audience_channel, forum_topic_audience_group, forum_topic_audience_policy,
-    forum_topic_audience_role, forum_topic_audience_user,
+    forum_domain_event, forum_topic_audience_channel, forum_topic_audience_group,
+    forum_topic_audience_policy, forum_topic_audience_role, forum_topic_audience_user,
     forum_topic_merge_audience_reconciliation,
     forum_topic_merge_audience_reconciliation::ForumTopicMergeAudienceOutcome,
     forum_topic_merge_operation,
@@ -34,6 +28,7 @@ use crate::state_machine::TopicStatus;
 
 use super::projection_invalidation::publish_forum_topic_projection_in_tx;
 use super::rbac::enforce_scope;
+use super::topic_audience::{insert_topic_layer_in_tx, load_topic_layer};
 use super::topic_audience_lock::{
     lock_topic_audience_scopes_in_tx, lock_topic_rows_for_audience_in_tx,
 };
@@ -82,7 +77,7 @@ impl ForumTopicMergeAudienceReconciliationService {
     #[instrument(skip(self, security, input))]
     pub async fn reconcile_merge_audience(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         merge_operation_id: Uuid,
         security: SecurityContext,
         input: ReconcileForumTopicMergeAudienceInput,
@@ -93,17 +88,18 @@ impl ForumTopicMergeAudienceReconciliationService {
                 "Forum topic merge audience reconciliation requires a human actor".to_string(),
             )
         })?;
+        let tenant_id = storage.for_adapter();
         let reason = validate_input(tenant_id, merge_operation_id, actor_id, &input)?;
 
-        let txn = self.db.begin().await?;
+        let txn = begin_storage_write(&self.db).await?;
         // Match the outer merge's lock order before taking the domain recovery
         // lock. A legacy receipt may share its target with a concurrent merge.
-        super::topic_merge::lock_topic_merge_in_tx(&txn, super::storage_scope(tenant_id)?).await?;
+        super::topic_merge::lock_topic_merge_in_tx(&txn, storage).await?;
         super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
         let (operation, created) = self
             .reconcile_in_tx(
                 &txn,
-                tenant_id,
+                storage,
                 merge_operation_id,
                 actor_id,
                 input.operation_id,
@@ -117,7 +113,7 @@ impl ForumTopicMergeAudienceReconciliationService {
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 Some(actor_id),
                 operation.source_topic_id,
             )
@@ -125,7 +121,7 @@ impl ForumTopicMergeAudienceReconciliationService {
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 Some(actor_id),
                 operation.target_topic_id,
             )
@@ -150,12 +146,13 @@ impl ForumTopicMergeAudienceReconciliationService {
     pub(crate) async fn reconcile_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         merge_operation_id: Uuid,
         actor_id: Uuid,
         operation_id: Uuid,
         reason: &str,
     ) -> ForumResult<Option<(forum_topic_merge_audience_reconciliation::Model, bool)>> {
+        let tenant_id = storage.for_adapter();
         lock_reconciliation_tenant_in_tx(txn, tenant_id).await?;
 
         if let Some(existing) =
@@ -174,11 +171,11 @@ impl ForumTopicMergeAudienceReconciliationService {
             validate_reconciliation_event_in_tx(txn, &existing).await?;
             lock_topic_audience_scopes_in_tx(
                 txn,
-                tenant_id,
+                storage,
                 &[existing.source_topic_id, existing.target_topic_id],
             )
             .await?;
-            ensure_source_audience_empty_in_tx(txn, tenant_id, existing.source_topic_id).await?;
+            ensure_source_audience_empty_in_tx(txn, storage, existing.source_topic_id).await?;
             return Ok(Some((existing, false)));
         }
 
@@ -213,7 +210,7 @@ impl ForumTopicMergeAudienceReconciliationService {
 
         let topics = lock_topic_rows_for_audience_in_tx(
             txn,
-            tenant_id,
+            storage,
             &[merge.source_topic_id, merge.target_topic_id],
         )
         .await?;
@@ -248,32 +245,32 @@ impl ForumTopicMergeAudienceReconciliationService {
 
         lock_topic_audience_scopes_in_tx(
             txn,
-            tenant_id,
+            storage,
             &[merge.source_topic_id, merge.target_topic_id],
         )
         .await?;
 
-        let source_layer = load_local_layer(txn, tenant_id, merge.source_topic_id).await?;
-        let target_layer = load_local_layer(txn, tenant_id, merge.target_topic_id).await?;
+        let source_layer = load_topic_layer(txn, storage, merge.source_topic_id).await?;
+        let target_layer = load_topic_layer(txn, storage, merge.target_topic_id).await?;
         let outcome = match (&source_layer, &target_layer) {
             (None, None) => ForumTopicMergeAudienceOutcome::BothUnrestricted,
             (None, Some(_)) => ForumTopicMergeAudienceOutcome::TargetOnlyPreserved,
             (Some(source_constraints), None) => {
-                let source_policy = forum_topic_audience_policy::Entity::find_by_id((
-                    tenant_id,
-                    merge.source_topic_id,
-                ))
-                .one(txn)
-                .await?
-                .ok_or_else(|| {
-                    ForumError::Validation(
-                        "Forum source topic audience layer is missing its policy row".to_string(),
-                    )
-                })?;
-                delete_local_layer_in_tx(txn, tenant_id, merge.source_topic_id).await?;
-                insert_local_layer_in_tx(
+                let source_policy = storage
+                    .rows::<forum_topic_audience_policy::Entity>()
+                    .filter(forum_topic_audience_policy::Column::TopicId.eq(merge.source_topic_id))
+                    .one(txn)
+                    .await?
+                    .ok_or_else(|| {
+                        ForumError::Validation(
+                            "Forum source topic audience layer is missing its policy row"
+                                .to_string(),
+                        )
+                    })?;
+                delete_local_layer_in_tx(txn, storage, merge.source_topic_id).await?;
+                insert_topic_layer_in_tx(
                     txn,
-                    tenant_id,
+                    storage,
                     merge.target_topic_id,
                     source_constraints,
                     source_policy.updated_at,
@@ -284,7 +281,7 @@ impl ForumTopicMergeAudienceReconciliationService {
             (Some(source_constraints), Some(target_constraints))
                 if source_constraints == target_constraints =>
             {
-                delete_local_layer_in_tx(txn, tenant_id, merge.source_topic_id).await?;
+                delete_local_layer_in_tx(txn, storage, merge.source_topic_id).await?;
                 ForumTopicMergeAudienceOutcome::EqualLayersDeduplicated
             }
             (Some(_), Some(_)) => {
@@ -294,11 +291,11 @@ impl ForumTopicMergeAudienceReconciliationService {
             }
         };
 
-        ensure_source_audience_empty_in_tx(txn, tenant_id, merge.source_topic_id).await?;
+        ensure_source_audience_empty_in_tx(txn, storage, merge.source_topic_id).await?;
         match outcome {
             ForumTopicMergeAudienceOutcome::SourceOnlyMoved
             | ForumTopicMergeAudienceOutcome::EqualLayersDeduplicated => {
-                let target_after = load_local_layer(txn, tenant_id, merge.target_topic_id).await?;
+                let target_after = load_topic_layer(txn, storage, merge.target_topic_id).await?;
                 if target_after != source_layer {
                     return Err(ForumError::Validation(
                         "Forum retained topic audience layer does not match the reconciled source layer"
@@ -307,7 +304,7 @@ impl ForumTopicMergeAudienceReconciliationService {
                 }
             }
             ForumTopicMergeAudienceOutcome::BothUnrestricted => {
-                if load_local_layer(txn, tenant_id, merge.target_topic_id)
+                if load_topic_layer(txn, storage, merge.target_topic_id)
                     .await?
                     .is_some()
                 {
@@ -317,7 +314,7 @@ impl ForumTopicMergeAudienceReconciliationService {
                 }
             }
             ForumTopicMergeAudienceOutcome::TargetOnlyPreserved => {
-                if load_local_layer(txn, tenant_id, merge.target_topic_id).await? != target_layer {
+                if load_topic_layer(txn, storage, merge.target_topic_id).await? != target_layer {
                     return Err(ForumError::Validation(
                         "Forum retained topic audience layer changed during reconciliation"
                             .to_string(),
@@ -337,7 +334,7 @@ impl ForumTopicMergeAudienceReconciliationService {
         );
         crate::services::event::append_event(
             txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             forum_domain_event::ActiveModel {
                 sequence_no: NotSet,
                 event_id: Set(operation_id),
@@ -444,198 +441,13 @@ async fn lock_reconciliation_tenant_in_tx(
     Ok(())
 }
 
-async fn load_local_layer<C>(
-    db: &C,
-    tenant_id: Uuid,
-    topic_id: Uuid,
-) -> ForumResult<Option<ForumAudienceConstraints>>
-where
-    C: ConnectionTrait,
-{
-    let policy = forum_topic_audience_policy::Entity::find_by_id((tenant_id, topic_id))
-        .one(db)
-        .await?;
-    let roles = forum_topic_audience_role::Entity::find()
-        .filter(forum_topic_audience_role::Column::TenantId.eq(tenant_id))
-        .filter(forum_topic_audience_role::Column::TopicId.eq(topic_id))
-        .limit((MAX_FORUM_AUDIENCE_ROLES + 1) as u64)
-        .all(db)
-        .await?;
-    let channels = forum_topic_audience_channel::Entity::find()
-        .filter(forum_topic_audience_channel::Column::TenantId.eq(tenant_id))
-        .filter(forum_topic_audience_channel::Column::TopicId.eq(topic_id))
-        .limit((MAX_FORUM_AUDIENCE_CHANNELS + 1) as u64)
-        .all(db)
-        .await?;
-    let groups = forum_topic_audience_group::Entity::find()
-        .filter(forum_topic_audience_group::Column::TenantId.eq(tenant_id))
-        .filter(forum_topic_audience_group::Column::TopicId.eq(topic_id))
-        .limit((MAX_FORUM_AUDIENCE_GROUPS + 1) as u64)
-        .all(db)
-        .await?;
-    let users = forum_topic_audience_user::Entity::find()
-        .filter(forum_topic_audience_user::Column::TenantId.eq(tenant_id))
-        .filter(forum_topic_audience_user::Column::TopicId.eq(topic_id))
-        .limit((MAX_FORUM_AUDIENCE_EXPLICIT_USERS * 2 + 1) as u64)
-        .all(db)
-        .await?;
-
-    ensure_storage_bound(roles.len(), MAX_FORUM_AUDIENCE_ROLES, "role relations")?;
-    ensure_storage_bound(
-        channels.len(),
-        MAX_FORUM_AUDIENCE_CHANNELS,
-        "channel relations",
-    )?;
-    ensure_storage_bound(groups.len(), MAX_FORUM_AUDIENCE_GROUPS, "group relations")?;
-    ensure_storage_bound(
-        users.len(),
-        MAX_FORUM_AUDIENCE_EXPLICIT_USERS * 2,
-        "explicit user relations",
-    )?;
-
-    let Some(policy) = policy else {
-        if !roles.is_empty() || !channels.is_empty() || !groups.is_empty() || !users.is_empty() {
-            return Err(ForumError::Validation(
-                "Forum topic audience relation is missing its local policy layer".to_string(),
-            ));
-        }
-        return Ok(None);
-    };
-
-    let mut constraints = ForumAudienceConstraints {
-        minimum_trust_level: policy
-            .minimum_trust_level
-            .map(|level| {
-                u8::try_from(level).map_err(|_| {
-                    ForumError::Validation(
-                        "Forum topic audience storage contains an invalid trust level".to_string(),
-                    )
-                })
-            })
-            .transpose()?,
-        roles_any: roles.into_iter().map(|row| row.role).collect(),
-        channel_members_any: channels.into_iter().map(|row| row.channel_slug).collect(),
-        group_members_any: groups.into_iter().map(|row| row.group_id).collect(),
-        ..ForumAudienceConstraints::default()
-    };
-    for row in users {
-        match row.effect {
-            ForumCategoryAudienceUserEffect::Allow => constraints.allow_user_ids.push(row.user_id),
-            ForumCategoryAudienceUserEffect::Deny => constraints.deny_user_ids.push(row.user_id),
-        }
-    }
-    let constraints = constraints.normalize()?;
-    if constraints_are_empty(&constraints) {
-        return Err(ForumError::Validation(
-            "Forum topic audience storage contains an empty local layer".to_string(),
-        ));
-    }
-    Ok(Some(constraints))
-}
-
-async fn insert_local_layer_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    topic_id: Uuid,
-    constraints: &ForumAudienceConstraints,
-    updated_at: DateTimeWithTimeZone,
-) -> ForumResult<()> {
-    let constraints = constraints.clone().normalize()?;
-    if constraints_are_empty(&constraints) {
-        return Err(ForumError::Validation(
-            "Forum topic merge audience cannot persist an empty local layer".to_string(),
-        ));
-    }
-    forum_topic_audience_policy::ActiveModel {
-        tenant_id: Set(tenant_id),
-        topic_id: Set(topic_id),
-        minimum_trust_level: Set(constraints.minimum_trust_level.map(i16::from)),
-        updated_at: Set(updated_at),
-    }
-    .insert(txn)
-    .await?;
-
-    if !constraints.roles_any.is_empty() {
-        forum_topic_audience_role::Entity::insert_many(
-            constraints
-                .roles_any
-                .iter()
-                .cloned()
-                .map(|role| forum_topic_audience_role::ActiveModel {
-                    tenant_id: Set(tenant_id),
-                    topic_id: Set(topic_id),
-                    role: Set(role),
-                })
-                .collect::<Vec<_>>(),
-        )
-        .exec(txn)
-        .await?;
-    }
-    if !constraints.channel_members_any.is_empty() {
-        forum_topic_audience_channel::Entity::insert_many(
-            constraints
-                .channel_members_any
-                .iter()
-                .cloned()
-                .map(|channel_slug| forum_topic_audience_channel::ActiveModel {
-                    tenant_id: Set(tenant_id),
-                    topic_id: Set(topic_id),
-                    channel_slug: Set(channel_slug),
-                })
-                .collect::<Vec<_>>(),
-        )
-        .exec(txn)
-        .await?;
-    }
-    if !constraints.group_members_any.is_empty() {
-        forum_topic_audience_group::Entity::insert_many(
-            constraints
-                .group_members_any
-                .iter()
-                .copied()
-                .map(|group_id| forum_topic_audience_group::ActiveModel {
-                    tenant_id: Set(tenant_id),
-                    topic_id: Set(topic_id),
-                    group_id: Set(group_id),
-                })
-                .collect::<Vec<_>>(),
-        )
-        .exec(txn)
-        .await?;
-    }
-    let mut users =
-        Vec::with_capacity(constraints.allow_user_ids.len() + constraints.deny_user_ids.len());
-    users.extend(constraints.allow_user_ids.iter().copied().map(|user_id| {
-        forum_topic_audience_user::ActiveModel {
-            tenant_id: Set(tenant_id),
-            topic_id: Set(topic_id),
-            user_id: Set(user_id),
-            effect: Set(ForumCategoryAudienceUserEffect::Allow),
-        }
-    }));
-    users.extend(constraints.deny_user_ids.iter().copied().map(|user_id| {
-        forum_topic_audience_user::ActiveModel {
-            tenant_id: Set(tenant_id),
-            topic_id: Set(topic_id),
-            user_id: Set(user_id),
-            effect: Set(ForumCategoryAudienceUserEffect::Deny),
-        }
-    }));
-    if !users.is_empty() {
-        forum_topic_audience_user::Entity::insert_many(users)
-            .exec(txn)
-            .await?;
-    }
-    Ok(())
-}
-
 async fn delete_local_layer_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<()> {
     let result = forum_topic_audience_policy::Entity::delete_many()
-        .filter(forum_topic_audience_policy::Column::TenantId.eq(tenant_id))
+        .filter(storage.predicate::<forum_topic_audience_policy::Entity>())
         .filter(forum_topic_audience_policy::Column::TopicId.eq(topic_id))
         .exec(txn)
         .await?;
@@ -649,31 +461,31 @@ async fn delete_local_layer_in_tx(
 
 async fn ensure_source_audience_empty_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     source_topic_id: Uuid,
 ) -> ForumResult<()> {
-    let policy_count = forum_topic_audience_policy::Entity::find()
-        .filter(forum_topic_audience_policy::Column::TenantId.eq(tenant_id))
+    let policy_count = storage
+        .rows::<forum_topic_audience_policy::Entity>()
         .filter(forum_topic_audience_policy::Column::TopicId.eq(source_topic_id))
         .count(txn)
         .await?;
-    let role_count = forum_topic_audience_role::Entity::find()
-        .filter(forum_topic_audience_role::Column::TenantId.eq(tenant_id))
+    let role_count = storage
+        .rows::<forum_topic_audience_role::Entity>()
         .filter(forum_topic_audience_role::Column::TopicId.eq(source_topic_id))
         .count(txn)
         .await?;
-    let channel_count = forum_topic_audience_channel::Entity::find()
-        .filter(forum_topic_audience_channel::Column::TenantId.eq(tenant_id))
+    let channel_count = storage
+        .rows::<forum_topic_audience_channel::Entity>()
         .filter(forum_topic_audience_channel::Column::TopicId.eq(source_topic_id))
         .count(txn)
         .await?;
-    let group_count = forum_topic_audience_group::Entity::find()
-        .filter(forum_topic_audience_group::Column::TenantId.eq(tenant_id))
+    let group_count = storage
+        .rows::<forum_topic_audience_group::Entity>()
         .filter(forum_topic_audience_group::Column::TopicId.eq(source_topic_id))
         .count(txn)
         .await?;
-    let user_count = forum_topic_audience_user::Entity::find()
-        .filter(forum_topic_audience_user::Column::TenantId.eq(tenant_id))
+    let user_count = storage
+        .rows::<forum_topic_audience_user::Entity>()
         .filter(forum_topic_audience_user::Column::TopicId.eq(source_topic_id))
         .count(txn)
         .await?;
@@ -688,24 +500,6 @@ async fn ensure_source_audience_empty_in_tx(
         ));
     }
     Ok(())
-}
-
-fn ensure_storage_bound(actual: usize, maximum: usize, label: &str) -> ForumResult<()> {
-    if actual > maximum {
-        return Err(ForumError::Validation(format!(
-            "Forum topic merge audience storage exceeds the bounded {label} limit of {maximum}"
-        )));
-    }
-    Ok(())
-}
-
-fn constraints_are_empty(constraints: &ForumAudienceConstraints) -> bool {
-    constraints.roles_any.is_empty()
-        && constraints.minimum_trust_level.is_none()
-        && constraints.channel_members_any.is_empty()
-        && constraints.group_members_any.is_empty()
-        && constraints.allow_user_ids.is_empty()
-        && constraints.deny_user_ids.is_empty()
 }
 
 fn reconciliation_payload(

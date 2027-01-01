@@ -1,5 +1,3 @@
-#[path = "support/forum_public_settings.rs"]
-mod forum_public_settings;
 #[path = "support/posting_cooldown.rs"]
 mod posting_cooldown;
 
@@ -9,10 +7,9 @@ use rustok_api::{AuthContext, Permission};
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumContentTarget,
-    ForumError, ForumModule, ForumQuoteContentReadService, ForumSettingsProviders,
-    ForumTopicReadOperation, ForumTopicReadTransport, ModerationService, ReplyService,
-    RevisionService, TopicService, UpdateReplyInput, UpdateTopicInput,
-    topic_read_audience_port_context,
+    ForumError, ForumModule, ForumQuoteContentReadService, ForumTopicReadOperation,
+    ForumTopicReadTransport, ModerationService, ReplyService, RevisionService, TopicService,
+    UpdateReplyInput, UpdateTopicInput, topic_read_audience_port_context,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -195,10 +192,22 @@ async fn pending_approval_emits_creation_only_at_first_publication() -> TestResu
         1
     );
 
-    moderation.reopen_topic(tenant, id, author.clone()).await?;
+    moderation
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            id,
+            author.clone(),
+        )
+        .await?;
     assert_eq!(created_events(&db).await?, 1);
 
-    moderation.archive_topic(tenant, id, author.clone()).await?;
+    moderation
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            id,
+            author.clone(),
+        )
+        .await?;
     assert_eq!(
         scalar(
             &db,
@@ -215,7 +224,13 @@ async fn pending_approval_emits_creation_only_at_first_publication() -> TestResu
         0
     );
 
-    moderation.reopen_topic(tenant, id, author).await?;
+    moderation
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            id,
+            author,
+        )
+        .await?;
     assert_eq!(
         category_count(&db, tenant, category_id, "topic_count").await?,
         1
@@ -309,7 +324,12 @@ async fn archived_thread_releases_and_restores_category_and_author_counters() ->
         .await?;
     let moderation = ModerationService::new(db.clone(), events);
     moderation
-        .mark_solution(tenant, topic_id, reply.id, author.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+            reply.id,
+            author.clone(),
+        )
         .await?;
 
     assert_eq!(created_events(&db).await?, 1);
@@ -327,19 +347,32 @@ async fn archived_thread_releases_and_restores_category_and_author_counters() ->
     );
 
     moderation
-        .archive_topic(tenant, topic_id, author.clone())
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+            author.clone(),
+        )
         .await?;
     // Solution writes are forbidden on archived topics and cannot move
     // statistics while the topic is hidden.
     assert!(
         moderation
-            .mark_solution(tenant, topic_id, reply.id, author.clone())
+            .mark_solution(
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                topic_id,
+                reply.id,
+                author.clone()
+            )
             .await
             .is_err()
     );
     assert!(
         moderation
-            .clear_solution(tenant, topic_id, author.clone())
+            .clear_solution(
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                topic_id,
+                author.clone()
+            )
             .await
             .is_err()
     );
@@ -361,7 +394,13 @@ async fn archived_thread_releases_and_restores_category_and_author_counters() ->
         0
     );
 
-    moderation.reopen_topic(tenant, topic_id, author).await?;
+    moderation
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+            author,
+        )
+        .await?;
     assert_eq!(created_events(&db).await?, 1);
     assert_eq!(
         category_count(&db, tenant, category_id, "topic_count").await?,
@@ -393,17 +432,35 @@ async fn rejected_pending_topic_publishes_once_after_first_archive_restore() -> 
     let moderation = ModerationService::new(db.clone(), events);
 
     moderation
-        .archive_topic(tenant, topic_id, admin.clone())
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     assert_eq!(created_events(&db).await?, 0);
     moderation
-        .reopen_topic(tenant, topic_id, admin.clone())
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     assert_eq!(created_events(&db).await?, 1);
     moderation
-        .archive_topic(tenant, topic_id, admin.clone())
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await?;
-    moderation.reopen_topic(tenant, topic_id, admin).await?;
+    moderation
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+            admin,
+        )
+        .await?;
     assert_eq!(created_events(&db).await?, 1);
     Ok(())
 }
@@ -477,12 +534,22 @@ async fn reply_approval_waits_for_repending_parent_without_consuming_first_publi
     for hide_first in [false, true] {
         if hide_first {
             moderation
-                .hide_reply(tenant, reply.id, topic_id, admin.clone())
+                .hide_reply(
+                    rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                    reply.id,
+                    topic_id,
+                    admin.clone(),
+                )
                 .await?;
         }
         let expected = if hide_first { "hidden" } else { "pending" };
         let error = moderation
-            .approve_reply(tenant, reply.id, topic_id, admin.clone())
+            .approve_reply(
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                reply.id,
+                topic_id,
+                admin.clone(),
+            )
             .await
             .expect_err("reply approval must wait for the pending parent");
         assert!(matches!(error, ForumError::TopicAwaitingModeration));
@@ -506,10 +573,19 @@ async fn reply_approval_waits_for_repending_parent_without_consuming_first_publi
         );
     }
     moderation
-        .reopen_topic(tenant, topic_id, admin.clone())
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     assert_eq!(replied_events(&db).await?, 1);
     assert_eq!(scalar(&db, approvals).await?, 1);
@@ -520,10 +596,20 @@ async fn reply_approval_waits_for_repending_parent_without_consuming_first_publi
     );
     assert_eq!(user_stat(&db, tenant, replier_id, "reply_count").await?, 1);
     moderation
-        .hide_reply(tenant, reply.id, topic_id, admin.clone())
+        .hide_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin)
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin,
+        )
         .await?;
     assert_eq!(replied_events(&db).await?, 1);
     Ok(())
@@ -555,24 +641,54 @@ async fn reapproved_reply_does_not_emit_another_first_publication() -> TestResul
     let moderation = ModerationService::new(db.clone(), events);
     assert_eq!(replied_events(&db).await?, 0);
     moderation
-        .reject_reply(tenant, reply.id, topic_id, admin.clone())
+        .reject_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     assert_eq!(replied_events(&db).await?, 1);
     moderation
-        .reject_reply(tenant, reply.id, topic_id, admin.clone())
+        .reject_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     assert_eq!(replied_events(&db).await?, 1);
     moderation
-        .hide_reply(tenant, reply.id, topic_id, admin.clone())
+        .hide_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin)
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin,
+        )
         .await?;
     assert_eq!(replied_events(&db).await?, 1);
     assert_eq!(
@@ -607,18 +723,38 @@ async fn hidden_before_first_approval_notifies_once() -> TestResult<()> {
 
     let moderation = ModerationService::new(db.clone(), events);
     moderation
-        .hide_reply(tenant, reply.id, topic_id, admin.clone())
+        .hide_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     assert_eq!(replied_events(&db).await?, 0);
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     assert_eq!(replied_events(&db).await?, 1);
     moderation
-        .hide_reply(tenant, reply.id, topic_id, admin.clone())
+        .hide_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin)
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin,
+        )
         .await?;
     assert_eq!(replied_events(&db).await?, 1);
     Ok(())
@@ -650,7 +786,12 @@ async fn moderated_reply_edit_records_pending_before_localized_body_change() -> 
         .await?;
     let moderation = ModerationService::new(db.clone(), events);
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
 
     // Capture the status observed by the same SQL statement that changes the
@@ -812,7 +953,12 @@ async fn moderated_reply_edit_records_pending_before_localized_body_change() -> 
     assert_eq!(replied_events(&db).await?, 1);
 
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin)
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin,
+        )
         .await?;
     let admission = db
         .query_one_raw(Statement::from_sql_and_values(
@@ -867,10 +1013,8 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
         .current_quote_revision(tenant, target, "en")
         .await?
         .ok_or("missing first quote revision")?;
-    let reader = ForumQuoteContentReadService::new(db.clone(), None).with_settings_providers(
-        ForumSettingsProviders::default()
-            .with_static_reader(forum_public_settings::default_settings_reader()),
-    );
+    let reader = ForumQuoteContentReadService::new(db.clone(), None)
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     assert!(
         reader
             .resolve_public_storefront_visible(tenant, target, original, "en", None)
@@ -879,7 +1023,12 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
     );
     let moderation = ModerationService::new(db.clone(), events.clone());
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     let first = reader
         .resolve_public_storefront_visible(tenant, target, original, "en", None)
@@ -912,7 +1061,12 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
             .is_none()
     );
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     assert_eq!(
         reader
@@ -1071,7 +1225,12 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
         );
     }
     moderation
-        .hide_reply(tenant, reply.id, topic_id, admin.clone())
+        .hide_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     assert!(
         reader
@@ -1087,7 +1246,11 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
         .await?
         .ok_or("missing topic quote revision")?;
     moderation
-        .archive_topic(tenant, topic_id, admin.clone())
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await?;
     let owner_auth = AuthContext {
         user_id: admin_user,
@@ -1207,10 +1370,8 @@ async fn quote_history_rejects_sqlite_replace_without_recursive_triggers() -> Te
         .current_quote_revision(tenant, target, "en")
         .await?
         .ok_or("missing quote revision")?;
-    let reader = ForumQuoteContentReadService::new(db.clone(), None).with_settings_providers(
-        ForumSettingsProviders::default()
-            .with_static_reader(forum_public_settings::default_settings_reader()),
-    );
+    let reader = ForumQuoteContentReadService::new(db.clone(), None)
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let before = reader
         .resolve_public_storefront_visible(tenant, target, revision, "en", None)
         .await?

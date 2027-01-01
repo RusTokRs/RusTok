@@ -34,6 +34,7 @@ const contract = JSON.parse(read(contractPath) || "{}");
 const migration = read(contract.migration_file ?? "");
 const policy = read(contract.policy_service ?? "");
 const authorization = read(contract.authorization_service ?? "");
+const facts = read("crates/modules/rustok-forum/src/audience.rs");
 const moderation = read(contract.moderation_owner ?? "");
 const entities = read(contract.entities_module ?? "");
 const services = read(contract.services_module ?? "");
@@ -129,13 +130,17 @@ for (const marker of [
   "pub struct SetForumCategoryModerationAudiencePolicyInput",
   "pub struct ForumCategoryModerationAudiencePolicyService",
   "enforce_scope(&security, Resource::ForumCategories, Action::Manage)?",
-  "lock_category_tree_in_tx(&txn, tenant_id)",
-  "lock_category_moderation_audience_in_tx(&txn, tenant_id, category_id)",
+  "lock_category_tree_in_tx(&txn, storage.for_adapter())",
+  "lock_category_moderation_audience_in_tx(&txn, storage, category_id)",
   "forum_category_moderation_audience_policy::Entity::delete_many()",
-  "load_category_ancestor_ids_with_port( self.taxonomy_port.as_ref(), &txn, (&txn).into(), tenant_id, category_id, )",
+  "load_category_ancestor_ids_with_port( self.taxonomy_port.as_ref(), &txn, (&txn).into(), storage, category_id, )",
   "effective_layers",
   "configured_constraints",
-  "{tenant_id}:{category_id}:moderation",
+  "storage.predicate::<forum_category_moderation_audience_policy::Entity>()",
+  "insert_audience_selectors_in_tx::<CategoryModerationScope>",
+  "category_audience_policy_from_ancestors::<C, CategoryModerationScope>",
+  "begin_storage_write(&self.db)",
+  "{}:{category_id}:moderation",
 ]) {
   requireText(policy, marker, `moderation audience policy owner is missing ${marker}`);
 }
@@ -157,16 +162,18 @@ for (const marker of [
   "pub struct ForumModerationAudienceAuthorizationService",
   "enforce_scope(security, Resource::ForumTopics, Action::Moderate)?",
   "enforce_scope(security, Resource::ForumReplies, Action::Moderate)?",
-  "forum_reply::Entity::find_by_id(reply_id)",
+  "storage.rows::<forum_reply::Entity>()",
   "Reply belongs to another topic",
-  "load_category_moderation_audience_policy( self.taxonomy_port.as_ref(), db, tenant_id, category_id, )",
+  "load_category_moderation_audience_policy( self.taxonomy_port.as_ref(), db, storage, category_id, )",
   "for layer in policy.effective_layers",
   "ForumAudienceEvaluator::decide(",
-  "context.ok_or_else(||",
-  "resolve_for_constraints(tenant_id, context, security, constraints)",
+  "resolve_for_command(storage, context.clone(), security, &layer.constraints)",
   "Forum moderation is unavailable for the current audience",
 ]) {
   requireText(authorization, marker, `moderation audience authorization is missing ${marker}`);
+}
+for (const marker of ["context.ok_or_else(||", "resolve_for_constraints(tenant_id, context, security, &constraints)", "owner_facts_required(&constraints, security)"]) {
+  requireText(facts, marker, `shared command facts resolver is missing ${marker}`);
 }
 for (const forbidden of [
   "forum_user_stats",
@@ -199,8 +206,8 @@ for (const marker of [
   "archive_topic_with_audience_context",
   "mark_solution_with_audience_context",
   "clear_solution_with_audience_context",
-  ".require_reply_in_tx(&txn, tenant_id, reply_id, topic_id, &security, context)",
-  ".require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)",
+  ".require_reply_in_tx(&txn, storage, reply_id, topic_id, &security, context)",
+  ".require_topic_in_tx(&txn, storage, topic_id, &security, context)",
   "if is_exact_topic_author(&security, locked_topic.author_id)",
   "enforce_owned_scope(",
   "security.user_id == topic_author_id",
@@ -208,10 +215,10 @@ for (const marker of [
   requireText(moderation, marker, `ModerationService is missing ${marker}`);
 }
 const topicAuthorizationIndex = moderation.indexOf(
-  ".require_topic_in_tx(&txn, tenant_id, topic_id, &security, context)",
+  ".require_topic_in_tx(&txn, storage, topic_id, &security, context)",
 );
 const topicWriteIndex = moderation.indexOf("TopicService::set_pinned_in_tx");
-const topicLockIndex = moderation.indexOf("lock_category_tree_in_tx(&txn, tenant_id)");
+const topicLockIndex = moderation.indexOf("lock_category_tree_in_tx(&txn, storage.for_adapter())");
 if (
   topicAuthorizationIndex < 0 ||
   topicWriteIndex < 0 ||
@@ -228,7 +235,7 @@ if (
   );
 }
 const replyAuthorizationIndex = moderation.indexOf(
-  ".require_reply_in_tx(&txn, tenant_id, reply_id, topic_id, &security, context)",
+  ".require_reply_in_tx(&txn, storage, reply_id, topic_id, &security, context)",
 );
 const replyWriteIndex = moderation.indexOf("ReplyService::set_status_in_tx");
 if (

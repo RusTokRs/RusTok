@@ -120,10 +120,10 @@ for (const marker of [
   "pub struct SetForumTopicReplyCreateAudiencePolicyInput",
   "pub struct ForumTopicReplyCreateAudiencePolicyService",
   "enforce_scope(&security, Resource::ForumTopics, Action::Manage)?",
-  "lock_category_tree_in_tx(&txn, tenant_id)",
-  "lock_topic_reply_create_audience_in_tx(&txn, tenant_id, topic_id)",
-  "format!(\"{tenant_id}:{topic_id}:reply-create\")",
-  "load_category_reply_create_audience_policy( self.taxonomy_port.as_ref(), &txn, tenant_id, topic.category_id, )",
+  "lock_category_tree_in_tx(&txn, storage.for_adapter())",
+  "lock_topic_reply_create_scopes_in_tx(&txn, storage, &[topic_id])",
+  "format!(\"{}:{topic_id}:reply-create\", storage.for_adapter())",
+  "load_category_reply_create_audience_policy( self.taxonomy_port.as_ref(), &txn, storage, topic.category_id, )",
   "forum_topic_reply_create_audience_policy::Entity::delete_many()",
   "if !constraints_are_empty(&constraints)",
   "load_topic_reply_create_audience_policy_for_topic",
@@ -145,7 +145,7 @@ for (const forbidden of [
 }
 
 for (const marker of [
-  "load_topic_reply_create_audience_policy_for_topic( self.taxonomy_port.as_ref(), &self.db, tenant_id, &topic, )",
+  "load_topic_reply_create_audience_policy_for_topic( self.taxonomy_port.as_ref(), &self.db, storage, &topic, )",
   "for layer in policy.inherited_category_layers",
   "if let Some(constraints) = policy.configured_constraints",
   "denied_by_category_id: Some(layer.category_id)",

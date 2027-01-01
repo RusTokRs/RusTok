@@ -31,7 +31,7 @@ pub(crate) async fn topic_write_audience_allows(
     let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
     ForumTopicAudienceVisibilityService::new(db.clone(), facts_port)
         .with_taxonomy_port(taxonomy_port)
-        .is_topic_owner_visible(storage.for_adapter(), topic_id, &viewer)
+        .is_topic_owner_visible(storage, topic_id, &viewer)
         .await
 }
 
@@ -51,6 +51,6 @@ pub(crate) async fn topic_write_audience_allows_in_tx(
     let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
     ForumTopicAudienceVisibilityService::new(db.clone(), facts_port)
         .with_taxonomy_port(taxonomy_port)
-        .is_topic_owner_visible_in_tx(txn, storage.for_adapter(), topic_id, &viewer)
+        .is_topic_owner_visible_in_tx(txn, storage, topic_id, &viewer)
         .await
 }

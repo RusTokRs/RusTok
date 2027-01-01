@@ -375,7 +375,12 @@ async fn pending_parent_rejected_and_depth_capped() {
 
     // After approval the same child is accepted.
     moderation
-        .approve_reply(tenant_id, parent.id, moderated_topic, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            parent.id,
+            moderated_topic,
+            admin.clone(),
+        )
         .await
         .expect("parent should be approved");
     reply_service
@@ -479,13 +484,23 @@ async fn assert_reply_repending(
         .expect("reply should be created");
     assert_eq!(reply.status, "pending");
     moderation
-        .approve_reply(tenant_id, reply.id, topic_id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await
         .expect("reply should be approved");
 
     if solution {
         moderation
-            .mark_solution(tenant_id, topic_id, reply.id, admin.clone())
+            .mark_solution(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic_id,
+                reply.id,
+                admin.clone(),
+            )
             .await
             .expect("mark solution before editing");
     }
@@ -529,12 +544,22 @@ async fn assert_reply_repending(
     // The same canonical effects must also work on reapproval and an explicit
     // moderation transition, including the author's only accepted reply.
     moderation
-        .approve_reply(tenant_id, reply.id, topic_id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     if solution {
         moderation
-            .mark_solution(tenant_id, topic_id, reply.id, admin.clone())
+            .mark_solution(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic_id,
+                reply.id,
+                admin.clone(),
+            )
             .await
             .unwrap();
     }
@@ -549,7 +574,12 @@ async fn assert_reply_repending(
     )
     .await;
     moderation
-        .hide_reply(tenant_id, reply.id, topic_id, admin.clone())
+        .hide_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     assert_public_reply_counts(
@@ -563,12 +593,22 @@ async fn assert_reply_repending(
     )
     .await;
     moderation
-        .approve_reply(tenant_id, reply.id, topic_id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     if solution {
         moderation
-            .mark_solution(tenant_id, topic_id, reply.id, admin.clone())
+            .mark_solution(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic_id,
+                reply.id,
+                admin.clone(),
+            )
             .await
             .unwrap();
     }
@@ -616,7 +656,11 @@ async fn assert_reply_repending(
         .await
         .unwrap();
     moderation
-        .archive_topic(tenant_id, topic_id, admin.clone())
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     // Archive has already released category/member counts. Removing a reply
@@ -658,7 +702,11 @@ async fn assert_reply_repending(
     );
 
     moderation
-        .reopen_topic(tenant_id, topic_id, admin.clone())
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     assert_public_reply_counts(
@@ -878,7 +926,12 @@ async fn assert_archived_topic_snapshot_restore(
         .unwrap();
     if solution {
         moderation
-            .mark_solution(tenant, topic, reply.id, admin.clone())
+            .mark_solution(
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                topic,
+                reply.id,
+                admin.clone(),
+            )
             .await
             .unwrap();
     }
@@ -890,7 +943,11 @@ async fn assert_archived_topic_snapshot_restore(
         .await
         .unwrap();
     moderation
-        .archive_topic(tenant, topic, admin.clone())
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            admin.clone(),
+        )
         .await
         .unwrap();
     topics.delete(storage, topic, admin.clone()).await.unwrap();
@@ -1005,7 +1062,14 @@ async fn assert_archived_topic_snapshot_restore(
         reply_restore_checkpoint(&db, tenant, topic, reply.id).await,
         checkpoint
     );
-    moderation.reopen_topic(tenant, topic, admin).await.unwrap();
+    moderation
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            admin,
+        )
+        .await
+        .unwrap();
     assert_public_reply_counts(
         &db,
         tenant,
@@ -1113,19 +1177,22 @@ async fn relation_edits_obey_parent_lifecycle_and_leave_no_revision_on_rejection
     let (db, event_bus, tenant) = setup().await;
     let providers = posting_cooldown::zero_cooldown_providers();
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let categories = CategoryService::new(db.clone());
     let topics =
         TopicService::new(db.clone(), event_bus.clone()).with_settings_providers(providers.clone());
     let replies =
         ReplyService::new(db.clone(), event_bus.clone()).with_settings_providers(providers.clone());
-    let moderation = ModerationService::new(db.clone(), event_bus);
-    let quotes = ForumQuoteCommandService::new(db.clone()).with_settings_providers(providers);
+    let moderation = ModerationService::new(db.clone(), event_bus.clone());
+    let quotes = ForumQuoteCommandService::new(db.clone())
+        .with_event_bus(event_bus)
+        .with_settings_providers(providers);
     let category = make_category(&categories, tenant, &admin, "relation-guards", false).await;
     let topic = make_topic(&topics, tenant, &admin, category, "relation-guards").await;
     let reply = replies
         .create(
             rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
-            admin.clone(),
+            author.clone(),
             topic,
             reply_input("answer", None),
         )
@@ -1142,17 +1209,29 @@ async fn relation_edits_obey_parent_lifecycle_and_leave_no_revision_on_rejection
         .unwrap();
 
     moderation
-        .lock_topic(tenant, topic, admin.clone())
+        .lock_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            admin.clone(),
+        )
         .await
         .unwrap();
     assert!(matches!(
         quotes
-            .set_reply_quotes(tenant, reply.id, admin.clone(), input())
+            .set_reply_quotes(tenant, reply.id, author.clone(), input())
             .await,
         Err(ForumError::TopicLocked)
     ));
+    quotes
+        .set_reply_quotes(tenant, reply.id, admin.clone(), input())
+        .await
+        .expect("moderators may edit locked topics");
     moderation
-        .unlock_topic(tenant, topic, admin.clone())
+        .unlock_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            admin.clone(),
+        )
         .await
         .unwrap();
     quotes
@@ -1160,7 +1239,11 @@ async fn relation_edits_obey_parent_lifecycle_and_leave_no_revision_on_rejection
         .await
         .unwrap();
     moderation
-        .archive_topic(tenant, topic, admin.clone())
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            admin.clone(),
+        )
         .await
         .unwrap();
     assert!(matches!(
@@ -1214,8 +1297,10 @@ async fn slug_and_standalone_quotes_obey_the_configured_author_edit_window() {
     let topics =
         TopicService::new(db.clone(), event_bus.clone()).with_settings_providers(providers.clone());
     let replies =
-        ReplyService::new(db.clone(), event_bus).with_settings_providers(providers.clone());
-    let quotes = ForumQuoteCommandService::new(db.clone()).with_settings_providers(providers);
+        ReplyService::new(db.clone(), event_bus.clone()).with_settings_providers(providers.clone());
+    let quotes = ForumQuoteCommandService::new(db.clone())
+        .with_event_bus(event_bus)
+        .with_settings_providers(providers);
     let category = make_category(
         &CategoryService::new(db.clone()),
         tenant,
@@ -1477,7 +1562,11 @@ async fn sqlite_category_counters_exclude_archived_threads_and_restore_them_once
         .await
         .unwrap();
     moderation
-        .archive_topic(tenant, topic, admin.clone())
+        .archive_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            admin.clone(),
+        )
         .await
         .unwrap();
     let archived = forum_category::Entity::find_by_id(category)
@@ -1487,7 +1576,11 @@ async fn sqlite_category_counters_exclude_archived_threads_and_restore_them_once
         .unwrap();
     assert_eq!((archived.topic_count, archived.reply_count), (0, 0));
     moderation
-        .reopen_topic(tenant, topic, admin.clone())
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            admin.clone(),
+        )
         .await
         .unwrap();
     let restored = forum_category::Entity::find_by_id(category)
@@ -1595,14 +1688,23 @@ async fn assert_solution_commands(
     let journal_before = journal_count().await;
     let projection_before = invalidation_count().await;
     moderation
-        .clear_solution(tenant, topic, admin.clone())
+        .clear_solution(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            admin.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(journal_count().await, journal_before);
     assert_eq!(invalidation_count().await, projection_before);
 
     moderation
-        .mark_solution(tenant, topic, first.id, admin.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            first.id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     let original = read_solution().await.unwrap();
@@ -1614,7 +1716,12 @@ async fn assert_solution_commands(
     // Replayed by another authorized actor: provenance still belongs to
     // the original moderation decision, not to the retry.
     moderation
-        .mark_solution(tenant, topic, first.id, moderator.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            first.id,
+            moderator.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(read_solution().await, Some(original));
@@ -1623,7 +1730,12 @@ async fn assert_solution_commands(
     assert_eq!(read_stats(author_id).await, stats);
 
     moderation
-        .mark_solution(tenant, topic, second.id, moderator.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            second.id,
+            moderator.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(read_solution().await.unwrap().reply_id, second.id);
@@ -1631,14 +1743,23 @@ async fn assert_solution_commands(
     assert_eq!(journal_count().await, journal + 2);
 
     moderation
-        .mark_solution(tenant, topic, third.id, moderator.clone())
+        .mark_solution(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            third.id,
+            moderator.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(read_solution().await.unwrap().reply_id, third.id);
     assert_eq!(read_stats(author_id).await.solution_count, 0);
     assert_eq!(read_stats(other_id).await.solution_count, 1);
     moderation
-        .clear_solution(tenant, topic, moderator.clone())
+        .clear_solution(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            moderator.clone(),
+        )
         .await
         .unwrap();
     assert!(read_solution().await.is_none());
@@ -1647,7 +1768,11 @@ async fn assert_solution_commands(
     let journal = journal_count().await;
     let projection = invalidation_count().await;
     moderation
-        .clear_solution(tenant, topic, moderator)
+        .clear_solution(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic,
+            moderator,
+        )
         .await
         .unwrap();
     assert_eq!(journal_count().await, journal);
@@ -1714,7 +1839,11 @@ async fn assert_edit_status_events(
     let category = make_category(&categories, tenant, &admin, "edit-status", false).await;
     let topic_id = make_topic(&topics, tenant, &author, category, "edit-status").await;
     moderation
-        .reopen_topic(tenant, topic_id, admin.clone())
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await
         .unwrap();
 
@@ -1786,7 +1915,11 @@ async fn assert_edit_status_events(
         initial + 1
     );
     moderation
-        .reopen_topic(tenant, topic_id, admin.clone())
+        .reopen_topic(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -1810,7 +1943,12 @@ async fn assert_edit_status_events(
         .await
         .unwrap();
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin.clone())
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin.clone(),
+        )
         .await
         .unwrap();
 
@@ -1879,7 +2017,12 @@ async fn assert_edit_status_events(
         initial + 1
     );
     moderation
-        .approve_reply(tenant, reply.id, topic_id, admin)
+        .approve_reply(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            reply.id,
+            topic_id,
+            admin,
+        )
         .await
         .unwrap();
     assert_eq!(

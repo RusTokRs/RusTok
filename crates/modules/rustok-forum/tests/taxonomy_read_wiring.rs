@@ -96,7 +96,17 @@ async fn fixture_with_permissions(
     db.execute_raw(DatabaseBackend::Sqlite.build(&policy_table))
         .await
         .unwrap();
-    table!(forum_category_subscription);
+    let mut bound = schema.create_table_from_entity(forum_category_subscription::Entity);
+    bound.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(DatabaseBackend::Sqlite.build(&bound))
+        .await
+        .unwrap();
     table!(forum_category_audience_policy);
     table!(forum_category_audience_role);
     table!(forum_category_audience_channel);
@@ -376,6 +386,7 @@ async fn composed_audience_reader_uses_provider_metadata_and_propagates_hierarch
     assert_eq!(category.name, "Provider category");
     assert_eq!(category.slug, "help");
     assert_eq!(category.parent_id, Some(port.parent));
+    port.calls.lock().unwrap().clear();
     port.fail_at = Some("parents");
     let service = ForumCategoryAudienceReadService::new(db)
         .with_settings_providers(settings)

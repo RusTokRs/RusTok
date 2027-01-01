@@ -459,7 +459,7 @@ async fn run_translation_moderation_proof(db: &DatabaseConnection) -> TestResult
     let before_approval_sequence = max_ingest_sequence(db).await?;
     ModerationService::new(db.clone(), bus)
         .approve_reply(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
             fixture.reply_id,
             fixture.topic_id,
             admin_security(fixture.admin_id),

@@ -1,4 +1,4 @@
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::{Action, PortContext, Resource, StorageScope};
 use rustok_core::SecurityContext;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -6,9 +6,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::audience::{
-    FORUM_AUDIENCE_FACTS_CAPABILITY, FORUM_AUDIENCE_FACTS_CAPABILITY_UNAVAILABLE,
-    ForumAudienceConstraints, ForumAudienceDecisionReason, ForumAudienceEvaluator,
-    ForumAudienceFacts, ForumAudienceFactsResolver, SharedForumAudienceFactsPort,
+    ForumAudienceDecisionReason, ForumAudienceEvaluator, ForumAudienceFactsResolver,
+    SharedForumAudienceFactsPort,
 };
 use crate::error::{ForumError, ForumResult};
 
@@ -58,50 +57,50 @@ impl ForumTopicCreateAudienceAuthorizationService {
 
     pub async fn evaluate(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumTopicCreateAudienceAuthorization> {
         enforce_scope(security, Resource::ForumTopics, Action::Create)?;
-        crate::audience::validate_create_transport_context(tenant_id, security, context.as_ref())?;
+        crate::audience::validate_create_transport_context(storage, security, context.as_ref())?;
         let policy = load_category_topic_create_audience_policy(
             self.taxonomy_port.as_ref(),
             &self.db,
-            tenant_id,
+            storage,
             category_id,
         )
         .await?;
-        self.evaluate_policy(tenant_id, category_id, security, context, policy)
+        self.evaluate_policy(storage, category_id, security, context, policy)
             .await
     }
 
     pub(crate) async fn require_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumTopicCreateAudienceAuthorization> {
         enforce_scope(security, Resource::ForumTopics, Action::Create)?;
-        crate::audience::validate_create_transport_context(tenant_id, security, context.as_ref())?;
+        crate::audience::validate_create_transport_context(storage, security, context.as_ref())?;
         let policy = load_category_topic_create_audience_policy(
             self.taxonomy_port.as_ref(),
             txn,
-            tenant_id,
+            storage,
             category_id,
         )
         .await?;
         let authorization = self
-            .evaluate_policy(tenant_id, category_id, security, context, policy)
+            .evaluate_policy(storage, category_id, security, context, policy)
             .await?;
         self.require_allowed(authorization)
     }
 
     async fn evaluate_policy(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
@@ -112,10 +111,15 @@ impl ForumTopicCreateAudienceAuthorizationService {
         for layer in policy.effective_layers {
             evaluated_layers += 1;
             let facts = self
-                .facts_for_layer(tenant_id, security, context.clone(), &layer.constraints)
+                .facts_resolver
+                .resolve_for_command(storage, context.clone(), security, &layer.constraints)
                 .await?;
-            let decision =
-                ForumAudienceEvaluator::decide(tenant_id, &layer.constraints, security, &facts)?;
+            let decision = ForumAudienceEvaluator::decide(
+                storage.for_adapter(),
+                &layer.constraints,
+                security,
+                &facts,
+            )?;
             last_reason = decision.reason;
             if !decision.allowed {
                 return Ok(ForumTopicCreateAudienceAuthorization {
@@ -139,13 +143,13 @@ impl ForumTopicCreateAudienceAuthorizationService {
 
     pub async fn require(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: &SecurityContext,
         context: Option<PortContext>,
     ) -> ForumResult<ForumTopicCreateAudienceAuthorization> {
         let authorization = self
-            .evaluate(tenant_id, category_id, security, context)
+            .evaluate(storage, category_id, security, context)
             .await?;
         self.require_allowed(authorization)
     }
@@ -161,49 +165,4 @@ impl ForumTopicCreateAudienceAuthorizationService {
         }
         Ok(authorization)
     }
-
-    async fn facts_for_layer(
-        &self,
-        tenant_id: Uuid,
-        security: &SecurityContext,
-        context: Option<PortContext>,
-        constraints: &ForumAudienceConstraints,
-    ) -> ForumResult<ForumAudienceFacts> {
-        if owner_facts_still_required(constraints, security) {
-            let context = context.ok_or_else(|| {
-                ForumError::capability_unavailable(
-                    FORUM_AUDIENCE_FACTS_CAPABILITY,
-                    FORUM_AUDIENCE_FACTS_CAPABILITY_UNAVAILABLE,
-                )
-            })?;
-            return self
-                .facts_resolver
-                .resolve_for_constraints(tenant_id, context, security, constraints)
-                .await;
-        }
-
-        Ok(security
-            .user_id
-            .map(|user_id| ForumAudienceFacts {
-                tenant_id,
-                user_id,
-                ..ForumAudienceFacts::default()
-            })
-            .unwrap_or_default())
-    }
-}
-
-fn owner_facts_still_required(
-    constraints: &ForumAudienceConstraints,
-    security: &SecurityContext,
-) -> bool {
-    if !constraints.requires_owner_facts() || security.is_public_read() {
-        return false;
-    }
-    let Some(user_id) = security.user_id else {
-        return false;
-    };
-    !(constraints.deny_user_ids.binary_search(&user_id).is_ok()
-        || constraints.allow_user_ids.binary_search(&user_id).is_ok()
-        || constraints.roles_any.contains(&security.role))
 }

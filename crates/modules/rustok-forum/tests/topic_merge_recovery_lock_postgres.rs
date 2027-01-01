@@ -99,7 +99,7 @@ async fn exercise_recovery_lock(database: &PostgresForumTestDb) -> TestResult<()
                     .map(|_| ()),
                 _ => ForumTopicMergeAudienceReconciliationService::new(peer, bus)
                     .reconcile_merge_audience(
-                        tenant,
+                        rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
                         merge,
                         actor,
                         ReconcileForumTopicMergeAudienceInput {

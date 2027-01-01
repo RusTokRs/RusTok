@@ -1,25 +1,27 @@
-use std::collections::HashMap;
 use tracing::instrument;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, Statement, TransactionTrait,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, QueryFilter, Statement, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope, bound_table::begin_storage_write};
 use rustok_core::SecurityContext;
 
 use crate::audience::ForumAudienceConstraints;
 use crate::entities::forum_category_moderation_audience_policy;
 use crate::error::{ForumError, ForumResult};
 
-use super::category_audience::{load_category_ancestor_ids_with_port, lock_category_tree_in_tx};
+use super::category_audience::{
+    category_audience_policy_from_ancestors, load_category_ancestor_ids_with_port,
+    lock_category_tree_in_tx,
+};
 use super::rbac::enforce_scope;
-use crate::services::audience_policy::{AudienceLayer, AudiencePolicy, CategoryModerationScope};
+use crate::services::audience_policy::{AudiencePolicy, CategoryModerationScope};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ForumCategoryModerationAudiencePolicyLayer {
@@ -69,18 +71,18 @@ impl ForumCategoryModerationAudiencePolicyService {
 
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<ForumCategoryModerationAudiencePolicy> {
         enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
         let txn = self.db.begin().await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        lock_category_moderation_audience_in_tx(&txn, tenant_id, category_id).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        lock_category_moderation_audience_in_tx(&txn, storage, category_id).await?;
         let result = load_category_moderation_audience_policy(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            storage,
             category_id,
         )
         .await?;
@@ -91,7 +93,7 @@ impl ForumCategoryModerationAudiencePolicyService {
     #[instrument(skip_all)]
     pub async fn set(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
         input: SetForumCategoryModerationAudiencePolicyInput,
@@ -99,44 +101,50 @@ impl ForumCategoryModerationAudiencePolicyService {
         enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
         let constraints = input.constraints.normalize()?;
 
-        let txn = self.db.begin().await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        lock_category_moderation_audience_in_tx(&txn, tenant_id, category_id).await?;
+        let txn = begin_storage_write(&self.db).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        lock_category_moderation_audience_in_tx(&txn, storage, category_id).await?;
         load_category_ancestor_ids_with_port(
             self.taxonomy_port.as_ref(),
             &txn,
             (&txn).into(),
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             category_id,
         )
         .await?;
 
         forum_category_moderation_audience_policy::Entity::delete_many()
-            .filter(forum_category_moderation_audience_policy::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<forum_category_moderation_audience_policy::Entity>())
             .filter(forum_category_moderation_audience_policy::Column::CategoryId.eq(category_id))
             .exec(&txn)
             .await?;
 
         if !constraints_are_empty(&constraints) {
-            forum_category_moderation_audience_policy::ActiveModel {
-                tenant_id: Set(tenant_id),
-                category_id: Set(category_id),
-                minimum_trust_level: Set(constraints.minimum_trust_level.map(i16::from)),
-                updated_at: Set(Utc::now().into()),
-            }
-            .insert(&txn)
+            storage
+                .insert_legacy_on::<forum_category_moderation_audience_policy::Entity>(
+                    &txn,
+                    forum_category_moderation_audience_policy::ActiveModel {
+                        category_id: Set(category_id),
+                        minimum_trust_level: Set(constraints.minimum_trust_level.map(i16::from)),
+                        updated_at: Set(Utc::now().into()),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            super::audience_storage::insert_audience_selectors_in_tx::<CategoryModerationScope>(
+                &txn,
+                storage,
+                category_id,
+                "category_id",
+                &constraints,
+            )
             .await?;
-
-            insert_roles(&txn, tenant_id, category_id, &constraints).await?;
-            insert_channels(&txn, tenant_id, category_id, &constraints).await?;
-            insert_groups(&txn, tenant_id, category_id, &constraints).await?;
-            insert_users(&txn, tenant_id, category_id, &constraints).await?;
         }
 
         let result = load_category_moderation_audience_policy(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            storage,
             category_id,
         )
         .await?;
@@ -145,100 +153,17 @@ impl ForumCategoryModerationAudiencePolicyService {
     }
 }
 
-async fn insert_roles(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    subject_id: Uuid,
-    constraints: &ForumAudienceConstraints,
-) -> ForumResult<()> {
-    crate::services::audience_storage::insert_roles_raw(
-        txn,
-        "forum_category_moderation_audience_roles",
-        tenant_id,
-        subject_id,
-        "category_id",
-        &constraints
-            .roles_any
-            .iter()
-            .map(|r| r.to_string())
-            .collect::<Vec<_>>(),
-    )
-    .await
-}
-
-async fn insert_channels(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    subject_id: Uuid,
-    constraints: &ForumAudienceConstraints,
-) -> ForumResult<()> {
-    crate::services::audience_storage::insert_channels_raw(
-        txn,
-        "forum_category_moderation_audience_channels",
-        tenant_id,
-        subject_id,
-        "category_id",
-        &constraints.channel_members_any,
-    )
-    .await
-}
-
-async fn insert_groups(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    subject_id: Uuid,
-    constraints: &ForumAudienceConstraints,
-) -> ForumResult<()> {
-    crate::services::audience_storage::insert_groups_raw(
-        txn,
-        "forum_category_moderation_audience_groups",
-        tenant_id,
-        subject_id,
-        "category_id",
-        &constraints.group_members_any,
-    )
-    .await
-}
-
-async fn insert_users(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    subject_id: Uuid,
-    constraints: &ForumAudienceConstraints,
-) -> ForumResult<()> {
-    crate::services::audience_storage::insert_users_raw(
-        txn,
-        "forum_category_moderation_audience_users",
-        tenant_id,
-        subject_id,
-        "category_id",
-        &constraints.allow_user_ids,
-        "allow",
-    )
-    .await?;
-    crate::services::audience_storage::insert_users_raw(
-        txn,
-        "forum_category_moderation_audience_users",
-        tenant_id,
-        subject_id,
-        "category_id",
-        &constraints.deny_user_ids,
-        "deny",
-    )
-    .await
-}
-
 pub(crate) async fn load_category_moderation_audience_policy<C>(
     port: &dyn crate::ForumTaxonomyPort,
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<ForumCategoryModerationAudiencePolicy>
 where
     C: ConnectionTrait + crate::AsForumTaxonomyConnection,
 {
     let generic =
-        load_category_moderation_audience_policy_generic(port, db, tenant_id, category_id).await?;
+        load_category_moderation_audience_policy_generic(port, db, storage, category_id).await?;
     Ok(ForumCategoryModerationAudiencePolicy {
         category_id: generic.subject_id,
         configured_constraints: generic.configured_constraints,
@@ -257,7 +182,7 @@ where
 pub(crate) async fn load_category_moderation_audience_policy_generic<C>(
     port: &dyn crate::ForumTaxonomyPort,
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<AudiencePolicy<CategoryModerationScope>>
 where
@@ -267,42 +192,15 @@ where
         port,
         db,
         db.as_forum_taxonomy_connection(),
-        crate::services::storage_scope(tenant_id)?,
+        storage,
         category_id,
     )
     .await?;
-    let layers = load_local_layers(db, tenant_id, &ancestor_ids).await?;
-    let configured_constraints = layers.get(&category_id).cloned();
-    let effective_layers = ancestor_ids
-        .into_iter()
-        .filter_map(|ancestor_id| {
-            layers
-                .get(&ancestor_id)
-                .cloned()
-                .map(|constraints| AudienceLayer::new(ancestor_id, constraints))
-        })
-        .collect();
-    Ok(AudiencePolicy::new(
-        category_id,
-        configured_constraints,
-        effective_layers,
-    ))
-}
-
-async fn load_local_layers<C>(
-    db: &C,
-    tenant_id: Uuid,
-    subject_ids: &[Uuid],
-) -> ForumResult<HashMap<Uuid, ForumAudienceConstraints>>
-where
-    C: ConnectionTrait,
-{
-    crate::services::audience_storage::load_audience_layers_raw(
+    category_audience_policy_from_ancestors::<C, CategoryModerationScope>(
         db,
-        crate::services::storage_scope(tenant_id)?,
-        subject_ids,
-        "forum_category_moderation_audience",
-        "category_id",
+        storage,
+        category_id,
+        ancestor_ids,
     )
     .await
 }
@@ -318,7 +216,7 @@ fn constraints_are_empty(constraints: &ForumAudienceConstraints) -> bool {
 
 async fn lock_category_moderation_audience_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<()> {
     match txn.get_database_backend() {
@@ -326,7 +224,7 @@ async fn lock_category_moderation_audience_in_tx(
             txn.execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "SELECT pg_advisory_xact_lock(hashtextextended($1, 5))",
-                [format!("{tenant_id}:{category_id}:moderation").into()],
+                [format!("{}:{category_id}:moderation", storage.for_adapter()).into()],
             ))
             .await?;
             Ok(())
