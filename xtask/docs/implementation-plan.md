@@ -631,6 +631,46 @@ detail/codec regressions and independent GraphQL/HTTP title mutations.
 Actual production Index and Search relevance, cursor signing, remote
 projection readers and host admission remain distinct acceptance gates.
 
+**Generated FBA public Channel locale admission increment.** The accepted
+[Channel-owned language policy](../../DECISIONS/2027-01-01-channel-owned-language-policy.md)
+now supplies the neutral host `SiteLocaleAdmission`. Both emitted FBA public
+GraphQL and mounted JSON adapters forward that exact projection and the
+client preference to the same generated reader. The reader refuses absent,
+unbound, foreign/mismatched or inconsistent Channel policy before provider
+dispatch; an unadmitted display preference cannot select a stored copy and
+uses the already admitted effective locale instead. The standalone generated
+owner's transport and record storage are unchanged. The selected fixture
+explicitly supplies matching language projections (including the independent
+remote/Next harness helpers), not production host middleware. The existing
+collection API profile checks disabled preference, missing/foreign scope,
+public detail/browse/search, no new owner effects and deliberately bypasses
+the disposable locale resolution to require the exact consumer assertion.
+Native public transport and channel-scoped editing remain separate cutover
+gates; record execution evidence separately.
+
+**Generated FBA Channel locale evidence, 2027-01-02 (MSK).** PR
+[#4963](https://github.com/RusTokRs/RusTok/pull/4963), base `7f98b5d7`,
+code head `406b4ac2268e89ace30a05e034b948e3af7f1157`, disposable snapshot
+`eb57c5fd244f1f0d9f51cdb4e8f94e3e9002ef66a1263528252728fe3266b64b`.
+The exact `--generated-fba-public-collection-api-tests-only` profile exited
+0: FBA GraphQL, mounted collection/detail and existing native codec detail
+**4/4 PASS** on SQLite. Both title mutations and the deliberately bypassed
+Channel locale selector failed at their specified consumer assertions
+**3/3 expected failures**. The first mounted compile detected a test-local
+response helper shadowing error; correcting that fixture did not change
+production code. The selected composite external Iggy harness also compiled
+with `--generated-selected-fba-broker-api-tests-only --compile-only`, exit 0,
+using the same snapshot and no runtime services. Matching scaffold previews,
+architecture/publish metadata and selected dependency/feature isolation
+checks passed. Five exact xtask renderer/preview cases, the fixture-only
+renderer rerun and the CLI preview passed. This evidence is FBA public
+locale selection plus existing codec coverage, not native locale ownership,
+new live PostgreSQL/Iggy, external Next browser or full platform evidence.
+Main `36a98623` advanced during the run; its additive `select_exact` and
+`matches_publication` helpers do not change the exact request-match,
+admission or locale-resolution methods used here. No overlapping scaffold
+files changed. Refresh and reconcile main again before integration.
+
 **Selected native public projection transport increment.** Compose the
 generated native owner through the actual selected Distribution in an
 external PostgreSQL integration crate, without the default host or

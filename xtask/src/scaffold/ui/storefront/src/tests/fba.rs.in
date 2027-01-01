@@ -6,7 +6,7 @@ use fixture::{Fixture, ObservedCall, WirePage, WireRecord, CURSOR, FIRST_TITLE, 
 use leptos::prelude::provide_context;
 use rustok_api::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
-    ResolvedRequestLocale, TenantContext, TenantContextExtension,
+    ResolvedRequestLocale, SiteLocaleAdmission, TenantContext, TenantContextExtension,
 };
 use rustok_test_utils::{
     db::{setup_test_db, unique_postgres_database_name},
@@ -33,6 +33,12 @@ enum WireView { Record(Option<WireRecord>), List(WirePage) }
 
 async fn response(host: HostRuntimeContext, tenant: Option<&TenantContext>, channel: Option<ChannelContext>, route: Value)
     -> axum::response::Response {
+    let admission = channel.as_ref().map(|channel| fixture::site_admission(channel.tenant_id, channel.id, &channel.slug, &["en", "fr"], "en"));
+    response_with_admission(host, tenant, channel, route, admission).await
+}
+
+async fn response_with_admission(host: HostRuntimeContext, tenant: Option<&TenantContext>, channel: Option<ChannelContext>, route: Value, admission: Option<SiteLocaleAdmission>)
+    -> axum::response::Response {
     // Explicit JSON is the generated server function's actual codec. PostUrl
     // loses Browse { after: None } entirely when serializing the empty variant.
     let mut request = Request::post(ENDPOINT)
@@ -41,6 +47,7 @@ async fn response(host: HostRuntimeContext, tenant: Option<&TenantContext>, chan
         .body(Body::from(json!({"route":route,"locale":"fr"}).to_string())).unwrap();
     if let Some(tenant) = tenant { request.extensions_mut().insert(TenantContextExtension(tenant.clone())); }
     if let Some(channel) = channel { request.extensions_mut().insert(ChannelContextExtension(channel)); }
+    if let Some(admission) = admission { request.extensions_mut().insert(admission); }
     request.extensions_mut().insert(ResolvedRequestLocale {
         requested_locale: Some("en".into()), effective_locale: "en".into(),
     });
@@ -126,6 +133,25 @@ async fn assert_fba_public_mounted_collection(db: DatabaseConnection) {
         ObservedCall::Search { tenant:fixture.own.id, locale:"fr".into(), term:TERM.into(), first:25, page:Some(1), transport:"native" },
         ObservedCall::Search { tenant:fixture.own.id, locale:"fr".into(), term:TERM.into(), first:25, page:Some(2), transport:"native" },
     ]);
+    // Match GraphQL admission: the French form payload cannot select a
+    // disabled locale. The actual owner has published French copies only.
+    let english_only = || fixture::site_admission(fixture.own.id, fixture.own_channel, "main", &["en"], "en");
+    let foreign_policy = || fixture::site_admission(fixture.own.id, fixture.foreign_channel, "main", &["en", "fr"], "en");
+    let observed = hosts.calls.lock().unwrap().len();
+    let wire_response = response_with_admission(hosts.allowed.clone(), Some(&fixture.own), scope(), browse(None), Some(english_only())).await;
+    let disabled: WireView = collect(ENDPOINT, StatusCode::OK, wire_response, 64 * 1024).await.unwrap().check().json().unwrap();
+    assert_eq!(disabled, WireView::List(WirePage { items:vec![], has_more:false, next_cursor:None }), "generated FBA mounted Channel locale admission");
+    assert_eq!(hosts.calls.lock().unwrap()[observed], ObservedCall::Browse { tenant:fixture.own.id, locale:"en".into(), first:25, after:None });
+    let wire_response = response_with_admission(hosts.allowed.clone(), Some(&fixture.own), scope(), search(1), Some(english_only())).await;
+    empty(collect(ENDPOINT, StatusCode::OK, wire_response, 64 * 1024).await.unwrap().check().json().unwrap());
+    let wire_response = response_with_admission(hosts.allowed.clone(), Some(&fixture.own), scope(), json!({"Detail":catalog.first}), Some(english_only())).await;
+    assert_eq!(collect(ENDPOINT, StatusCode::OK, wire_response, 64 * 1024).await.unwrap().check().json::<WireView>().unwrap(), WireView::Record(None));
+    let observed = hosts.calls.lock().unwrap().len();
+    for admission in [None, Some(foreign_policy()), Some(fixture::site_admission(fixture.own.id, fixture.own_channel, "main", &["fr"], "fr"))] {
+        let wire_response = response_with_admission(hosts.allowed.clone(), Some(&fixture.own), scope(), browse(None), admission).await;
+        empty(collect(ENDPOINT, StatusCode::OK, wire_response, 64 * 1024).await.unwrap().check().json().unwrap());
+    }
+    assert_eq!(hosts.calls.lock().unwrap().len(), observed, "missing or mismatched Channel policy cannot dispatch");
     for route in [browse(None), search(1)] {
         empty(view(hosts.allowed.clone(), &fixture.own, None, route.clone()).await);
         empty(view(hosts.allowed.clone(), &fixture.own, Some(channel(fixture.own.id, fixture.own_channel, "wrong")), route.clone()).await);

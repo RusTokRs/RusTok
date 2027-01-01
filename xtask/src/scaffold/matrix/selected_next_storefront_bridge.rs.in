@@ -40,7 +40,8 @@ async fn bridge(
     let request = GraphqlRequest::new(query)
         .variables(Variables::from_json(body["variables"].clone()))
         .data(tenant_context(tenant))
-        .data(context(tenant, Some(channel)));
+        .data(context(tenant, Some(channel)))
+        .data(site_admission(tenant, channel));
     Json(state.schema.execute(request).await).into_response()
 }
 
