@@ -41,7 +41,7 @@ async fn sqlite_forum_read_model_respects_category_visibility_for_public_and_sys
     let vis_svc = ForumCategoryVisibilityPolicyService::new(db.clone());
     vis_svc
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category_id,
             admin_security.clone(),
             SetForumCategoryVisibilityPolicyInput {

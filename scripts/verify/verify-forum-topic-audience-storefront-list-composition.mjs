@@ -40,7 +40,7 @@ requireText(
 );
 requireText(
   graphqlQuery,
-  'super::resolve_tenant_scope(tenant, tenant_id)?',
+  'rustok_api::StorageScope::graphql(ctx, None)?',
   'public GraphQL tenant validation',
 );
 requireText(

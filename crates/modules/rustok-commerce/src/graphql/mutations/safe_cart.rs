@@ -38,12 +38,6 @@ mod cart_context_boundary {
         error: &StoreContextError,
     ) -> (&'static str, &'static str, bool, &'static str) {
         match error {
-            StoreContextError::TenantNotFound(_) => (
-                "Store context was not found",
-                "STORE_CONTEXT_NOT_FOUND",
-                false,
-                "tenant_not_found",
-            ),
             StoreContextError::Validation(_) | StoreContextError::CurrencyRegionMismatch { .. } => {
                 (
                     "Store context request is invalid",
@@ -52,19 +46,19 @@ mod cart_context_boundary {
                     "validation",
                 )
             }
-            StoreContextError::TenantBoundary {
+            StoreContextError::ChannelBoundary {
                 retryable: true, ..
             } => (
                 "Store context is temporarily unavailable",
                 "STORE_CONTEXT_TEMPORARILY_UNAVAILABLE",
                 true,
-                "tenant_boundary",
+                "channel_boundary",
             ),
-            StoreContextError::TenantBoundary { .. } => (
+            StoreContextError::ChannelBoundary { .. } => (
                 "Store context could not be resolved safely",
                 "STORE_CONTEXT_RESOLUTION_FAILED",
                 false,
-                "tenant_boundary",
+                "channel_boundary",
             ),
             StoreContextError::RegionBoundary {
                 retryable: true, ..

@@ -54,6 +54,16 @@ impl AdoptionStock {
 async fn adoption_stock(count: usize) -> AdoptionStock {
     let (db, service, catalog) = setup().await;
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let (_, variant_id) = create_test_product(&catalog, tenant_id).await;
     service
         .set_inventory(tenant_id, Uuid::new_v4(), variant_id, 50)
@@ -704,7 +714,7 @@ async fn mounted_checkout_cancellation(completed: bool) {
     let orders = OrderService::new(stock.db.clone(), events.clone()).with_native_runtime(Some(
         rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         ),
     ));
     let actor_id = Uuid::new_v4();
@@ -912,7 +922,7 @@ async fn mounted_checkout_cancellation(completed: bool) {
                         events.clone(),
                         Some(rustok_order::OrderServiceRuntime::new(
                             None,
-                            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                         )),
                     ),
                 ),
@@ -956,7 +966,7 @@ async fn mounted_checkout_cancellation(completed: bool) {
                 events.clone(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         ),

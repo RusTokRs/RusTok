@@ -57,6 +57,7 @@ uuid = { workspace = true, optional = true }
 [dev-dependencies]
 rustok-modules.workspace = true
 rustok-channel.workspace = true
+rustok-channel-ports.workspace = true
 rustok-outbox.workspace = true
 async-trait.workspace = true
 axum.workspace = true

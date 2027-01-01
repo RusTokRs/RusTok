@@ -424,14 +424,18 @@ impl FlexMutation {
         entity_id: Uuid,
         idempotency_key: Option<String>,
     ) -> Result<DeleteFlexPayload> {
-        let (tenant, auth, entity_type) =
+        let (_, auth, entity_type) =
             require_attached_access(ctx, Permission::FLEX_ENTRIES_DELETE, entity_type).await?;
         let runtime = runtime(ctx)?;
 
         runtime
             .attached_values()
             .delete_values(
-                super::attached_values_context(&auth, tenant.default_locale, idempotency_key),
+                super::attached_values_context(
+                    &auth,
+                    rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned(),
+                    idempotency_key,
+                ),
                 &entity_type,
                 entity_id,
             )
@@ -446,6 +450,7 @@ impl FlexMutation {
         &self,
         ctx: &Context<'_>,
         input: CreateFlexSchemaInput,
+        locale: Option<String>,
     ) -> Result<FlexSchemaObject> {
         let (tenant, auth) = require_access(ctx, Permission::FLEX_SCHEMAS_CREATE).await?;
         let service = runtime(ctx)?.standalone_service();
@@ -453,6 +458,7 @@ impl FlexMutation {
         let (view, _event) = crate::create_schema_with_event(
             service.as_ref(),
             tenant.id,
+            &super::standalone_locale(ctx, locale.as_deref())?,
             Some(auth.user_id),
             CreateFlexSchemaCommand {
                 slug: input.slug,
@@ -475,6 +481,7 @@ impl FlexMutation {
         ctx: &Context<'_>,
         id: Uuid,
         input: UpdateFlexSchemaInput,
+        locale: Option<String>,
     ) -> Result<FlexSchemaObject> {
         let (tenant, auth) = require_access(ctx, Permission::FLEX_SCHEMAS_UPDATE).await?;
         let service = runtime(ctx)?.standalone_service();
@@ -482,6 +489,7 @@ impl FlexMutation {
         let (view, _event) = crate::update_schema_with_event(
             service.as_ref(),
             tenant.id,
+            &super::standalone_locale(ctx, locale.as_deref())?,
             Some(auth.user_id),
             id,
             UpdateFlexSchemaCommand {
@@ -517,6 +525,7 @@ impl FlexMutation {
         &self,
         ctx: &Context<'_>,
         input: CreateFlexEntryInput,
+        locale: Option<String>,
     ) -> Result<FlexEntryObject> {
         let (tenant, auth) = require_access(ctx, Permission::FLEX_ENTRIES_CREATE).await?;
         let service = runtime(ctx)?.standalone_service();
@@ -524,6 +533,7 @@ impl FlexMutation {
         let (view, _event) = crate::create_entry_with_event(
             service.as_ref(),
             tenant.id,
+            &super::standalone_locale(ctx, locale.as_deref())?,
             Some(auth.user_id),
             CreateFlexEntryCommand {
                 schema_id: input.schema_id,
@@ -546,6 +556,7 @@ impl FlexMutation {
         schema_id: Uuid,
         id: Uuid,
         input: UpdateFlexEntryInput,
+        locale: Option<String>,
     ) -> Result<FlexEntryObject> {
         let (tenant, auth) = require_access(ctx, Permission::FLEX_ENTRIES_UPDATE).await?;
         let service = runtime(ctx)?.standalone_service();
@@ -553,6 +564,7 @@ impl FlexMutation {
         let (view, _event) = crate::update_entry_with_event(
             service.as_ref(),
             tenant.id,
+            &super::standalone_locale(ctx, locale.as_deref())?,
             Some(auth.user_id),
             schema_id,
             id,
@@ -624,14 +636,19 @@ async fn ensure_standalone_policy_field_exists(
     schema_id: Uuid,
     field_key: &str,
 ) -> Result<()> {
-    let schema = crate::find_schema(runtime.standalone_service().as_ref(), tenant_id, schema_id)
-        .await
-        .map_err(map_flex_error)?
-        .ok_or_else(|| {
-            bad_user_input(format!(
-                "standalone Flex schema `{schema_id}` was not found"
-            ))
-        })?;
+    let schema = crate::find_schema(
+        runtime.standalone_service().as_ref(),
+        tenant_id,
+        &crate::standalone_operation_locale(None, None).map_err(map_flex_error)?,
+        schema_id,
+    )
+    .await
+    .map_err(map_flex_error)?
+    .ok_or_else(|| {
+        bad_user_input(format!(
+            "standalone Flex schema `{schema_id}` was not found"
+        ))
+    })?;
     if schema.fields_config.iter().any(|definition| {
         definition.field_key == field_key
             && crate::flex_standalone_translation_field_eligible(definition)

@@ -341,15 +341,16 @@ impl SeoRoutingService {
             .await
     }
 
-    pub async fn resolve_page_context_for_channel(
+    pub async fn resolve_page_context_for_request(
         &self,
         tenant: &TenantContext,
         locale: &str,
         route: &str,
-        channel_slug: Option<&str>,
+        request: Option<&rustok_api::RequestContext>,
+        admission: Option<&rustok_api::SiteLocaleAdmission>,
     ) -> SeoResult<Option<SeoPageContext>> {
         self.runtime
-            .resolve_page_context_for_channel(tenant, locale, route, channel_slug)
+            .resolve_page_context_for_request(tenant, locale, route, request, admission)
             .await
     }
 

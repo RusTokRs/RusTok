@@ -488,7 +488,10 @@ requireText(host, "host.with_shared_value(read).with_shared_value(reference)", "
 requireText(authReferences, "FOR SHARE NOWAIT", "OAuth app admission blocks concurrent deactivation without deadlock");
 requireText(authReferences, "tenant_id = $1 AND id IN ({binds}) ORDER BY id FOR KEY SHARE NOWAIT", "Auth pins cascade parents in deterministic order");
 requireText(service, "rustok_api::storage_namespace::pin_storage_namespace(", "Channel uses the platform namespace contract");
-requireText(service, "rustok_api::storage_namespace::read_namespace_default_locale_on(", "Channel uses the platform fallback contract");
+requireText(service, "RuntimeLocale::new(rustok_api::PLATFORM_FALLBACK_LOCALE)", "Detached Channel name authoring uses the platform creation seed");
+requireText(service, "fallback.map_or(rustok_api::PLATFORM_FALLBACK_LOCALE, TenantLocale::as_str)", "Channel name display uses a host projection or the neutral presentation seed");
+if (service.includes("read_namespace_default_locale_on") || service.includes("tenant_default_locale("))
+  problems.push("Channel name inventory must not consult Tenant language storage");
 const nativeAdmin = read("crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs");
 for (const source of [service.split("#[cfg(test)]")[0], nativeAdmin]) {
   if (/\b(?:FROM|JOIN)\s+(?:tenants|oauth_apps|oauth_app_translations)\b/i.test(source))
@@ -619,8 +622,8 @@ requireText(
   "for migration in rustok_channel::migrations::migrations()",
   "postgres suite must apply the real migrations",
 );
-if ((postgresTest.match(/with_postgres_database\(&admin_url, &name,/g) ?? []).length !== 4) {
-  throw new Error("all four Channel PostgreSQL scopes must use exclusive fixture ownership");
+if ((postgresTest.match(/with_postgres_database\(&admin_url, &name,/g) ?? []).length !== 5) {
+  throw new Error("all five Channel PostgreSQL scopes must use exclusive fixture ownership");
 }
 for (const forbidden of ["create_postgres_database(", "drop_postgres_database_if_exists(", "tokio::spawn("]) {
   if (postgresTest.includes(forbidden)) throw new Error(`Channel PostgreSQL fixture bypass: ${forbidden}`);

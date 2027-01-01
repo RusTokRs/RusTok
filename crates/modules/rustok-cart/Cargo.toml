@@ -27,7 +27,7 @@ server = [
     "dep:rustok-api",
     "rustok-api/runtime",
     "dep:rustok-cart-ports",
-    "dep:rustok-tenant-ports",
+    "dep:rustok-channel-ports",
     "dep:rustok-region-ports",
     "dep:rustok-tax-ports",
     "dep:serde",
@@ -50,7 +50,7 @@ rust_decimal = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-cart-ports = { workspace = true, optional = true }
-rustok-tenant-ports = { workspace = true, optional = true }
+rustok-channel-ports = { workspace = true, optional = true }
 rustok-region-ports = { workspace = true, optional = true }
 rustok-tax-ports = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
@@ -66,6 +66,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-channel.workspace = true
 rustok-tax.workspace = true
 rustok-region.workspace = true
 rustok-fulfillment.workspace = true

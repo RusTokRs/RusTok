@@ -206,8 +206,9 @@ impl ForumSearchProjectionSource {
             Error::Validation("Forum Search category candidate bound overflow".to_string())
         })?;
 
-        let mut query = forum_category::Entity::find()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        let mut query = crate::services::storage_scope(tenant_id)
+            .map_err(map_forum_error)?
+            .rows::<forum_category::Entity>()
             .order_by_asc(forum_category::Column::Id)
             .limit(category_limit);
         if let Some(ProjectionCursor::Category { entity_id, .. }) = cursor {
@@ -324,8 +325,10 @@ impl ForumSearchProjectionSource {
             locale,
         )
         .await?;
-        let owner = forum_category::Entity::find_by_id(category.id)
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+        let owner = crate::services::storage_scope(tenant_id)
+            .map_err(map_forum_error)?
+            .rows::<forum_category::Entity>()
+            .filter(forum_category::Column::Id.eq(category.id))
             .one(&self.db)
             .await
             .map_err(Error::Database)?;
@@ -575,8 +578,10 @@ impl ForumSearchProjectionSource {
     ) -> Result<Vec<ProjectionCandidate>> {
         match entity_type {
             FORUM_CATEGORY_ENTITY_TYPE => {
-                let category = forum_category::Entity::find_by_id(entity_id)
-                    .filter(forum_category::Column::TenantId.eq(tenant_id))
+                let category = crate::services::storage_scope(tenant_id)
+                    .map_err(map_forum_error)?
+                    .rows::<forum_category::Entity>()
+                    .filter(forum_category::Column::Id.eq(entity_id))
                     .one(&self.db)
                     .await
                     .map_err(Error::Database)?;

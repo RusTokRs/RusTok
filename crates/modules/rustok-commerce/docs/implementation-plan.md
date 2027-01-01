@@ -4295,3 +4295,18 @@ refresh was stopped to avoid memory contention during the grouped build; the
 initial graph and current source/Cargo inventory provide the boundary evidence. Locked default server/native
 SSR check passed (3m15s); the authored host selection regression itself was not
 executed.
+
+
+## Selected Channel locale before storefront pricing (2027-01-01)
+
+The Channel-owned language ADR supersedes the previous Tenant language adapter.
+StoreContextService now accepts the exact operation Channel selector
+or a detached explicit locale. HTTP/GraphQL/native creation passes the
+admitted request Channel; existing Cart shipping, context, payment and price
+planning consume the saved selector. Omitted locale retains saved effective
+language; explicit null resets to the selected default and carries the
+observation revision into Cart's original transaction. Cart refuses a
+stale revision or changed default before pricing or shipping state changes.
+Existing Payment reuse and prepared checkout retain historical evidence.
+The host no longer publishes a Tenant storefront language binding.
+See the unified FBA plan for verification.

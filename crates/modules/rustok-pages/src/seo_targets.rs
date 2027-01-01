@@ -44,13 +44,32 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetLoadRequest<'_>,
     ) -> AnyResult<Option<SeoLoadedTargetRecord>> {
-        let service = PageService::new(runtime.db.clone(), runtime.event_bus.clone());
+        let publication = if matches!(request.scope, SeoTargetLoadScope::PublicRoute) {
+            match publication_for_route(
+                runtime,
+                request.tenant_id,
+                request.channel_slug,
+                request.locale,
+            )? {
+                RoutePublication::Independent => None,
+                RoutePublication::Selected(policy) => Some(policy),
+                RoutePublication::Unavailable => return Ok(None),
+            }
+        } else {
+            None
+        };
+        let mut service = PageService::new(runtime.db.clone(), runtime.event_bus.clone());
+        if let Some(policy) = &publication {
+            service = service.with_publication_locales(policy);
+        }
         let page = service
             .seo_metadata_by_id(
                 request.tenant_id,
                 request.target_id,
                 request.locale,
-                request.default_locale,
+                publication
+                    .as_ref()
+                    .map_or(request.default_locale, |policy| policy.default_locale()),
             )
             .await
             .map_err(SeoTargetError::provider)?;
@@ -77,7 +96,10 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
             SeoTargetLoadScope::Authoring => authoring_seo_translation(&page),
         };
 
-        let artifacts = PageBuilderArtifactService::new(runtime.db.clone());
+        let mut artifacts = PageBuilderArtifactService::new(runtime.db.clone());
+        if let Some(policy) = &publication {
+            artifacts = artifacts.with_publication_locales(Some(policy));
+        }
         let channel = landing_channel(request.scope, &page.channel_slugs, request.channel_slug);
         let (landing, bound_locales) = match request.scope {
             SeoTargetLoadScope::PublicRoute => {
@@ -86,7 +108,9 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
                         request.tenant_id,
                         page.id,
                         effective_locale,
-                        request.default_locale,
+                        publication
+                            .as_ref()
+                            .map_or(request.default_locale, |policy| policy.default_locale()),
                         channel,
                         &translated_locales(&page),
                     )
@@ -133,14 +157,31 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
         let Some(slug) = parse_page_route(request.route) else {
             return Ok(None);
         };
-        let service = PageService::new(runtime.db.clone(), runtime.event_bus.clone());
+        let publication = match publication_for_route(
+            runtime,
+            request.tenant_id,
+            request.channel_slug,
+            request.locale,
+        )? {
+            RoutePublication::Independent => None,
+            RoutePublication::Selected(policy) => Some(policy),
+            RoutePublication::Unavailable => return Ok(None),
+        };
+        let mut service = PageService::new(runtime.db.clone(), runtime.event_bus.clone());
+        if let Some(policy) = &publication {
+            service = service.with_publication_locales(policy);
+        }
         let page = service
             .get_public_by_slug_with_locale_fallback(
                 request.tenant_id,
                 SecurityContext::public_read(),
                 request.locale,
                 slug.as_str(),
-                Some(request.default_locale),
+                Some(
+                    publication
+                        .as_ref()
+                        .map_or(request.default_locale, |policy| policy.default_locale()),
+                ),
                 request.channel_slug,
             )
             .await
@@ -231,6 +272,38 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
         }
 
         Ok(candidates)
+    }
+}
+
+enum RoutePublication {
+    Independent,
+    Selected(crate::PagePublicationLocales),
+    Unavailable,
+}
+
+fn publication_for_route(
+    runtime: &SeoTargetRuntimeContext,
+    tenant_id: uuid::Uuid,
+    channel_slug: Option<&str>,
+    locale: &str,
+) -> AnyResult<RoutePublication> {
+    match (channel_slug, runtime.publication.as_ref()) {
+        (None, None) => Ok(RoutePublication::Independent),
+        (Some(slug), Some(admission)) => {
+            if !admission
+                .channel_scope()
+                .is_some_and(|scope| scope.tenant_id == tenant_id && scope.slug == slug)
+                || !admission.admits(locale)
+            {
+                return Ok(RoutePublication::Unavailable);
+            }
+            crate::PagePublicationLocales::from_delivery_admission(
+                tenant_id, slug, admission, locale,
+            )
+            .map(RoutePublication::Selected)
+            .map_err(SeoTargetError::provider)
+        }
+        _ => Ok(RoutePublication::Unavailable),
     }
 }
 

@@ -732,13 +732,14 @@ pub fn compose_application_router(
         let router = router
             .layer(Extension(runtime.registry))
             .layer(axum_middleware::from_fn_with_state(
+                middleware_runtime_ctx.clone(),
+                middleware::locale::resolve_locale,
+            ))
+            .layer(axum_middleware::from_fn_with_state(
                 auth_runtime,
                 middleware::auth_context::resolve_optional,
             ))
-            .layer(axum_middleware::from_fn_with_state(
-                middleware_runtime_ctx,
-                middleware::locale::resolve_locale,
-            ))
+            .layer(axum_middleware::from_fn(middleware::locale::prepare_locale))
             .layer(axum_middleware::from_fn(
                 middleware::security_headers::handle_csp_report,
             ))
@@ -928,6 +929,10 @@ pub fn compose_application_router(
     let router = router
         .layer(axum_middleware::from_fn_with_state(
             middleware_runtime_ctx.clone(),
+            middleware::locale::resolve_locale,
+        ))
+        .layer(axum_middleware::from_fn_with_state(
+            middleware_runtime_ctx.clone(),
             middleware::channel::resolve,
         ))
         .layer(axum_middleware::from_fn_with_state(
@@ -938,10 +943,7 @@ pub fn compose_application_router(
             auth_runtime,
             middleware::auth_context::resolve_optional,
         ))
-        .layer(axum_middleware::from_fn_with_state(
-            middleware_runtime_ctx.clone(),
-            middleware::locale::resolve_locale,
-        ))
+        .layer(axum_middleware::from_fn(middleware::locale::prepare_locale))
         .layer(axum_middleware::from_fn_with_state(
             middleware_runtime_ctx,
             middleware::tenant::resolve,

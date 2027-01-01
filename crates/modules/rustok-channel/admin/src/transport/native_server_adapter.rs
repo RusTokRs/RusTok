@@ -414,6 +414,8 @@ pub(super) async fn channel_bootstrap_native(
         let request_context = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
+        // Only the current operation's name-display fallback uses this
+        // context. The Channel language editor reads its own configuration.
         let site_locales = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
             .await
             .ok();
@@ -482,19 +484,6 @@ pub(super) async fn channel_bootstrap_native(
             .collect();
 
         Ok(ChannelAdminBootstrap {
-            tenant_locales: site_locales
-                .as_ref()
-                .map(|policy| {
-                    policy
-                        .enabled_locales()
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_else(|| vec![tenant.default_locale.clone()]),
-            tenant_default_locale: site_locales
-                .as_ref()
-                .map(|policy| policy.default_locale().to_owned())
-                .unwrap_or_else(|| tenant.default_locale.clone()),
             current_channel: current_channel.map(map_current_channel),
             channels: catalog
                 .channels

@@ -128,6 +128,7 @@ fn redirect_cache_entry_weight(_tenant_id: &Uuid, entry: &Arc<RedirectCacheEntry
 #[derive(Clone)]
 pub(crate) struct SeoService {
     runtime_extensions: ModuleRuntimeExtensions,
+    publication: Option<rustok_api::SiteLocaleAdmission>,
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     registry: Arc<SeoTargetRegistry>,
@@ -181,6 +182,7 @@ impl SeoService {
     ) -> Self {
         Self {
             runtime_extensions: ModuleRuntimeExtensions::default(),
+            publication: None,
             db,
             event_bus,
             registry,
@@ -189,6 +191,14 @@ impl SeoService {
             canonical_routes: None,
             job_context_port: None,
         }
+    }
+
+    fn delivery_default(&self) -> &str {
+        self.publication
+            .as_ref()
+            .map_or(rustok_api::PLATFORM_FALLBACK_LOCALE, |policy| {
+                policy.default_locale()
+            })
     }
 
     pub fn with_static_settings_reader(mut self, reader: SharedStaticModuleSettingsReader) -> Self {

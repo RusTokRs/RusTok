@@ -136,7 +136,7 @@ rejectText(
 );
 
 for (const marker of [
-  "forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale)",
+  "forumStorefrontAudienceTopic(id: $id, locale: $locale)",
   '#[serde(rename = "forumStorefrontAudienceTopic")]',
   "if selected_topic.is_some()",
   "markForumStorefrontTopicRead",

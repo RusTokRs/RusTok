@@ -322,13 +322,13 @@ assertContains(
 );
 assertContains(
   nativeHandlers,
-  "db_clone()",
-  `${files.nativeServerAdapter}: native server adapter must use host runtime DB clone`,
+  "super::buyer_native::selected_cart_storefront_port(&scope.host)",
+  `${files.nativeServerAdapter}: native server adapter must consume the selected Cart owner`,
 );
-assertContains(
+assertNotContains(
   nativeHandlers,
-  "shared_get::<rustok_core::events::TransactionalEventBus>",
-  `${files.nativeServerAdapter}: native server adapter must resolve shared transactional event bus`,
+  "rustok_cart::in_process_cart_storefront_port(",
+  `${files.nativeServerAdapter}: native server adapter must not reconstruct Cart`,
 );
 assertNotContains(
   nativeServerAdapter,

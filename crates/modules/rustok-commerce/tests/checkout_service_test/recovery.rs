@@ -1488,7 +1488,7 @@ async fn expired_lease_executor_is_fenced_from_order_creation_without_ghost_orde
             event_bus.clone(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         ),
         rustok_order::in_process_checkout_order_projection_read_port(
@@ -1496,7 +1496,7 @@ async fn expired_lease_executor_is_fenced_from_order_creation_without_ghost_orde
             event_bus.clone(),
             Some(rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             )),
         ),
     )

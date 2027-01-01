@@ -126,17 +126,16 @@ impl CategoryService {
             Self::find_category_in_tx(txn, storage, parent_id).await?;
         }
         storage
-            .insert_legacy_on::<forum_category::Entity>(
+            .insert_on::<forum_category::Entity>(
                 txn,
-                forum_category::ActiveModel {
-                    id: Set(record.id),
-                    moderated: Set(record.moderated),
-                    topic_count: Set(0),
-                    reply_count: Set(0),
-                    created_at: Set(created_at.into()),
-                    updated_at: Set(created_at.into()),
-                    ..Default::default()
-                },
+                [forum_category::Model {
+                    id: record.id,
+                    moderated: record.moderated,
+                    topic_count: 0,
+                    reply_count: 0,
+                    created_at: created_at.into(),
+                    updated_at: created_at.into(),
+                }],
             )
             .await?;
 
@@ -189,10 +188,10 @@ impl CategoryService {
 
     pub(crate) async fn ensure_exists_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
     ) -> ForumResult<()> {
-        Self::find_category_in_tx(txn, super::storage_scope(tenant_id)?, category_id).await?;
+        Self::find_category_in_tx(txn, storage, category_id).await?;
         Ok(())
     }
 
@@ -257,14 +256,14 @@ impl CategoryService {
 
     pub(crate) async fn adjust_counters_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         topic_delta: i32,
         reply_delta: i32,
     ) -> ForumResult<()> {
         let now = Utc::now();
         let mut query = forum_category::Entity::update_many()
-            .filter(forum_category::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<forum_category::Entity>())
             .filter(forum_category::Column::Id.eq(category_id))
             .filter(forum_category::Column::TopicCount.gte(0))
             .filter(forum_category::Column::ReplyCount.gte(0));
@@ -274,7 +273,9 @@ impl CategoryService {
             (forum_category::Column::ReplyCount, reply_delta, "reply"),
         ] {
             if delta > 0 {
-                query = query.col_expr(column, Expr::col(column).add(delta));
+                query = query
+                    .filter(column.lte(i32::MAX - delta))
+                    .col_expr(column, Expr::col(column).add(delta));
             } else if delta < 0 {
                 let decrement = delta.checked_abs().ok_or_else(|| {
                     ForumError::Validation(format!("Forum category {label} counter delta overflow"))
@@ -291,8 +292,9 @@ impl CategoryService {
             .await?;
 
         if updated.rows_affected != 1 {
-            let exists = forum_category::Entity::find_by_id(category_id)
-                .filter(forum_category::Column::TenantId.eq(tenant_id))
+            let exists = storage
+                .rows::<forum_category::Entity>()
+                .filter(forum_category::Column::Id.eq(category_id))
                 .one(txn)
                 .await?
                 .is_some();
@@ -389,19 +391,16 @@ impl CategoryProjectionOwnerService {
             })?;
         }
 
-        let category = storage
-            .insert_legacy_on::<forum_category::Entity>(
-                &txn,
-                forum_category::ActiveModel {
-                    id: Set(id),
-                    moderated: Set(input.moderated),
-                    topic_count: Set(0),
-                    reply_count: Set(0),
-                    created_at: Set(now.into()),
-                    updated_at: Set(now.into()),
-                    ..Default::default()
-                },
-            )
+        let category = forum_category::Model {
+            id,
+            moderated: input.moderated,
+            topic_count: 0,
+            reply_count: 0,
+            created_at: now.into(),
+            updated_at: now.into(),
+        };
+        storage
+            .insert_on::<forum_category::Entity>(&txn, [category.clone()])
             .await?;
 
         if let Some(allows_topics) = allows_topics {
@@ -587,7 +586,7 @@ impl CategoryProjectionOwnerService {
                 self.port.as_ref(),
                 txn,
                 txn.into(),
-                storage.for_adapter(),
+                storage,
                 category.id,
             )
             .await?

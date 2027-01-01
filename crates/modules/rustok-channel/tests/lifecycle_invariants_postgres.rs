@@ -2439,3 +2439,145 @@ fn selected_channel_service(db: sea_orm::DatabaseConnection) -> ChannelService {
         rustok_auth::in_process_oauth_application_reference_port(),
     ))
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database (RUSTOK_MIGRATION_SMOKE_ADMIN_URL)"]
+async fn channel_authoring_admission_pins_exact_row_and_active_parent_on_postgres() -> TestResult {
+    use rustok_api::{PortActor, PortContext, RuntimeLocale};
+    use rustok_channel_ports::{
+        CHANNEL_LOCALE_POLICY_READ_CLAIM, CHANNEL_LOCALE_POLICY_WRITE_CLAIM, ChannelLocalePolicy,
+        ReplaceChannelLocalePolicy,
+    };
+    let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
+    let name = unique_postgres_database_name("channel_authoring_fence");
+    with_postgres_database(&admin_url, &name, |fixture| async move {
+        let db = fixture.connection();
+        install_owner_schema(&db).await?;
+        let tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant, "authoring-fence").await?;
+        let service = ChannelService::new(db.clone());
+        let first = service
+            .create_channel(CreateChannelInput {
+                tenant_id: tenant,
+                slug: "first".into(),
+                name: "First".into(),
+                settings: None,
+            })
+            .await?;
+        let second = service
+            .create_channel(CreateChannelInput {
+                tenant_id: tenant,
+                slug: "second".into(),
+                name: "Second".into(),
+                settings: None,
+            })
+            .await?;
+        let reader =
+            rustok_channel::locale_policy::in_process_channel_locale_policy_transaction_port();
+        let context = || {
+            PortContext::new(
+                tenant.to_string(),
+                PortActor::service("test"),
+                "en",
+                "authoring",
+            )
+            .with_deadline(Duration::from_secs(3))
+            .with_claim(CHANNEL_LOCALE_POLICY_READ_CLAIM)
+        };
+        let tx = db.begin().await?;
+        let proof = reader
+            .read_for_authoring_in(&tx, context(), first.id, Some("first"))
+            .await?;
+        assert_eq!(proof.configuration.revision, 0);
+
+        // Concurrent authors can share the same admission.
+        let peer = db.begin().await?;
+        assert_eq!(
+            reader
+                .read_for_authoring_in(&peer, context(), first.id, Some("first"))
+                .await?,
+            proof
+        );
+        peer.rollback().await?;
+
+        // A conflicting row lock cannot enter before the author's commit.
+        for (sql, id) in [
+            (
+                "SELECT id FROM channels WHERE id = $1 FOR UPDATE NOWAIT",
+                first.id,
+            ),
+            (
+                "SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE NOWAIT",
+                tenant,
+            ),
+        ] {
+            let contender = db.begin().await?;
+            assert!(
+                contender
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        sql,
+                        [id.into()],
+                    ))
+                    .await
+                    .is_err()
+            );
+            contender.rollback().await?;
+        }
+        // No broad channel write lock: the distinct owner row remains writable.
+        let unrelated = db.begin().await?;
+        assert!(
+            unrelated
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT id FROM channels WHERE id = $1 FOR UPDATE NOWAIT",
+                    [second.id.into()],
+                ))
+                .await?
+                .is_some()
+        );
+        unrelated.rollback().await?;
+        tx.commit().await?;
+
+        let writer =
+            rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(), None);
+        let write = PortContext::new(
+            tenant.to_string(),
+            PortActor::user(Uuid::new_v4().to_string()),
+            "en",
+            "change",
+        )
+        .with_deadline(Duration::from_secs(3))
+        .with_claim(CHANNEL_LOCALE_POLICY_WRITE_CLAIM);
+        let updated = writer
+            .replace_publication_locale_policy(
+                write,
+                first.id,
+                ReplaceChannelLocalePolicy {
+                    expected_revision: 0,
+                    policy: ChannelLocalePolicy::single(RuntimeLocale::new("ru")?),
+                },
+            )
+            .await?;
+        assert_eq!(updated.configuration.revision, 1);
+        let tx = db.begin().await?;
+        let latest = reader
+            .read_for_authoring_in(&tx, context(), first.id, Some("first"))
+            .await?;
+        assert_eq!(latest, updated);
+        assert!(
+            latest
+                .authoring_locale_for(
+                    tenant,
+                    first.id,
+                    Some("first"),
+                    Some(&RuntimeLocale::new("en")?)
+                )
+                .is_err()
+        );
+        tx.commit().await?;
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    })
+    .await?;
+    Ok(())
+}

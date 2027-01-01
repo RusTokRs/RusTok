@@ -349,7 +349,7 @@ impl ModerationService {
             })?;
             CategoryService::adjust_counters_in_tx(
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 topic.category_id,
                 sign,
                 reply_delta,

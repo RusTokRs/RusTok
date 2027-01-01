@@ -317,7 +317,7 @@ async fn lifecycle_reader_optional_withdrawal_is_authoritative_at_real_host_sele
     let withheld = attach_commerce_provider_registries(
         host.clone()
             .with_shared_value(owner.clone())
-            .with_shared_value(None::<Read>()),
+            .with_shared_value(None::<Read>),
         &server,
     )
     .unwrap();
@@ -474,7 +474,7 @@ async fn storefront_lists_external_shipping_options_without_local_shipping_stora
             .with_shared_value(events)
             .with_shared_value(rustok_cart::in_process_cart_storefront_port(
                 db.clone(),
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             ));
         let mut extensions = ModuleRuntimeExtensions::default();
         let provider = Arc::new(ExternalShippingOptions {
@@ -712,7 +712,7 @@ mod lifecycle_reads {
                     .with_shared_value(events.clone())
                     .with_shared_value(rustok_cart::in_process_cart_storefront_port(
                         db.clone(),
-                        Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                        Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                     ))
             };
             let provider = Arc::new(ExternalShipments {
@@ -953,7 +953,7 @@ mod shipping_option_commands {
                 .with_shared_value(events)
                 .with_shared_value(rustok_cart::in_process_cart_storefront_port(
                     db.clone(),
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 ));
             let cached = attach_commerce_provider_registries(host, &server).unwrap();
             let writer = Arc::new(Writer {

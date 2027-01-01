@@ -88,7 +88,7 @@ impl ForumTopicRouteTombstoneVisibilityService {
                     port,
                     txn,
                     txn.into(),
-                    tenant_id,
+                    crate::services::storage_scope(tenant_id)?,
                     topic.category_id,
                 )
                 .await?

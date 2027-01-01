@@ -136,7 +136,7 @@ async fn category_flex_transport_roundtrips_real_owner_and_hard_delete_cleans_va
         .await
         .expect("localized Category definition should create");
 
-    let adapter = FlexAttachedValuesGraphqlAdapter::new(db.clone(), Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()));
+    let adapter = FlexAttachedValuesGraphqlAdapter::new(db.clone());
     let context = |locale| {
         PortContext::new(
             tenant_id.to_string(),
@@ -169,13 +169,13 @@ async fn category_flex_transport_roundtrips_real_owner_and_hard_delete_cleans_va
         .expect("Arabic Category values should resolve");
     assert_eq!(arabic, json!({"badge": "gold", "tagline": "مرحبا"}));
 
-    // Withdrawal and language deactivation cannot change the retained
-    // Arabic row or the shared badge. Exact display/storage access remains.
-    let withheld = FlexAttachedValuesGraphqlAdapter::new(db.clone(), None);
+    // Independent translation inventory is not a publication grant.
+    // Invalid locale identity is denied; changing Tenant language settings
+    // cannot revoke authoring of an exact canonical locale.
     assert!(matches!(
-        withheld.update_values(context("ar"), TAXONOMY_CATEGORY_ENTITY_TYPE, category_id,
+        adapter.update_values(context("und"), TAXONOMY_CATEGORY_ENTITY_TYPE, category_id,
             Some(json!({"tagline": "must not persist"}))).await,
-        Err(AttachedValuesCommandError::Owner(error)) if error.code == "flex.donor_locale_unavailable"
+        Err(AttachedValuesCommandError::Owner(error)) if error.code == "flex.attached_locale_invalid"
     ));
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
@@ -183,13 +183,13 @@ async fn category_flex_transport_roundtrips_real_owner_and_hard_delete_cleans_va
          policy_revision = 2 WHERE tenant_id = $1",
         [tenant_id.into()],
     )).await?;
-    assert!(matches!(
+    assert_eq!(
         adapter.update_values(context("ar"), TAXONOMY_CATEGORY_ENTITY_TYPE, category_id,
-            Some(json!({"tagline": "must not persist"}))).await,
-        Err(AttachedValuesCommandError::Owner(error)) if error.code == "tenant.locale_disabled"
-    ));
+            Some(json!({"tagline": "أهلا"}))).await?,
+        Some(json!({"badge": "gold", "tagline": "أهلا"}))
+    );
     assert_eq!(adapter.resolve_values(context("ar"), TAXONOMY_CATEGORY_ENTITY_TYPE, category_id, "en").await?,
-        Some(json!({"badge": "gold", "tagline": "مرحبا"})));
+        Some(json!({"badge": "gold", "tagline": "أهلا"})));
     let fallback = adapter
         .resolve_values(
             PortContext::new(

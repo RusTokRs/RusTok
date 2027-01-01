@@ -1,5 +1,6 @@
 //! Topic/reply inherited-read regressions sharing the Forum-only provider fixture.
 use super::*;
+use sea_orm::TransactionTrait;
 
 pub(super) async fn insert_topic_fixture(db: &DatabaseConnection, port: &TestTaxonomy) -> Uuid {
     let topic = Uuid::new_v4();
@@ -57,16 +58,21 @@ async fn inherited_base_floor_hides_descendant_topic_across_read_and_discovery_o
             .await
             .unwrap()
     );
-    forum_category_policy::ActiveModel {
-        category_id: Set(port.parent),
-        tenant_id: Set(port.tenant),
-        allows_topics: Set(true),
-        visibility_override: Set(Some(rustok_forum::ForumCategoryVisibility::Authenticated)),
-        updated_at: Set(chrono::Utc::now().into()),
-    }
-    .insert(&db)
-    .await
-    .unwrap();
+    let policy_tx = db.begin().await.unwrap();
+    rustok_api::StorageScope::try_from(port.tenant)
+        .unwrap()
+        .insert_on::<forum_category_policy::Entity>(
+            &policy_tx,
+            [forum_category_policy::Model {
+                category_id: port.parent,
+                allows_topics: true,
+                visibility_override: Some(rustok_forum::ForumCategoryVisibility::Authenticated),
+                updated_at: chrono::Utc::now().into(),
+            }],
+        )
+        .await
+        .unwrap();
+    policy_tx.commit().await.unwrap();
     assert!(
         !visibility
             .is_topic_visible(

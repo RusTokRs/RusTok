@@ -184,6 +184,8 @@ async fn storefront_cart_create_native(
         let context = rustok_commerce::StoreContextService::from_host(&scope.host)
             .resolve_context(
                 scope.tenant.id,
+                scope.request.channel_id,
+                scope.request.channel_slug.as_deref(),
                 rustok_commerce::dto::ResolveStoreContextInput {
                     region_id,
                     country_code: None,

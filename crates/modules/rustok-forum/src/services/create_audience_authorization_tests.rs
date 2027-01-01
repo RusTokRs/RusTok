@@ -22,18 +22,23 @@ async fn fixture() -> (DatabaseConnection, TestTaxonomy, forum_topic::Model) {
     port.tenant = tenant;
     port.category = category;
     port.require_transaction = true;
-    forum_category::ActiveModel {
-        id: Set(port.parent),
-        tenant_id: Set(tenant),
-        moderated: Set(false),
-        topic_count: Set(0),
-        reply_count: Set(0),
-        created_at: Set(chrono::Utc::now().into()),
-        updated_at: Set(chrono::Utc::now().into()),
-    }
-    .insert(&db)
-    .await
-    .unwrap();
+    let category_tx = db.begin().await.unwrap();
+    rustok_api::StorageScope::try_from(tenant)
+        .expect("fixture storage")
+        .insert_on::<forum_category::Entity>(
+            &category_tx,
+            [forum_category::Model {
+                id: port.parent,
+                moderated: false,
+                topic_count: 0,
+                reply_count: 0,
+                created_at: chrono::Utc::now().into(),
+                updated_at: chrono::Utc::now().into(),
+            }],
+        )
+        .await
+        .unwrap();
+    category_tx.commit().await.unwrap();
     let topic = forum_topic::Entity::find_by_id(topic_id)
         .one(&db)
         .await

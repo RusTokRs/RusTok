@@ -80,3 +80,10 @@ test("snapshot adapter cannot return to split begin-then-context preparation", (
     ".begin_checkout(tenant_id, prepare_request.cart_id)",
   );
 });
+
+test("dropping the effective checkout locale observation is detected", () => {
+  mutate("planner", "effective_locale_code: pricing_cart.locale_code", "effective_locale_code: None");
+});
+test("bypassing the locked checkout locale check is detected", () => {
+  mutate("checkout", "pricing_plan.effective_locale_code != expected_locale", "false");
+});

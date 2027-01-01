@@ -3,7 +3,7 @@ use rustok_forum::{
     CategoryService, CategoryTreeQuery, ForumError, MAX_FORUM_CATEGORY_TREE_DEPTH,
     MAX_FORUM_CATEGORY_TREE_NODES,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
 use uuid::Uuid;
 
 use super::{TestResult, test_error};
@@ -299,15 +299,19 @@ async fn seed_category_without_translation(
     use sea_orm::{ActiveModelTrait, Set};
 
     let category_id = Uuid::new_v4();
-    let cat_model = forum_category::ActiveModel {
-        id: Set(category_id),
-        tenant_id: Set(tenant_id),
-        moderated: Set(false),
-        topic_count: Set(0),
-        reply_count: Set(0),
-        ..Default::default()
-    };
-    cat_model.insert(db).await?;
+    let category_tx = db.begin().await?;
+    rustok_api::StorageScope::try_from(tenant_id)?
+        .insert_on::<forum_category::Entity>(
+            &category_tx,
+            [forum_category::Model {
+                id: category_id,
+                moderated: false,
+                topic_count: 0,
+                reply_count: 0,
+            }],
+        )
+        .await?;
+    category_tx.commit().await?;
 
     let term = taxonomy_term::ActiveModel {
         id: Set(category_id),

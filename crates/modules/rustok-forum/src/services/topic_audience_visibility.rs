@@ -392,7 +392,7 @@ impl ForumTopicAudienceVisibilityService {
                 self.taxonomy_port.as_ref(),
                 txn,
                 txn.into(),
-                tenant_id,
+                super::storage_scope(tenant_id)?,
                 topic.category_id,
             )
             .await?

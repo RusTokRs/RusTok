@@ -1,6 +1,6 @@
 use async_graphql::{Context, InputObject, Object, Result};
 use rustok_api::graphql::require_module_enabled;
-use rustok_api::{AuthContext, Permission, RichTextDocument, TenantContext};
+use rustok_api::{AuthContext, Permission, RichTextDocument};
 use rustok_core::events::TransactionalEventBus;
 use rustok_profiles_ports::GqlProfileSummary;
 use sea_orm::DatabaseConnection;
@@ -81,7 +81,6 @@ impl ForumContentCommandMutation {
     async fn create_forum_topic_with_quotes(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         input: CreateForumTopicWithQuotesInput,
     ) -> Result<GqlForumTopic> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -92,14 +91,14 @@ impl ForumContentCommandMutation {
             &[Permission::FORUM_TOPICS_CREATE],
             "Permission denied: forum_topics:create required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let audience_context = topic_create_audience_port_context(
             ForumTopicCreateTransport::Graphql,
             tenant_id,
             auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let runtime = ctx
             .data_opt::<ForumGraphqlRuntimeData>()
@@ -133,7 +132,6 @@ impl ForumContentCommandMutation {
     async fn update_forum_topic_with_quotes(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         topic_id: Uuid,
         input: UpdateForumTopicWithQuotesInput,
     ) -> Result<GqlForumTopic> {
@@ -145,8 +143,8 @@ impl ForumContentCommandMutation {
             &[Permission::FORUM_TOPICS_UPDATE],
             "Permission denied: forum_topics:update required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<rustok_api::RequestContext>();
         let quote_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -157,7 +155,7 @@ impl ForumContentCommandMutation {
             request
                 .map(|r| r.locale.as_str())
                 .filter(|l| !l.trim().is_empty())
-                .unwrap_or(tenant.default_locale.as_str()),
+                .unwrap_or(default_locale),
         )?;
         let topic = super::forum_graphql_runtime(ctx)
             .topic_service(db.clone(), event_bus.clone())
@@ -188,7 +186,6 @@ impl ForumContentCommandMutation {
     async fn create_forum_reply_with_quotes(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         topic_id: Uuid,
         input: CreateForumReplyWithQuotesInput,
     ) -> Result<GqlForumReply> {
@@ -200,14 +197,14 @@ impl ForumContentCommandMutation {
             &[Permission::FORUM_REPLIES_CREATE],
             "Permission denied: forum_replies:create required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let audience_context = reply_create_audience_port_context(
             ForumReplyCreateTransport::Graphql,
             tenant_id,
             auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let runtime = ctx
             .data_opt::<ForumGraphqlRuntimeData>()
@@ -237,7 +234,6 @@ impl ForumContentCommandMutation {
     async fn update_forum_reply_with_quotes(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         reply_id: Uuid,
         input: UpdateForumReplyWithQuotesInput,
     ) -> Result<GqlForumReply> {
@@ -249,8 +245,8 @@ impl ForumContentCommandMutation {
             &[Permission::FORUM_REPLIES_UPDATE],
             "Permission denied: forum_replies:update required",
         )?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<rustok_api::RequestContext>();
         let quote_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -261,7 +257,7 @@ impl ForumContentCommandMutation {
             request
                 .map(|r| r.locale.as_str())
                 .filter(|l| !l.trim().is_empty())
-                .unwrap_or(tenant.default_locale.as_str()),
+                .unwrap_or(default_locale),
         )?;
         let reply = super::forum_graphql_runtime(ctx)
             .reply_service(db.clone(), event_bus.clone())

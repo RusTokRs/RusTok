@@ -139,7 +139,7 @@ async fn service(reads: Arc<dyn FulfillmentReadPort>) -> OrderCancellationOrches
                 rustok_test_utils::mock_non_durable_event_bus(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
         ),

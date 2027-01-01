@@ -137,7 +137,7 @@ behind the component that consumes it:
 | --- | --- |
 | `cache` | `rustok-cache` supplies the active projection and controls any audit mirror. Deployment selects the backend. |
 | `email` | `rustok-email`; separate non-secret tenant policy from deployment/provider credentials |
-| `i18n` | `rustok-tenant` locale policy; do not create a second locale source |
+| `i18n` | [Channel-owned language policy](../../DECISIONS/2027-01-01-channel-owned-language-policy.md); existing Tenant locale storage is a cutover gap, not a second authority |
 | `oauth` | `rustok-auth` typed owner contract |
 | `rate_limit` | Platform HTTP/runtime rate-limit owner with explicit live/restart semantics |
 | `features` | Split by the owner of each feature; do not retain a global bag of booleans |
@@ -395,7 +395,7 @@ A value such as a locale-specific date format, domain routing policy, or per-loc
 feature rule is configuration, not translated copy. Model it as a typed overlay with:
 
 - explicit locale key;
-- tenant locale-policy validation;
+- selected Channel language validation for channel-scoped behavior; canonical exact locale for independent translations;
 - documented fallback;
 - locale in cache/projection identity;
 - owner revision and migration semantics.
@@ -519,7 +519,7 @@ was rejected.
 | Responsibility | Owner and boundary |
 | --- | --- |
 | Server configuration | Server owns process inputs, routing and startup validation. Keep credentials in the secret boundary. |
-| Tenant settings | Tenant owns identity, site defaults and local preferences. Channel restricts its language selection under the [language policy](../../DECISIONS/2026-12-25-channel-language-policy.md). |
+| Tenant settings | Tenant owns project identity and tenancy lifecycle. Channel owns language selection under the [language policy](../../DECISIONS/2027-01-01-channel-owned-language-policy.md); existing Tenant language UI is pending removal. |
 | Registration and assignment | Tenant uses the current Auth and RBAC context for Root management and calls Modules for assignments. Modules owns composition, grants, enablement, lifecycle claims and effective policy. |
 | Native values | The declaring module owns the schema, business validation and runtime meaning. Modules owns normalized values, schema identity, localized values, revisions, receipts and the lifecycle transaction. |
 | Dynamic extensions | Preserve the existing scoped installation, stable data owner, settings instance and sandbox rules. A package name never identifies an installation. |
@@ -693,7 +693,7 @@ aliases require reconciliation before removing any spelling.
 | Fields | Decision |
 | --- | --- |
 | `general` · `site_name`, `site_description`, `site_url`, `maintenance_mode` | Preserve pending evidence of a live consumer. Verify URL restrictions and maintenance enforcement independently. |
-| `i18n` · `default_locale`, `fallback_locale`, `locales` | Compare to Tenant and Channel policy before transferring any values. |
+| `i18n` · `default_locale`, `fallback_locale`, `locales` | Materialize the verified effective policy for each Channel; do not retain a Tenant language authority. |
 | `features` · `registration_enabled`, `email_verification`, `search_indexing`, `oauth_enabled`, `invites_enabled`, `invite_only_registration` | Compare with deployment flags. Invitations are deployment-owned and stripped from writes. Remove historical `multi_tenant` and `multiTenant` after inventory. |
 | `rate_limit` · `requests_per_second`, `burst_size` | The generic validator checks these historical names. The [runtime configuration](../../apps/server/src/common/settings.rs) uses `enabled`, `backend`, `redis_key_prefix`, `requests_per_minute`, `burst`, `auth_requests_per_minute`, `auth_burst`, `oauth_requests_per_minute`, `oauth_burst` and `trusted_auth_dimensions`. Keep deployment authority. Require an explicit unit conversion decision before importing any legacy values. |
 | `oauth` · `enabled`, `allow_registration`, `providers` | Reconcile with Auth. Check object and array provider forms, identifiers, client IDs and all secret aliases. Scrub and rotate before enabling new edits. |
@@ -726,8 +726,7 @@ rows, deployment configuration and settings outside manifests separately.
 Only its currently authorized SuperAdmin can manage other tenants. Single-tenant
 administration shows one multi-tenancy control in that section. After verified
 activation the same project and identity remain available. Customer SuperAdmins
-manage only their own projects. Keep tenant-local language settings accessible
-under the existing owner permissions.
+manage only their own projects. Move publication language settings to Channel administration under its owner permissions; admin UI preferences remain separate.
 
 Use one placement per settings page. The proposed placement names below
 require manifest and client contract review before they become config keys.
@@ -811,7 +810,7 @@ exception below.
 | --- | --- |
 | `cache` | Both Cache screens show the selected backend, deployment source and restart requirement. Reconcile the [manifest fields](../../crates/modules/rustok-cache/rustok-module.toml) and audit mirror against installed versions. Check historical values for scrubbing and rotation before removing write paths or retained data. |
 | `email` | Verify the Email owner projection through both existing screens. Project only allowed deployment fields at revision zero, with no tenant row lookup or write. |
-| `i18n` | Reconcile rows with Tenant locale policy. Keep edits in [Tenant administration](../../crates/modules/rustok-tenant/src/ports.rs) under `TENANTS_MANAGE`. Verify Channel restrictions and the effective language in both storefronts. |
+| `i18n` | Move edits to Channel administration with exact Channel scope, revision/CAS and owner permission. Remove the old Tenant language command only at verified cutover. Verify effective language in both storefronts. |
 | `features` | Trace each flag to its enforcing owner. Registration and invitations use deployment policy. Exclude the retired tenancy switch. |
 | `rate_limit` | The [HTTP runtime](../../apps/server/src/services/app_runtime.rs) constructs limiters from deployment settings. Require an activation path and an enforcement test before offering edits. |
 | `oauth` | Auth owns policy. [Route selection](../../apps/server/src/routes.rs) uses deployment configuration. Inventory stored credentials securely and verify secret migration, rotation and scrubbing before exposing any editor. |

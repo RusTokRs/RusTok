@@ -69,3 +69,13 @@ Deliberate public modules and exports:
 2. **Fail-closed authorization**: Permission evaluation treats missing or malformed claims as access denial.
 3. **Transport neutrality**: Core DTOs are framework-agnostic and serialize cleanly to JSON, GraphQL, and native IPC.
 4. **Zero domain coupling**: Does not depend on module-specific entities or application services.
+
+## Read-only delivery language projection
+
+`SiteLocaleAdmission` is portable and has an HTTP extractor only under the
+server feature. `with_channel_policy` binds an already verified owner policy
+to `ChannelPublicationScope` (project, Channel ID/slug, revision), rejecting
+invalid defaults and out-of-set or cyclic fallbacks. `matches_request`,
+`admits` and `exact_candidates` give consumers one exact language grammar;
+no base-tag expansion or unrelated platform fallback is admitted in a
+Channel scope. This snapshot grants no authoring or write authority.

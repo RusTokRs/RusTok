@@ -72,7 +72,14 @@ pub(crate) async fn apply_publication_change_in_tx(
     if topic.status == crate::state_machine::TopicStatus::Archived {
         return Ok(topic.category_id);
     }
-    CategoryService::adjust_counters_in_tx(txn, tenant_id, topic.category_id, 0, delta).await?;
+    CategoryService::adjust_counters_in_tx(
+        txn,
+        crate::services::storage_scope(tenant_id)?,
+        topic.category_id,
+        0,
+        delta,
+    )
+    .await?;
     // One statistics write: its guard recalculates every counter. Separate
     // solution/reply decrements would recalculate reply_count twice and reject
     // the second decrement when the author's last public reply was the solution.

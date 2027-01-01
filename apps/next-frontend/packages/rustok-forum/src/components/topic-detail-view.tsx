@@ -167,7 +167,7 @@ function TopicDetailContent({
     let cancelled = false;
     setRelatedPage(null);
     void fetchStorefrontTopics({
-      tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+      tenantSlug: tenantSlug ?? undefined,
       token: token || undefined, locale, categoryId: confirmedTopic.categoryId,
     }).then(({ items }) => {
       if (!cancelled && relatedKeyRef.current === relatedKey) setRelatedPage({ key: relatedKey, items });
@@ -191,7 +191,7 @@ function TopicDetailContent({
     }));
     try {
       const applied = await changeForumTopicSolution({
-        tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+        tenantSlug: tenantSlug ?? undefined,
         token, topicId, replyId, clear,
       });
       if (!isCurrent()) return;
@@ -223,7 +223,6 @@ function TopicDetailContent({
     setContentError(null);
     try {
       const options = {
-        tenantId: tenantId ?? undefined,
         tenantSlug: tenantSlug ?? undefined,
         token: token || undefined,
         topicId,
@@ -284,7 +283,7 @@ function TopicDetailContent({
     const request = ++categoryRequest.current;
     try {
       const page = await fetchAllStorefrontCategories({
-        tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+        tenantSlug: tenantSlug ?? undefined,
         token: token || undefined, locale,
       });
       if (request !== categoryRequest.current || categoryKeyRef.current !== categoryKey) return;
@@ -317,7 +316,7 @@ function TopicDetailContent({
           setContentError(forum('errorLoad'));
         } : undefined,
         loadPage: (after) => fetchStorefrontReplies({
-          tenantId: tenantId ?? undefined, tenantSlug: tenantSlug ?? undefined,
+          tenantSlug: tenantSlug ?? undefined,
           token: token || undefined, topicId, locale, after,
         }),
       });
@@ -387,7 +386,6 @@ function TopicDetailContent({
     readAttemptRef.current = attempt;
     try {
       await markForumTopicRead({
-        tenantId: tenantId ?? undefined,
         tenantSlug: tenantSlug ?? undefined,
         token,
         topicId: topic.id,
@@ -491,7 +489,6 @@ function TopicDetailContent({
   const canReply = canReplyToTopic(topic);
   const replyComposer = (
     <Composer
-      tenantId={tenantId ?? undefined}
       tenantSlug={tenantSlug ?? undefined}
       locale={locale}
       categories={categories}
@@ -639,8 +636,7 @@ function TopicDetailContent({
         </div>
         <SavedForumQuotes
           key={JSON.stringify([contentKey, topic.quoteRevisionId, topic.effectiveLocale])}
-          references={topic.savedQuotes}
-          tenantId={tenantId} tenantSlug={tenantSlug} ready={auth !== null} token={token}
+          references={topic.savedQuotes} tenantSlug={tenantSlug} ready={auth !== null} token={token}
         />
 
         <div className="mt-6 flex items-center justify-between border-t border-border/60 pt-4">
@@ -734,8 +730,7 @@ function TopicDetailContent({
               </div>
               <SavedForumQuotes
                 key={JSON.stringify([contentKey, reply.id, reply.quoteRevisionId, reply.effectiveLocale])}
-                references={reply.savedQuotes}
-                tenantId={tenantId} tenantSlug={tenantSlug} ready={auth !== null} token={token}
+                references={reply.savedQuotes} tenantSlug={tenantSlug} ready={auth !== null} token={token}
               />
 
               {(canReply || (canManageSolution && reply.status === 'approved')) && (
@@ -855,7 +850,7 @@ function TopicDetailContent({
         {/* Move the one route-owned composer, not its state or submission path. */}
         {slots.composer ? createPortal(<div lang={locale}>{replyComposer}</div>, slots.composer) : replyComposer}
         {relatedBlock && (slots.relatedTopics ? createPortal(<div lang={locale}>{relatedBlock}</div>, slots.relatedTopics) : relatedBlock)}
-        <QuoteTooltip key={JSON.stringify([topic.id, locale])} tenantId={tenantId ?? undefined} tenantSlug={tenantSlug ?? undefined}
+        <QuoteTooltip key={JSON.stringify([topic.id, locale])} tenantSlug={tenantSlug ?? undefined}
           replyTopic={canReply ? { id: topic.id, title: topic.title } : null} />
       </div>
     </MemberCardProvider>

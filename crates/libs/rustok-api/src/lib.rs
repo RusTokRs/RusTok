@@ -105,11 +105,12 @@ pub use event_delivery::{
     EventDeliveryUpdateOutcome, OutboxTenantDiagnostics, OutboxTenantDiagnosticsSnapshot,
     SharedEventDeliveryControl, SharedOutboxTenantDiagnostics,
 };
+pub use locale::{ChannelPublicationScope, SiteLocaleAdmission};
 pub use locale::{
     LocalePolicy, LocalePolicyEntry, LocalePolicyPort, LocaleTypeError, PLATFORM_FALLBACK_LOCALE,
-    RuntimeLocale, StoredLocale, StorefrontLanguages, TenantLocale, UNKNOWN_PROVENANCE_LOCALE,
-    build_locale_candidates, extract_locale_tag_from_header, is_valid_locale_tag,
-    locale_primary_language, locale_tags_match, normalize_locale_tag, push_locale_candidate,
+    RuntimeLocale, StoredLocale, TenantLocale, UNKNOWN_PROVENANCE_LOCALE, build_locale_candidates,
+    extract_locale_tag_from_header, is_valid_locale_tag, locale_primary_language,
+    locale_tags_match, normalize_locale_tag, push_locale_candidate,
 };
 pub use module_composition::{ModuleCompositionSnapshotView, StaticInstalledModuleView};
 pub use module_lifecycle::{
@@ -156,8 +157,8 @@ pub use ports::{
 };
 #[cfg(feature = "server")]
 pub use request::{
-    RequestTraceParent, ResolvedRequestLocale, SiteLocaleAdmission, extract_correlation_id,
-    extract_traceparent, is_valid_correlation_id, resolve_request_locale,
+    RequestTraceParent, ResolvedRequestLocale, extract_correlation_id, extract_traceparent,
+    is_valid_correlation_id, resolve_request_locale,
 };
 pub use richtext::{
     RichTextDocument, RichTextMark, RichTextNode, RichTextProfileId, RichTextProfileIdError,

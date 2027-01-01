@@ -226,7 +226,7 @@ async fn inherited_authenticated_floor_guards_topic_and_reply_owner_reads() {
 
     ForumCategoryVisibilityPolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             restricted_parent,
             admin,
             SetForumCategoryVisibilityPolicyInput {

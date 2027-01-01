@@ -140,6 +140,7 @@ impl PageService {
         let txn = self.db.begin().await?;
         let landing = PageBuilderArtifactService::new(self.db.clone())
             .with_cache(cache)
+            .with_publication_locales(self.publication_locales.as_ref())
             .load_public_bound_artifact_in_tx(
                 &txn,
                 tenant_id,
@@ -314,6 +315,7 @@ impl PageService {
         let default_locale = normalize_locale(default_locale)?;
         PageBuilderArtifactService::new(self.db.clone())
             .with_cache(cache)
+            .with_publication_locales(self.publication_locales.as_ref())
             .load_public_bound_artifact_with_fallback(
                 tenant_id,
                 page_id,
@@ -334,6 +336,12 @@ impl PageService {
         legacy_module_slug: &str,
         legacy_setting: &str,
     ) -> PagesResult<Option<(Uuid, bool)>> {
+        if let Some(policy) = &self.publication_locales {
+            policy.verify_assignment(tenant_id, channel)?;
+            if !policy.admits(locale) {
+                return Ok(None);
+            }
+        }
         let unavailable = || PagesError::validation("Channel homepage assignments are unavailable");
         let owner = self.homepage_channel.as_ref().ok_or_else(unavailable)?;
         let context = PortContext::new(

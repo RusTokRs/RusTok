@@ -102,7 +102,6 @@ impl StagedCheckoutFixture {
         );
         let plan = CheckoutPlanBuilder::new(
             self.db.clone(),
-            rustok_test_host::storefront_languages(self.db.clone()),
             rustok_region::in_process_region_read_port(self.db.clone()),
             self.inventory.availability_port(),
             self.product.clone(),
@@ -121,7 +120,7 @@ impl StagedCheckoutFixture {
                 self.events.clone(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
             rustok_order::in_process_checkout_order_projection_read_port(
@@ -129,7 +128,7 @@ impl StagedCheckoutFixture {
                 self.events.clone(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
             rustok_order::in_process_checkout_order_lifecycle_binding(
@@ -137,7 +136,7 @@ impl StagedCheckoutFixture {
                 self.events.clone(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             ),
             self.payment_execution.clone(),
@@ -172,7 +171,7 @@ impl StagedCheckoutFixture {
                 self.events.clone(),
                 Some(rustok_order::OrderServiceRuntime::new(
                     None,
-                    Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                    Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
                 )),
             )),
             Some(rustok_payment::in_process_checkout_payment_compensation_port(self.db.clone())),

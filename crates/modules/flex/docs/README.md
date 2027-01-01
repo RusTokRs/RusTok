@@ -83,12 +83,19 @@ The current architecture is divided into three layers:
 - `crates/modules/flex` stores transport-agnostic orchestration, registry, field-definition row-to-core/view-source/command conversion mapping, persisted JSON shape helpers, attached field-definition lifecycle guardrails/events/cache invalidation taxonomy, standalone contracts, standalone fields_config/schema/key-derivation/row-view/entry validation/split/merge helpers, attached/standalone GraphQL roots/runtime/DTO and REST contract DTO/command mapping;
 - `apps/server` holds the adapter/wiring layer: SeaORM, REST handler, cache/bootstrap and schema runtime registration. Owner roots come in via manifest codegen; concrete `FlexStandaloneSeaOrmService`, `FieldDefRegistry`, DB handle and cache adapter are created/passed only in the composition root through `FlexGraphqlRuntime`.
 
-Standalone schema and entry list/find/create/update consume the selected
-Tenant locale-policy transaction port on their existing read snapshot or
-admitted write transaction. A missing, foreign, malformed or timed-out
-provider cannot authorize localized effects. Exact authoring uses the
-enabled Tenant default from that projection; it does not seed data from
-a display fallback. See the [selected locale transaction checkpoint](implementation-plan.md#selected-standalone-tenant-locale-transaction-2027-01-01).
+Under the [Channel language ADR](../../../../DECISIONS/2027-01-01-channel-owned-language-policy.md), Flex authoring consumes the exact selected operation locale rather than Tenant language authority. Mounted attached authoring now follows that decision; standalone operations still require cutover.
+
+Standalone schema and entry list/find/create/update receive a canonical
+`RuntimeLocale` from the operation. REST accepts the optional `locale` query
+parameter; GraphQL accepts an optional `locale` argument on each of these
+eight operations. Explicit locale selects exact authoring, independent of
+Tenant or Channel publication policy. Omission uses the admitted host
+presentation preference or the neutral seed; invalid explicit language
+fails before owner work. Read fallback is separate from exact localized
+patches. Serving writes still hold the original physical namespace and
+Modules fences, and detached writes hold the active physical namespace.
+All-locales deletion remains language-independent. See the
+[independent standalone locale checkpoint](implementation-plan.md#independent-standalone-operation-locale-2027-01-01).
 
 Attached mode is considered a working production contract. Standalone mode already has live GraphQL and REST API surfaces in `apps/server`; rollout/governance policy for this surface is now also fixed, and only the full integration verification remains open.
 
@@ -108,13 +115,15 @@ The renderer generates the owner transactional operations and tests, not
 another Flex engine. A namespaced donor is declared by the selected module
 hook, and the host binds the registered definition service and selected
 value/admission ports. The admission obtains the Tenant parent and Modules
-policy fence before the selected Tenant locale projection, then Flex schema
-and owner row locks. No switch means no Flex dependency or registration.
-Mounted attached updates for User, Order, Topic, Category, Accounting and
-embedded Product reuse the same selected Tenant exact-language proof in
-their admitted native transaction. Disabling a language blocks new
-authoring, not retained data or all-locales lifecycle cleanup. The separate
-ordinary donor and remote language acceptance cases remain open.
+policy fence before Flex schema and owner row locks; exact canonical runtime
+locale is validated without a Tenant language lookup. No switch means no Flex
+dependency or registration. Mounted attached updates for User, Order, Topic,
+Category, Accounting and embedded Product validate the explicit independent
+authoring locale without requiring a publication grant. The same transaction
+retains donor/owner authorization, scope, schema and lifecycle fences, and
+all-locales cleanup remains language-independent. Channel activation governs
+publication, not owner-local translation inventory. Ordinary donor-specific
+authoring, standalone operations and remote-provider acceptance remain open.
 
 
 **Known limitations / pending implementation:** generic values GraphQL,

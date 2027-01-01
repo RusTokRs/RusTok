@@ -30,17 +30,17 @@ impl Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-const STOREFRONT_FORUM_CATEGORY_TREE_QUERY: &str = "query StorefrontForumCategoryTree($tenantId: UUID, $locale: String) { forumStorefrontCategoryTree(tenantId: $tenantId, locale: $locale) { totalNodes roots { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount } } } } } } } } } } } } } } } } } } }";
-const STOREFRONT_FORUM_AUDIENCE_TOPICS_QUERY: &str = "query StorefrontForumAudienceTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $perPage: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID) { forumStorefrontAudienceTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) { nextCursor items { id coverUrl effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore tagTerms { id name } } } }";
-const STOREFRONT_FORUM_UNREAD_TOPICS_QUERY: &str = "query StorefrontForumUnreadTopics($tenantId: UUID, $categoryId: UUID, $locale: String, $after: String, $limit: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID, $unreadOnly: Boolean!) { forumStorefrontUnreadTopics(tenantId: $tenantId, categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: $unreadOnly, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) { nextCursor items { id coverUrl effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread solutionReplyId tagTerms { id name } } } }";
-const STOREFRONT_FORUM_TOPIC_QUERY: &str = "query StorefrontForumTopic($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug body { document html } bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt canManageCover coverUrl } }";
-const STOREFRONT_FORUM_REPLIES_QUERY: &str = "query StorefrontForumReplies($tenantId: UUID, $topicId: UUID!, $locale: String, $after: String, $perPage: Int) { forumStorefrontReplies(tenantId: $tenantId, topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId content { document html } contentPlainText status parentReplyId isSolution createdAt updatedAt } } }";
+const STOREFRONT_FORUM_CATEGORY_TREE_QUERY: &str = "query StorefrontForumCategoryTree($locale: String) { forumStorefrontCategoryTree(locale: $locale) { totalNodes roots { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount children { id parentId effectiveLocale name slug description icon color imageUrl coverUrl topicCount replyCount } } } } } } } } } } } } } } } } } } }";
+const STOREFRONT_FORUM_AUDIENCE_TOPICS_QUERY: &str = "query StorefrontForumAudienceTopics($categoryId: UUID, $locale: String, $after: String, $perPage: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID) { forumStorefrontAudienceTopics(categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) { nextCursor items { id coverUrl effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt solutionReplyId voteScore tagTerms { id name } } } }";
+const STOREFRONT_FORUM_UNREAD_TOPICS_QUERY: &str = "query StorefrontForumUnreadTopics($categoryId: UUID, $locale: String, $after: String, $limit: Int, $search: String, $order: ForumTopicListOrder, $solvedOnly: Boolean!, $tagId: UUID, $unreadOnly: Boolean!) { forumStorefrontUnreadTopics(categoryId: $categoryId, locale: $locale, after: $after, limit: $limit, unreadOnly: $unreadOnly, search: $search, order: $order, solvedOnly: $solvedOnly, tagId: $tagId) { nextCursor items { id coverUrl effectiveLocale categoryId authorId title slug status isPinned isLocked replyCount createdAt readStateExplicit lastReadPosition lastReadRevision unreadCount hasUnreadTopicRevision isUnread solutionReplyId tagTerms { id name } } } }";
+const STOREFRONT_FORUM_TOPIC_QUERY: &str = "query StorefrontForumTopic($id: UUID!, $locale: String) { forumStorefrontAudienceTopic(id: $id, locale: $locale) { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug body { document html } bodyPlainText status tagTerms { id name } isPinned isLocked replyCount solutionReplyId canManageSolution createdAt updatedAt canManageCover coverUrl } }";
+const STOREFRONT_FORUM_REPLIES_QUERY: &str = "query StorefrontForumReplies($topicId: UUID!, $locale: String, $after: String, $perPage: Int) { forumStorefrontReplies(topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId content { document html } contentPlainText status parentReplyId isSolution createdAt updatedAt } } }";
 const STOREFRONT_FORUM_MEMBER_CARDS_QUERY: &str = "query StorefrontForumMemberCards($userIds: [UUID!]!, $locale: String) { forumMemberCards(userIds: $userIds, locale: $locale) { userId avatarUrl profile { userId handle displayName tags avatarMediaId preferredLocale } forumStats { topicCount replyCount solutionCount } } }";
 const MARK_FORUM_SOLUTION: &str = "mutation StorefrontAcceptForumAnswer($topicId: UUID!, $replyId: UUID!) { applied: markForumTopicSolution(topicId: $topicId, replyId: $replyId) }";
 const CLEAR_FORUM_SOLUTION: &str = "mutation StorefrontRemoveForumAnswer($topicId: UUID!, $replyId: UUID!) { applied: clearForumTopicSolution(topicId: $topicId, expectedReplyId: $replyId) }";
-const MARK_STOREFRONT_FORUM_TOPIC_READ_MUTATION: &str = "mutation MarkStorefrontForumTopicRead($tenantId: UUID, $topicId: UUID!, $locale: String) { markForumStorefrontTopicRead(tenantId: $tenantId, topicId: $topicId, locale: $locale) { topicId } }";
-const MARK_STOREFRONT_FORUM_CATEGORY_READ_MUTATION: &str = "mutation MarkStorefrontForumCategoryRead($tenantId: UUID, $categoryId: UUID!, $input: MarkForumTopicsReadBatchGraphqlInput, $locale: String) { markForumStorefrontCategoryRead(tenantId: $tenantId, categoryId: $categoryId, input: $input, locale: $locale) { processed nextCursor hasMore snapshotAt } }";
-const MARK_ALL_STOREFRONT_FORUM_TOPICS_READ_MUTATION: &str = "mutation MarkAllStorefrontForumTopicsRead($tenantId: UUID, $input: MarkForumTopicsReadBatchGraphqlInput, $locale: String) { markAllForumStorefrontTopicsRead(tenantId: $tenantId, input: $input, locale: $locale) { processed nextCursor hasMore snapshotAt } }";
+const MARK_STOREFRONT_FORUM_TOPIC_READ_MUTATION: &str = "mutation MarkStorefrontForumTopicRead($topicId: UUID!, $locale: String) { markForumStorefrontTopicRead(topicId: $topicId, locale: $locale) { topicId } }";
+const MARK_STOREFRONT_FORUM_CATEGORY_READ_MUTATION: &str = "mutation MarkStorefrontForumCategoryRead($categoryId: UUID!, $input: MarkForumTopicsReadBatchGraphqlInput, $locale: String) { markForumStorefrontCategoryRead(categoryId: $categoryId, input: $input, locale: $locale) { processed nextCursor hasMore snapshotAt } }";
+const MARK_ALL_STOREFRONT_FORUM_TOPICS_READ_MUTATION: &str = "mutation MarkAllStorefrontForumTopicsRead($input: MarkForumTopicsReadBatchGraphqlInput, $locale: String) { markAllForumStorefrontTopicsRead(input: $input, locale: $locale) { processed nextCursor hasMore snapshotAt } }";
 
 #[derive(Debug, Deserialize)]
 struct StorefrontForumCategoryTreeResponse {
@@ -132,8 +132,6 @@ struct MarkAllStorefrontForumTopicsReadResponse {
 
 #[derive(Debug, Serialize)]
 struct CategoryTreeVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     locale: Option<String>,
 }
 
@@ -145,8 +143,7 @@ struct TopicsVariables {
     order: crate::model::ForumTopicFeedOrder,
     #[serde(rename = "solvedOnly")]
     solved_only: bool,
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
+
     #[serde(rename = "categoryId")]
     category_id: Option<String>,
     locale: Option<String>,
@@ -160,8 +157,7 @@ struct TopicsVariables {
 struct UnreadTopicsVariables {
     #[serde(flatten)]
     selection: crate::model::ForumTopicSelection,
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
+
     #[serde(rename = "categoryId")]
     category_id: Option<String>,
     locale: Option<String>,
@@ -172,16 +168,12 @@ struct UnreadTopicsVariables {
 
 #[derive(Debug, Serialize)]
 struct TopicVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     id: String,
     locale: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 struct RepliesVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     #[serde(rename = "topicId")]
     topic_id: String,
     locale: Option<String>,
@@ -200,8 +192,6 @@ struct MemberCardsVariables {
 
 #[derive(Debug, Serialize)]
 struct MarkTopicReadVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     #[serde(rename = "topicId")]
     topic_id: String,
     locale: Option<String>,
@@ -215,8 +205,6 @@ struct BulkReadInput {
 
 #[derive(Debug, Serialize)]
 struct MarkCategoryReadVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     #[serde(rename = "categoryId")]
     category_id: String,
     input: BulkReadInput,
@@ -225,8 +213,6 @@ struct MarkCategoryReadVariables {
 
 #[derive(Debug, Serialize)]
 struct MarkAllReadVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     input: BulkReadInput,
     locale: Option<String>,
 }
@@ -377,7 +363,6 @@ pub async fn fetch_storefront_forum_graphql(
         scope,
         STOREFRONT_FORUM_CATEGORY_TREE_QUERY,
         CategoryTreeVariables {
-            tenant_id: None,
             locale: locale.clone(),
         },
     )
@@ -390,7 +375,6 @@ pub async fn fetch_storefront_forum_graphql(
             scope,
             STOREFRONT_FORUM_TOPIC_QUERY,
             TopicVariables {
-                tenant_id: None,
                 id: topic_id,
                 locale: locale.clone(),
             },
@@ -414,7 +398,6 @@ pub async fn fetch_storefront_forum_graphql(
         STOREFRONT_FORUM_UNREAD_TOPICS_QUERY,
         UnreadTopicsVariables {
             selection: selection.clone(),
-            tenant_id: None,
             category_id: resolved_category_id.clone(),
             locale: locale.clone(),
             after: None,
@@ -433,7 +416,6 @@ pub async fn fetch_storefront_forum_graphql(
                     tag_id: selection.tag_id,
                     order: selection.order,
                     solved_only: selection.solved_only,
-                    tenant_id: None,
                     category_id: resolved_category_id.clone(),
                     locale: locale.clone(),
                     after: None,
@@ -461,7 +443,6 @@ pub async fn fetch_storefront_forum_graphql(
             scope,
             STOREFRONT_FORUM_TOPIC_QUERY,
             TopicVariables {
-                tenant_id: None,
                 id: topic_id,
                 locale: locale.clone(),
             },
@@ -477,7 +458,6 @@ pub async fn fetch_storefront_forum_graphql(
             scope,
             STOREFRONT_FORUM_REPLIES_QUERY,
             RepliesVariables {
-                tenant_id: None,
                 topic_id,
                 locale: locale.clone(),
                 after: None,
@@ -531,7 +511,6 @@ pub async fn fetch_storefront_forum_topic_page_graphql(
             STOREFRONT_FORUM_UNREAD_TOPICS_QUERY,
             UnreadTopicsVariables {
                 selection: selection.clone(),
-                tenant_id: None,
                 category_id: selected_category_id,
                 locale: locale.clone(),
                 after: Some(after),
@@ -549,7 +528,6 @@ pub async fn fetch_storefront_forum_topic_page_graphql(
             tag_id: selection.tag_id,
             order: selection.order,
             solved_only: selection.solved_only,
-            tenant_id: None,
             category_id: selected_category_id,
             locale: locale.clone(),
             after: Some(after),
@@ -571,7 +549,6 @@ pub async fn fetch_storefront_forum_reply_page_graphql(
         scope,
         STOREFRONT_FORUM_REPLIES_QUERY,
         RepliesVariables {
-            tenant_id: None,
             topic_id,
             locale: locale.clone(),
             after: Some(after),
@@ -643,7 +620,6 @@ pub async fn mark_storefront_topic_read_graphql(
         scope,
         MARK_STOREFRONT_FORUM_TOPIC_READ_MUTATION,
         MarkTopicReadVariables {
-            tenant_id: None,
             topic_id: topic_id.clone(),
             locale,
         },
@@ -667,7 +643,6 @@ pub async fn mark_storefront_category_read_graphql(
         None,
         MARK_STOREFRONT_FORUM_CATEGORY_READ_MUTATION,
         MarkCategoryReadVariables {
-            tenant_id: None,
             category_id,
             input: BulkReadInput {
                 cursor,
@@ -689,7 +664,6 @@ pub async fn mark_all_storefront_topics_read_graphql(
         None,
         MARK_ALL_STOREFRONT_FORUM_TOPICS_READ_MUTATION,
         MarkAllReadVariables {
-            tenant_id: None,
             input: BulkReadInput {
                 cursor,
                 limit: graphql_bulk_limit(limit)?,
@@ -841,13 +815,11 @@ pub async fn resolve_storefront_topic_route_graphql(
     Ok(response.forum_storefront_topic_route_decision)
 }
 
-const STOREFRONT_FORUM_QUOTE_CONTENT_QUERY: &str = "query StorefrontForumQuoteContent($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) { forumQuoteContent(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { targetKind targetId revisionId snapshotId locale title content contentHtml contentPlainText } }";
-const STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY: &str = "query StorefrontForumQuoteContentOwner($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) { forumQuoteContentOwner(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { targetKind targetId revisionId snapshotId locale title content contentHtml contentPlainText } }";
+const STOREFRONT_FORUM_QUOTE_CONTENT_QUERY: &str = "query StorefrontForumQuoteContent($targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) { forumQuoteContent(targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { targetKind targetId revisionId snapshotId locale title content contentHtml contentPlainText } }";
+const STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY: &str = "query StorefrontForumQuoteContentOwner($targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) { forumQuoteContentOwner(targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { targetKind targetId revisionId snapshotId locale title content contentHtml contentPlainText } }";
 
 #[derive(Debug, Serialize)]
 struct QuoteContentVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     #[serde(rename = "targetKind")]
     target_kind: StorefrontForumQuoteTargetKind,
     #[serde(rename = "targetId")]
@@ -880,7 +852,6 @@ pub async fn fetch_storefront_quote_content_graphql(
         scope,
         STOREFRONT_FORUM_QUOTE_CONTENT_QUERY,
         QuoteContentVariables {
-            tenant_id: None,
             target_kind,
             target_id,
             revision_id: revision_id.to_string(),
@@ -901,7 +872,6 @@ pub async fn fetch_storefront_quote_content_owner_graphql(
         None,
         STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY,
         QuoteContentVariables {
-            tenant_id: None,
             target_kind,
             target_id,
             revision_id: revision_id.to_string(),
@@ -912,15 +882,13 @@ pub async fn fetch_storefront_quote_content_owner_graphql(
     Ok(response.quote)
 }
 
-const STOREFRONT_FORUM_TOPIC_CURRENT_REVISION_QUERY: &str = "query StorefrontForumTopicCurrentRevision($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontTopicCurrentRevision(tenantId: $tenantId, id: $id, locale: $locale) }";
-const STOREFRONT_FORUM_REPLY_CURRENT_REVISION_QUERY: &str = "query StorefrontForumReplyCurrentRevision($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontReplyCurrentRevision(tenantId: $tenantId, id: $id, locale: $locale) }";
-const REPORT_STOREFRONT_FORUM_TOPIC_MUTATION: &str = "mutation ReportStorefrontForumTopic($tenantId: UUID, $topicId: UUID!, $reasonCode: String!, $locale: String) { reportForumTopic(tenantId: $tenantId, topicId: $topicId, reasonCode: $reasonCode, locale: $locale) }";
-const REPORT_STOREFRONT_FORUM_REPLY_MUTATION: &str = "mutation ReportStorefrontForumReply($tenantId: UUID, $replyId: UUID!, $reasonCode: String!, $locale: String) { reportForumReply(tenantId: $tenantId, replyId: $replyId, reasonCode: $reasonCode, locale: $locale) }";
+const STOREFRONT_FORUM_TOPIC_CURRENT_REVISION_QUERY: &str = "query StorefrontForumTopicCurrentRevision($id: UUID!, $locale: String) { forumStorefrontTopicCurrentRevision(id: $id, locale: $locale) }";
+const STOREFRONT_FORUM_REPLY_CURRENT_REVISION_QUERY: &str = "query StorefrontForumReplyCurrentRevision($id: UUID!, $locale: String) { forumStorefrontReplyCurrentRevision(id: $id, locale: $locale) }";
+const REPORT_STOREFRONT_FORUM_TOPIC_MUTATION: &str = "mutation ReportStorefrontForumTopic($topicId: UUID!, $reasonCode: String!, $locale: String) { reportForumTopic(topicId: $topicId, reasonCode: $reasonCode, locale: $locale) }";
+const REPORT_STOREFRONT_FORUM_REPLY_MUTATION: &str = "mutation ReportStorefrontForumReply($replyId: UUID!, $reasonCode: String!, $locale: String) { reportForumReply(replyId: $replyId, reasonCode: $reasonCode, locale: $locale) }";
 
 #[derive(Debug, Serialize)]
 struct StorefrontForumRevisionVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     id: String,
     locale: Option<String>,
 }
@@ -945,7 +913,6 @@ pub async fn fetch_storefront_topic_current_revision_graphql(
         None,
         STOREFRONT_FORUM_TOPIC_CURRENT_REVISION_QUERY,
         StorefrontForumRevisionVariables {
-            tenant_id: None,
             id: topic_id,
             locale,
         },
@@ -962,7 +929,6 @@ pub async fn fetch_storefront_reply_current_revision_graphql(
         None,
         STOREFRONT_FORUM_REPLY_CURRENT_REVISION_QUERY,
         StorefrontForumRevisionVariables {
-            tenant_id: None,
             id: reply_id,
             locale,
         },
@@ -973,8 +939,6 @@ pub async fn fetch_storefront_reply_current_revision_graphql(
 
 #[derive(Debug, Serialize)]
 struct ReportTopicVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     #[serde(rename = "topicId")]
     topic_id: String,
     #[serde(rename = "reasonCode")]
@@ -984,8 +948,6 @@ struct ReportTopicVariables {
 
 #[derive(Debug, Serialize)]
 struct ReportReplyVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: Option<String>,
     #[serde(rename = "replyId")]
     reply_id: String,
     #[serde(rename = "reasonCode")]
@@ -1015,7 +977,6 @@ pub async fn report_storefront_topic_graphql(
         scope,
         REPORT_STOREFRONT_FORUM_TOPIC_MUTATION,
         ReportTopicVariables {
-            tenant_id: None,
             topic_id,
             reason_code,
             locale,
@@ -1059,7 +1020,6 @@ pub async fn report_storefront_reply_graphql(
         scope,
         REPORT_STOREFRONT_FORUM_REPLY_MUTATION,
         ReportReplyVariables {
-            tenant_id: None,
             reply_id,
             reason_code,
             locale,
@@ -1227,7 +1187,6 @@ mod category_connection_tests {
                     unread_only: true,
                     ..Default::default()
                 },
-                tenant_id: None,
                 category_id: None,
                 locale: Some("en".into()),
                 after: after.clone(),

@@ -238,8 +238,8 @@ pub(crate) async fn load_category_ancestor_ids_with_port<C>(
 where
     C: ConnectionTrait,
 {
-    let categories = forum_category::Entity::find()
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let categories = crate::services::storage_scope(tenant_id)?
+        .rows::<forum_category::Entity>()
         .order_by_asc(forum_category::Column::Id)
         .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
         .all(db)

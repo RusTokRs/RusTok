@@ -64,6 +64,12 @@ drain old inventory readers before persisting versioned checkpoints.
   effective locale. Write commands answer with the caller's read, so the same
   rule applies to their responses. The Leptos admin opens the editor only when
   the field is `true`.
+- Channel-scoped public SEO delivery uses the exact host-selected neutral
+  publication proof, shared with mounted Pages. Metadata, canonical locale
+  and bound alternates cannot escape the enabled language directory; public
+  SEO text/image does not borrow a landing artifact in a different locale.
+  Authoring retains independent translation inventory. Persisted sitemap
+  generation is a separate channel-scoping cutover.
 - SEO target, bulk, and sitemap reads project metadata without loading editor
   documents, drafts, or the site symbol catalog. Bulk and sitemap batches resolve
   metadata in one owner snapshot rather than re-reading each page. The fallback
@@ -107,12 +113,15 @@ drain old inventory readers before persisting versioned checkpoints.
   not an absent settings record. The admitted Web workspace reads global
   Channel URL defaults via the same selected contract. Neither path reads
   Tenant runtime storage.
-- Homepage workspace language admission reads the host-selected general
-  `rustok_api::LocalePolicyPort` with a bounded deadline. The host validates
-  project identity. Pages validates revision, unique languages and default.
-  Public section routes keep the request locale admission. The admitted
-  homepage page-options query also resolves the exact active Channel via its
-  public port before querying Pages publication rows.
+- Homepage workspace language admission reads the exact selected Channel
+  `SharedChannelLocalePolicyPort` with a bounded deadline. The Pages
+  operator verifies project and Channel ID, the active state, and revisioned
+  locale policy; the page-options query also verifies the matching slug.
+  Fresh assignment and Web routing forward the exact observed locale
+  revision and directory. The Channel owner revalidates them under its
+  profile CAS lock before mutation. Completed receipts preserve the exact
+  original result even if the language policy changed. Public section routes
+  retain request locale admission.
 - Pages checks current publication and channel visibility and resolves a
   locale binding before using the versioned artifact cache. GraphQL, REST and
   the native storefront share the immutable artifact entry. The native list
@@ -315,3 +324,8 @@ The SQLite read now resolves both native and text-backed tenant UUIDs; an
 explicit Builder disable remains visible regardless of the stored UUID format.
 Duplicate overrides for the same logical tenant/module fail instead of using
 defaults.
+
+Mounted public Pages readers use the host-admitted exact Channel publication
+language snapshot for metadata, list pagination, routes and immutable
+landing bindings. Disabled locales cannot enter the delivery fallback chain
+or be recovered from cached HTML. See [public delivery language selection](implementation-plan.md#channel-owned-public-delivery-language-selection-2027-01-01).

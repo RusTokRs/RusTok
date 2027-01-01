@@ -90,8 +90,10 @@ Topic route reads use the same binding for aliases, merge edges and deletion
 disclosure generations. Category route reads bind Taxonomy lookup and Forum
 lifecycle admission to the same storage scope. Category create and update
 use the binding for Forum writes, Taxonomy aliases and the saved response.
-Category archive, delete and restore use it for subtree lifecycle and projection
-invalidation. Remaining Forum aggregates still use explicit scope.
+Category membership, placement, lifecycle and topic policy use the binding
+across reads and writes. The public Forum GraphQL schema derives the binding
+from host admission. Topic, Reply and richer audience owners still carry
+explicit scope internally.
 The inventory below records the earlier snapshot after Newsletter.
 
 The [Tenant isolation inventory](#tenant-isolation-inventory) records the

@@ -158,6 +158,14 @@ pub(super) fn resolve_translation_record<'a>(
         ],
         true,
     );
+    resolve_translation_candidates(translations, requested, candidates)
+}
+
+pub(super) fn resolve_translation_candidates<'a>(
+    translations: &'a [page_translation::Model],
+    requested: &str,
+    candidates: Vec<String>,
+) -> ResolvedTranslationRecord<'a> {
     for candidate in candidates {
         if let Some(translation) = translations
             .iter()

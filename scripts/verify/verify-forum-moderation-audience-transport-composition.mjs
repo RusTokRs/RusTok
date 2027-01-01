@@ -162,7 +162,7 @@ for (const [name, source, ownerCall] of [
   for (const marker of [
     "require_module_enabled(ctx, MODULE_SLUG).await?",
     ".data::<AuthContext>()",
-    "resolve_tenant_scope(tenant, tenant_id)?",
+    "rustok_api::StorageScope::graphql(ctx, None)?",
     "moderation_audience_port_context(",
     "ForumModerationTransport::Graphql",
     "ctx.data_opt::<rustok_api::RequestContext>()",

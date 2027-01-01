@@ -8,8 +8,6 @@ use crate::model::{PageDetail, PageList, PageListItem, PageTranslation, Publishe
 
 #[cfg(feature = "ssr")]
 const MODULE_SLUG: &str = "pages";
-#[cfg(feature = "ssr")]
-use rustok_api::PLATFORM_FALLBACK_LOCALE;
 
 /// Resolve the assigned homepage inside a real storefront document request.
 #[cfg(feature = "ssr")]
@@ -288,15 +286,25 @@ async fn admitted_storefront_pages_scope(
                 && selected.target_type.as_deref() == Some("web_domain")
         })
         .and_then(|selected| selected.target_value);
-    let locale = rustok_api::normalize_locale_tag(locale).ok_or(())?;
-    let default_locale = normalize_tenant_fallback_locale(&tenant.default_locale);
+    let proof = leptos_axum::extract::<rustok_pages::PageChannelLanguageProof>()
+        .await
+        .map_err(|_| ())?;
+    let locales = rustok_pages::PagePublicationLocales::from_request(
+        tenant.id,
+        Some(&request),
+        None,
+        proof.0.as_ref(),
+        Some(locale),
+    )
+    .map_err(|_| ())?;
     let events = host.shared_get::<TransactionalEventBus>().ok_or(())?;
     Ok(Some(TrustedStorefrontPagesScope {
         service: rustok_pages::PageService::new(host.db_clone(), events)
-            .with_homepage_channel_host(Some(&host)),
+            .with_homepage_channel_host(Some(&host))
+            .with_publication_locales(&locales),
         tenant,
-        locale,
-        default_locale,
+        locale: locales.requested().to_owned(),
+        default_locale: locales.default_locale().to_owned(),
         channel: request.channel_id.zip(channel).map(|(id, slug)| {
             rustok_pages::ChannelHomepageSelection {
                 id,
@@ -362,10 +370,7 @@ async fn storefront_pages_native(
         {
             return Err(ServerFnError::new("Invalid Pages request scope"));
         }
-        let (tenant_id, fallback_locale) = (
-            tenant_context.id,
-            normalize_tenant_fallback_locale(&tenant_context.default_locale),
-        );
+        let tenant_id = tenant_context.id;
 
         if !rustok_pages::pages_module_available_from_host(&runtime_ctx, tenant_id)
             .await
@@ -400,13 +405,19 @@ async fn storefront_pages_native(
             )));
         }
 
-        let requested_locale = locale
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
-            .or_else(|| request_context.as_ref().map(|ctx| ctx.locale.clone()))
-            .unwrap_or_else(|| fallback_locale.clone());
+        let proof = leptos_axum::extract::<rustok_pages::PageChannelLanguageProof>()
+            .await
+            .map_err(|_| ServerFnError::new("Pages publication language unavailable"))?;
+        let locales = rustok_pages::PagePublicationLocales::from_request(
+            tenant_id,
+            request_context.as_ref(),
+            channel_context.as_ref(),
+            proof.0.as_ref(),
+            locale.as_deref(),
+        )
+        .map_err(ServerFnError::new)?;
+        let requested_locale = locales.requested().to_owned();
+        let fallback_locale = locales.default_locale().to_owned();
         let public_channel_slug = match request_context.as_ref() {
             Some(ctx) if ctx.channel_id.is_some() => {
                 normalize_channel_slug(ctx.channel_slug.as_deref())
@@ -416,7 +427,8 @@ async fn storefront_pages_native(
                 .and_then(|channel| normalize_channel_slug(Some(&channel.slug))),
         };
 
-        let service = PageService::new(runtime_ctx.db_clone(), event_bus);
+        let service =
+            PageService::new(runtime_ctx.db_clone(), event_bus).with_publication_locales(&locales);
 
         let selected_page = service
             .get_public_by_slug_with_locale_fallback(
@@ -440,6 +452,7 @@ async fn storefront_pages_native(
                     .as_deref()
                     .unwrap_or(requested_locale.as_str());
                 let landing = PageBuilderArtifactService::new(runtime_ctx.db_clone())
+                    .with_publication_locales(Some(&locales))
                     .with_cache(runtime_ctx.shared_get::<PagesCacheReadRuntime>())
                     .load_public_bound_artifact_with_fallback(
                         tenant_id,
@@ -501,16 +514,6 @@ async fn storefront_pages_native(
     }
 }
 
-#[cfg(feature = "ssr")]
-fn normalize_tenant_fallback_locale(value: &str) -> String {
-    let value = value.trim();
-    if value.is_empty() {
-        PLATFORM_FALLBACK_LOCALE.to_string()
-    } else {
-        value.to_string()
-    }
-}
-
 /// Projects the published landing artifact for the storefront: the stored body markup and
 /// stylesheet, as they are. The artifact owner has already verified both against the artifact
 /// hash, so nothing is re-derived from the full document here.
@@ -545,7 +548,7 @@ fn map_page_list_item(page: rustok_pages::PageListItem) -> PageListItem {
 
 #[cfg(all(test, feature = "ssr"))]
 mod tests {
-    use super::{normalize_tenant_fallback_locale, published_landing};
+    use super::published_landing;
 
     #[test]
     fn published_landing_is_the_stored_body_markup_and_stylesheet() {
@@ -583,14 +586,5 @@ mod tests {
             content_hash: "hash".to_string(),
         };
         assert_eq!(published_landing(artifact).html, "");
-    }
-
-    #[test]
-    fn tenant_fallback_locale_uses_platform_only_when_owner_value_is_blank() {
-        assert_eq!(normalize_tenant_fallback_locale(" ru "), "ru");
-        assert_eq!(
-            normalize_tenant_fallback_locale("   "),
-            super::PLATFORM_FALLBACK_LOCALE
-        );
     }
 }

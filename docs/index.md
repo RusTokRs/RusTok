@@ -55,6 +55,7 @@ Component-local documents live in `apps/*/docs/`, `crates/{libs,modules,ui,utils
 - [ADR: Fly save-attempt correlation and peer-write fencing](../DECISIONS/2026-11-24-fly-save-attempt-correlation-and-peer-write-fencing.md) — UUID-backed save response correlation, editor-scoped cross-tab fencing, and the boundary between draft save and release gating.
 - [ADR: Pages document save receipts and owner-bound draft provenance](../DECISIONS/2026-11-23-page-document-save-receipts.md) — durable document receipts, exact tenant/user draft ownership, and fail-closed treatment of unattributed legacy sessions.
 - [ADR: Page Builder server preview delivery](../DECISIONS/2026-11-12-page-builder-server-preview-delivery.md) — standalone preview rechecks current page-source authorization before loading a draft session.
+- [ADR: Channel-owned language policy and transparent tenancy](../DECISIONS/2027-01-01-channel-owned-language-policy.md) — independent Channel language sets and defaults, neutral application locale context, preserved project isolation.
 - [Platform Overview](./architecture/overview.md)
 - [Architecture Principles](./architecture/principles.md)
 - [API and Surface Contracts](./architecture/api.md)

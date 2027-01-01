@@ -8,57 +8,24 @@ use flex_ports::{
 };
 use rustok_api::{PortContext, PortError};
 use rustok_core::ModuleRegistry;
-use rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 
 struct RegisteredDonorAdmission {
     db: DatabaseConnection,
     registry: ModuleRegistry,
     donors: FlexDonorRegistry,
-    locales: Option<SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>>,
 }
 
 pub(super) fn shared(
     db: DatabaseConnection,
     registry: ModuleRegistry,
     donors: FlexDonorRegistry,
-    locales: Option<SharedTenantLocalePolicyTransactionPort<DatabaseTransaction>>,
 ) -> SharedFlexGenericDonorAdmissionPort<DatabaseTransaction> {
     Arc::new(RegisteredDonorAdmission {
         db,
         registry,
         donors,
-        locales,
     })
-}
-
-/// Verify an enabled exact authoring language on the already admitted
-/// transaction. Both historical and registered native donors use this call;
-/// withdrawal or a failed provider never reconstructs Tenant.
-pub(super) async fn admit_exact_locale_on(
-    provider: Option<
-        &dyn rustok_tenant_ports::TenantLocalePolicyTransactionPort<DatabaseTransaction>,
-    >,
-    tx: &DatabaseTransaction,
-    tenant_id: uuid::Uuid,
-    locale: &str,
-) -> Result<rustok_api::TenantLocale, PortError> {
-    flex_ports::validate_exact_attached_locale(locale)?;
-    let selected = provider.ok_or_else(|| {
-        PortError::unavailable(
-            "flex.donor_locale_unavailable",
-            "Tenant locale authority unavailable",
-        )
-    })?;
-    tokio::time::timeout(Duration::from_secs(5), selected.read_on(tx, tenant_id))
-        .await
-        .map_err(|_| {
-            PortError::timeout(
-                "flex.donor_locale_timeout",
-                "Tenant locale authority timed out",
-            )
-        })??
-        .authoring_fallback_for(tenant_id, locale)
 }
 
 #[async_trait]
@@ -86,8 +53,9 @@ impl FlexGenericDonorAdmissionPort<DatabaseTransaction> for RegisteredDonorAdmis
             })?;
         let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
         tokio::time::timeout(budget, async {
-            // The shared parent fence excludes a concurrent write of the
-            // Tenant language policy, not just a check against a cached locale.
+            // Independent attached translations need exact locale syntax,
+            // donor authority, and the existing parent/Modules fence, not
+            // a publication policy from an unrelated language owner.
             let tx = super::effective_module_policy::begin_governed_flex_write(
                 &self.db,
                 &self.registry,
@@ -103,19 +71,14 @@ impl FlexGenericDonorAdmissionPort<DatabaseTransaction> for RegisteredDonorAdmis
                     "Donor admission unavailable",
                 )
             })?;
-            let fallback = admit_exact_locale_on(
-                self.locales.as_deref(),
-                &tx,
-                scope.tenant_id,
-                &context.locale,
-            )
-            .await?;
             Ok(FlexGenericDonorTransaction {
                 transaction: tx,
                 tenant_id: scope.tenant_id,
                 donor: scope.donor.clone(),
+                // Generic snapshots may display the neutral platform fallback;
+                // owner writes still use only the exact authored locale.
+                fallback_locale: rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned(),
                 locale: context.locale,
-                fallback_locale: fallback.as_str().to_owned(),
             })
         })
         .await
@@ -139,12 +102,7 @@ mod tests {
         donors
             .register("notes", "notes.note", rustok_api::Resource::Posts)
             .unwrap();
-        let provider = shared(
-            db,
-            ModuleRegistry::new(),
-            donors,
-            Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
-        );
+        let provider = shared(db, ModuleRegistry::new(), donors);
         let tenant = uuid::Uuid::new_v4();
         let context = PortContext::new(
             tenant.to_string(),

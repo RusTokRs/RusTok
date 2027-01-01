@@ -623,6 +623,7 @@ mod tests {
                     "restrictionReason": "Ready"
                 },
                 "ownerBinding": {
+                    "revision": 1,
                     "owner": "user:owner",
                     "boundBy": "user:operator",
                     "boundAt": "2026-09-08T00:00:00Z",
@@ -660,6 +661,7 @@ mod tests {
 
         let encoded = serde_json::to_value(module).expect("marketplace module serializes");
         assert_eq!(encoded["latestVersion"], "1.2.3");
+        assert_eq!(encoded["registryLifecycle"]["ownerBinding"]["revision"], 1);
         assert_eq!(encoded["settingsSchema"][0]["type"], "string");
         assert_eq!(
             encoded["registryLifecycle"]["ownerBinding"]["owner"],

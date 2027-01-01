@@ -562,8 +562,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                                     view! {
                                         <div class="space-y-4">
                                             {if is_landing_workspace {
-                                                view! { <ChannelCatalogTable rows=catalog_rows tenant_locales=bootstrap.tenant_locales.clone()
-                                                    tenant_default_locale=bootstrap.tenant_default_locale.clone()
+                                                view! { <ChannelCatalogTable rows=catalog_rows
                                                     token=token.get() tenant=tenant.get() mutation_gate=mutation_gate
                                                     set_feedback=set_feedback set_error=set_error /> }.into_any()
                                             } else { ().into_any() }}
@@ -965,8 +964,6 @@ fn resolution_outcome_badge_class(outcome: &ChannelResolutionOutcome) -> &'stati
 #[component]
 fn ChannelCatalogTable(
     rows: Vec<crate::model::ChannelDetail>,
-    tenant_locales: Vec<String>,
-    tenant_default_locale: String,
     token: Option<String>,
     tenant: Option<String>,
     mutation_gate: MutationGate,
@@ -1006,8 +1003,6 @@ fn ChannelCatalogTable(
     ];
     let aria = label("channel.title", "Channels");
     let locale = StoredValue::new(locale);
-    let languages = StoredValue::new(tenant_locales);
-    let default_locale = StoredValue::new(tenant_default_locale);
     let token = StoredValue::new(token);
     let tenant = StoredValue::new(tenant);
     let writer = StoredValue::new(use_route_query_writer());
@@ -1023,23 +1018,12 @@ fn ChannelCatalogTable(
             "languages" => match configuration {
                 Ok(configuration) => view! {
                     <channel_card::ChannelLanguageEditor channel_id=record.id configuration=configuration
-                        tenant_locales=languages.get_value() tenant_default_locale=default_locale.get_value()
                         token=token.get_value() tenant=tenant.get_value() set_feedback=set_feedback set_error=set_error mutation_gate=mutation_gate />
                 }.into_any(),
                 Err(_) => t(locale.as_deref(), "channel.languages.invalid", "Invalid language policy").into_any()
             },
             "default_language" => match configuration {
-                Ok(configuration) => {
-                    let configured = configuration.policy.as_ref().map(|policy| policy.default_locale.as_str().to_owned());
-                    let effective = rustok_api::TenantLocale::new(default_locale.get_value()).ok().and_then(|default| {
-                        let allowed = languages.get_value().into_iter().filter_map(|locale| rustok_api::TenantLocale::new(locale).ok()).collect::<Vec<_>>();
-                        configuration.effective(&allowed, &default).ok()
-                    });
-                    match effective {
-                        Some(policy) => policy.default_locale.into_inner().into_any(),
-                        None => format!("{} ({})", configured.unwrap_or_default(), t(locale.as_deref(), "channel.languages.unavailable","Unavailable")).into_any()
-                    }
-                },
+                Ok(configuration) => configuration.policy.default_locale.into_inner().into_any(),
                 Err(_) => "-".into_any(),
             },
             "status" => {

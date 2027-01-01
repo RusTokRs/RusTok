@@ -9,7 +9,6 @@ use crate::visibility::ForumCategoryVisibility;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub category_id: Uuid,
-    pub tenant_id: Uuid,
     pub allows_topics: bool,
     pub visibility_override: Option<ForumCategoryVisibility>,
     pub updated_at: DateTimeWithTimeZone,

@@ -437,24 +437,41 @@ pub fn standalone_entry_view_from_source(
     })
 }
 
+/// Independent Flex translations use an explicit canonical operation language,
+/// not a publication grant. An omitted language uses the host presentation
+/// locale or the neutral seed for detached callers.
+pub fn standalone_operation_locale(
+    explicit: Option<&str>,
+    presentation: Option<&str>,
+) -> Result<rustok_api::RuntimeLocale, FlexError> {
+    rustok_api::RuntimeLocale::new(
+        explicit
+            .or(presentation)
+            .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE),
+    )
+    .map_err(|_| FlexError::InvalidLocale("invalid standalone locale".into()))
+}
+
 /// Orchestrates schema listing through standalone service.
 pub async fn list_schemas(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
 ) -> Result<Vec<FlexSchemaView>, FlexError> {
     validate_standalone_uuid(tenant_id, "tenant_id")?;
-    service.list_schemas(tenant_id).await
+    service.list_schemas(tenant_id, locale).await
 }
 
 /// Orchestrates schema lookup through standalone service.
 pub async fn find_schema(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
     schema_id: Uuid,
 ) -> Result<Option<FlexSchemaView>, FlexError> {
     validate_standalone_uuid(tenant_id, "tenant_id")?;
     validate_standalone_uuid(schema_id, "schema_id")?;
-    service.find_schema(tenant_id, schema_id).await
+    service.find_schema(tenant_id, locale, schema_id).await
 }
 
 /// Orchestrates schema deletion through standalone service.
@@ -474,24 +491,28 @@ pub async fn delete_schema(
 pub async fn list_entries(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
     schema_id: Uuid,
 ) -> Result<Vec<FlexEntryView>, FlexError> {
     validate_standalone_uuid(tenant_id, "tenant_id")?;
     validate_standalone_uuid(schema_id, "schema_id")?;
-    service.list_entries(tenant_id, schema_id).await
+    service.list_entries(tenant_id, locale, schema_id).await
 }
 
 /// Orchestrates entry lookup through standalone service.
 pub async fn find_entry(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
     schema_id: Uuid,
     entry_id: Uuid,
 ) -> Result<Option<FlexEntryView>, FlexError> {
     validate_standalone_uuid(tenant_id, "tenant_id")?;
     validate_standalone_uuid(schema_id, "schema_id")?;
     validate_standalone_uuid(entry_id, "entry_id")?;
-    service.find_entry(tenant_id, schema_id, entry_id).await
+    service
+        .find_entry(tenant_id, locale, schema_id, entry_id)
+        .await
 }
 
 /// Orchestrates entry deletion through standalone service.
@@ -515,19 +536,23 @@ pub async fn delete_entry(
 pub async fn create_schema(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
     actor_id: Option<Uuid>,
     input: CreateFlexSchemaCommand,
 ) -> Result<FlexSchemaView, FlexError> {
     validate_standalone_uuid(tenant_id, "tenant_id")?;
     validate_optional_standalone_uuid(actor_id, "actor_id")?;
     validate_create_schema_command(&input)?;
-    service.create_schema(tenant_id, actor_id, input).await
+    service
+        .create_schema(tenant_id, locale, actor_id, input)
+        .await
 }
 
 /// Orchestrates `update_schema` with contract-level validation.
 pub async fn update_schema(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
     actor_id: Option<Uuid>,
     schema_id: Uuid,
     input: UpdateFlexSchemaCommand,
@@ -537,7 +562,7 @@ pub async fn update_schema(
     validate_standalone_uuid(schema_id, "schema_id")?;
     validate_update_schema_command(&input)?;
     service
-        .update_schema(tenant_id, actor_id, schema_id, input)
+        .update_schema(tenant_id, locale, actor_id, schema_id, input)
         .await
 }
 
@@ -545,19 +570,23 @@ pub async fn update_schema(
 pub async fn create_entry(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
     actor_id: Option<Uuid>,
     input: CreateFlexEntryCommand,
 ) -> Result<FlexEntryView, FlexError> {
     validate_standalone_uuid(tenant_id, "tenant_id")?;
     validate_optional_standalone_uuid(actor_id, "actor_id")?;
     validate_create_entry_command(&input)?;
-    service.create_entry(tenant_id, actor_id, input).await
+    service
+        .create_entry(tenant_id, locale, actor_id, input)
+        .await
 }
 
 /// Orchestrates `update_entry` with contract-level validation.
 pub async fn update_entry(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
     actor_id: Option<Uuid>,
     schema_id: Uuid,
     entry_id: Uuid,
@@ -569,7 +598,7 @@ pub async fn update_entry(
     validate_standalone_uuid(entry_id, "entry_id")?;
     validate_update_entry_command(&input)?;
     service
-        .update_entry(tenant_id, actor_id, schema_id, entry_id, input)
+        .update_entry(tenant_id, locale, actor_id, schema_id, entry_id, input)
         .await
 }
 
@@ -577,10 +606,11 @@ pub async fn update_entry(
 pub async fn create_schema_with_event(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
     actor_id: Option<Uuid>,
     input: CreateFlexSchemaCommand,
 ) -> Result<(FlexSchemaView, EventEnvelope), FlexError> {
-    let view = create_schema(service, tenant_id, actor_id, input).await?;
+    let view = create_schema(service, tenant_id, locale, actor_id, input).await?;
     let event = flex_schema_created_event(tenant_id, actor_id, view.id, view.slug.clone());
     Ok((view, event))
 }
@@ -589,11 +619,12 @@ pub async fn create_schema_with_event(
 pub async fn update_schema_with_event(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
     actor_id: Option<Uuid>,
     schema_id: Uuid,
     input: UpdateFlexSchemaCommand,
 ) -> Result<(FlexSchemaView, EventEnvelope), FlexError> {
-    let view = update_schema(service, tenant_id, actor_id, schema_id, input).await?;
+    let view = update_schema(service, tenant_id, locale, actor_id, schema_id, input).await?;
     let event = flex_schema_updated_event(tenant_id, actor_id, view.id, view.slug.clone());
     Ok((view, event))
 }
@@ -613,10 +644,11 @@ pub async fn delete_schema_with_event(
 pub async fn create_entry_with_event(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
     actor_id: Option<Uuid>,
     input: CreateFlexEntryCommand,
 ) -> Result<(FlexEntryView, EventEnvelope), FlexError> {
-    let view = create_entry(service, tenant_id, actor_id, input).await?;
+    let view = create_entry(service, tenant_id, locale, actor_id, input).await?;
     let event = flex_entry_created_event(
         tenant_id,
         actor_id,
@@ -632,12 +664,16 @@ pub async fn create_entry_with_event(
 pub async fn update_entry_with_event(
     service: &dyn FlexStandaloneService,
     tenant_id: Uuid,
+    locale: &rustok_api::RuntimeLocale,
     actor_id: Option<Uuid>,
     schema_id: Uuid,
     entry_id: Uuid,
     input: UpdateFlexEntryCommand,
 ) -> Result<(FlexEntryView, EventEnvelope), FlexError> {
-    let view = update_entry(service, tenant_id, actor_id, schema_id, entry_id, input).await?;
+    let view = update_entry(
+        service, tenant_id, locale, actor_id, schema_id, entry_id, input,
+    )
+    .await?;
     let event = flex_entry_updated_event(tenant_id, actor_id, view.schema_id, view.id);
     Ok((view, event))
 }
@@ -834,17 +870,23 @@ pub fn validate_optional_standalone_uuid(
 /// Service contract for standalone Flex mode.
 #[async_trait]
 pub trait FlexStandaloneService: Send + Sync {
-    async fn list_schemas(&self, tenant_id: Uuid) -> Result<Vec<FlexSchemaView>, FlexError>;
+    async fn list_schemas(
+        &self,
+        tenant_id: Uuid,
+        locale: &rustok_api::RuntimeLocale,
+    ) -> Result<Vec<FlexSchemaView>, FlexError>;
 
     async fn find_schema(
         &self,
         tenant_id: Uuid,
+        locale: &rustok_api::RuntimeLocale,
         schema_id: Uuid,
     ) -> Result<Option<FlexSchemaView>, FlexError>;
 
     async fn create_schema(
         &self,
         tenant_id: Uuid,
+        locale: &rustok_api::RuntimeLocale,
         actor_id: Option<Uuid>,
         input: CreateFlexSchemaCommand,
     ) -> Result<FlexSchemaView, FlexError>;
@@ -852,6 +894,7 @@ pub trait FlexStandaloneService: Send + Sync {
     async fn update_schema(
         &self,
         tenant_id: Uuid,
+        locale: &rustok_api::RuntimeLocale,
         actor_id: Option<Uuid>,
         schema_id: Uuid,
         input: UpdateFlexSchemaCommand,
@@ -867,12 +910,14 @@ pub trait FlexStandaloneService: Send + Sync {
     async fn list_entries(
         &self,
         tenant_id: Uuid,
+        locale: &rustok_api::RuntimeLocale,
         schema_id: Uuid,
     ) -> Result<Vec<FlexEntryView>, FlexError>;
 
     async fn find_entry(
         &self,
         tenant_id: Uuid,
+        locale: &rustok_api::RuntimeLocale,
         schema_id: Uuid,
         entry_id: Uuid,
     ) -> Result<Option<FlexEntryView>, FlexError>;
@@ -880,6 +925,7 @@ pub trait FlexStandaloneService: Send + Sync {
     async fn create_entry(
         &self,
         tenant_id: Uuid,
+        locale: &rustok_api::RuntimeLocale,
         actor_id: Option<Uuid>,
         input: CreateFlexEntryCommand,
     ) -> Result<FlexEntryView, FlexError>;
@@ -887,6 +933,7 @@ pub trait FlexStandaloneService: Send + Sync {
     async fn update_entry(
         &self,
         tenant_id: Uuid,
+        locale: &rustok_api::RuntimeLocale,
         actor_id: Option<Uuid>,
         schema_id: Uuid,
         entry_id: Uuid,
@@ -1842,7 +1889,11 @@ mod tests {
 
     #[async_trait]
     impl FlexStandaloneService for MockStandaloneService {
-        async fn list_schemas(&self, _tenant_id: Uuid) -> Result<Vec<FlexSchemaView>, FlexError> {
+        async fn list_schemas(
+            &self,
+            _tenant_id: Uuid,
+            _locale: &rustok_api::RuntimeLocale,
+        ) -> Result<Vec<FlexSchemaView>, FlexError> {
             self.list_schema_calls.fetch_add(1, Ordering::SeqCst);
             Ok(Vec::new())
         }
@@ -1850,6 +1901,7 @@ mod tests {
         async fn find_schema(
             &self,
             _tenant_id: Uuid,
+            _locale: &rustok_api::RuntimeLocale,
             _schema_id: Uuid,
         ) -> Result<Option<FlexSchemaView>, FlexError> {
             self.find_schema_calls.fetch_add(1, Ordering::SeqCst);
@@ -1859,6 +1911,7 @@ mod tests {
         async fn create_schema(
             &self,
             _tenant_id: Uuid,
+            _locale: &rustok_api::RuntimeLocale,
             _actor_id: Option<Uuid>,
             input: CreateFlexSchemaCommand,
         ) -> Result<FlexSchemaView, FlexError> {
@@ -1879,6 +1932,7 @@ mod tests {
         async fn update_schema(
             &self,
             _tenant_id: Uuid,
+            _locale: &rustok_api::RuntimeLocale,
             _actor_id: Option<Uuid>,
             schema_id: Uuid,
             input: UpdateFlexSchemaCommand,
@@ -1910,6 +1964,7 @@ mod tests {
         async fn list_entries(
             &self,
             _tenant_id: Uuid,
+            _locale: &rustok_api::RuntimeLocale,
             _schema_id: Uuid,
         ) -> Result<Vec<FlexEntryView>, FlexError> {
             self.list_entries_calls.fetch_add(1, Ordering::SeqCst);
@@ -1919,6 +1974,7 @@ mod tests {
         async fn find_entry(
             &self,
             _tenant_id: Uuid,
+            _locale: &rustok_api::RuntimeLocale,
             _schema_id: Uuid,
             _entry_id: Uuid,
         ) -> Result<Option<FlexEntryView>, FlexError> {
@@ -1929,6 +1985,7 @@ mod tests {
         async fn create_entry(
             &self,
             _tenant_id: Uuid,
+            _locale: &rustok_api::RuntimeLocale,
             _actor_id: Option<Uuid>,
             input: CreateFlexEntryCommand,
         ) -> Result<FlexEntryView, FlexError> {
@@ -1948,6 +2005,7 @@ mod tests {
         async fn update_entry(
             &self,
             _tenant_id: Uuid,
+            _locale: &rustok_api::RuntimeLocale,
             _actor_id: Option<Uuid>,
             schema_id: Uuid,
             entry_id: Uuid,
@@ -1978,6 +2036,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn standalone_operation_locale_is_canonical_and_never_negotiates() {
+        let selected = super::standalone_operation_locale(Some("sr_latn_rs"), Some("fr")).unwrap();
+        assert_eq!(selected.as_str(), "sr-Latn-RS");
+        assert!(matches!(
+            super::standalone_operation_locale(Some("und"), Some("fr")),
+            Err(FlexError::InvalidLocale(_))
+        ));
+        assert_eq!(
+            super::standalone_operation_locale(None, Some("fr"))
+                .unwrap()
+                .as_str(),
+            "fr"
+        );
+        assert_eq!(
+            super::standalone_operation_locale(None, None)
+                .unwrap()
+                .as_str(),
+            rustok_api::PLATFORM_FALLBACK_LOCALE
+        );
+    }
+
     #[tokio::test]
     async fn create_schema_orchestration_skips_service_on_invalid_input() {
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1997,6 +2077,7 @@ mod tests {
         let res = create_schema(
             &service,
             Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             CreateFlexSchemaCommand {
                 slug: "Invalid Slug".to_string(),
@@ -2022,6 +2103,7 @@ mod tests {
         let res = create_schema(
             &service,
             Uuid::nil(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             CreateFlexSchemaCommand {
                 slug: "landing_page".to_string(),
@@ -2047,6 +2129,7 @@ mod tests {
         let res = create_schema(
             &service,
             Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::nil()),
             CreateFlexSchemaCommand {
                 slug: "landing_page".to_string(),
@@ -2082,6 +2165,7 @@ mod tests {
         let res = create_entry(
             &service,
             Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             CreateFlexEntryCommand {
                 schema_id: Uuid::new_v4(),
@@ -2117,6 +2201,7 @@ mod tests {
         let res = create_entry(
             &service,
             Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             CreateFlexEntryCommand {
                 schema_id: Uuid::new_v4(),
@@ -2149,10 +2234,21 @@ mod tests {
             find_entry_calls: Arc::new(AtomicUsize::new(0)),
         };
 
-        let _ = list_schemas(&service, Uuid::new_v4()).await.expect("list");
-        let _ = find_schema(&service, Uuid::new_v4(), Uuid::new_v4())
-            .await
-            .expect("find");
+        let _ = list_schemas(
+            &service,
+            Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
+        )
+        .await
+        .expect("list");
+        let _ = find_schema(
+            &service,
+            Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .expect("find");
 
         assert_eq!(list_calls.load(Ordering::SeqCst), 1);
         assert_eq!(find_calls.load(Ordering::SeqCst), 1);
@@ -2198,6 +2294,7 @@ mod tests {
         let update = update_entry(
             &service,
             Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             Uuid::nil(),
             Uuid::new_v4(),
@@ -2236,6 +2333,7 @@ mod tests {
         let create = create_entry(
             &service,
             Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::nil()),
             CreateFlexEntryCommand {
                 schema_id: Uuid::new_v4(),
@@ -2251,6 +2349,7 @@ mod tests {
         let update = update_schema_with_event(
             &service,
             Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::nil()),
             Uuid::new_v4(),
             UpdateFlexSchemaCommand {
@@ -2287,12 +2386,23 @@ mod tests {
             find_entry_calls: find_calls.clone(),
         };
 
-        let _ = list_entries(&service, Uuid::new_v4(), Uuid::new_v4())
-            .await
-            .expect("list entries");
-        let _ = find_entry(&service, Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4())
-            .await
-            .expect("find entry");
+        let _ = list_entries(
+            &service,
+            Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
+            Uuid::new_v4(),
+        )
+        .await
+        .expect("list entries");
+        let _ = find_entry(
+            &service,
+            Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        )
+        .await
+        .expect("find entry");
 
         assert_eq!(list_calls.load(Ordering::SeqCst), 1);
         assert_eq!(find_calls.load(Ordering::SeqCst), 1);
@@ -2335,6 +2445,7 @@ mod tests {
         let (view, event) = create_schema_with_event(
             &service,
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             actor_id,
             CreateFlexSchemaCommand {
                 slug: "landing_page".to_string(),
@@ -2383,6 +2494,7 @@ mod tests {
         let (_view, event) = update_schema_with_event(
             &service,
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             schema_id,
             UpdateFlexSchemaCommand {
@@ -2419,6 +2531,7 @@ mod tests {
         let (_view, event) = create_entry_with_event(
             &service,
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             CreateFlexEntryCommand {
                 schema_id: Uuid::new_v4(),
@@ -2445,6 +2558,7 @@ mod tests {
         let (_view, event) = update_entry_with_event(
             &service,
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             schema_id,
             entry_id,
@@ -2469,6 +2583,7 @@ mod tests {
         let res = update_schema_with_event(
             &service,
             Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             Uuid::new_v4(),
             UpdateFlexSchemaCommand {
@@ -2491,6 +2606,7 @@ mod tests {
         let res = update_entry_with_event(
             &service,
             Uuid::new_v4(),
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             Uuid::new_v4(),
             Uuid::new_v4(),

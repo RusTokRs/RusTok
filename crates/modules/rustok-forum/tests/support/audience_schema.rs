@@ -2,7 +2,7 @@
 use super::forum_under_test::{TopicStatus, entities::*};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ConnectionTrait, Database, DatabaseBackend,
-    DatabaseConnection, Schema, Statement,
+    DatabaseConnection, Schema, Statement, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -35,7 +35,17 @@ pub async fn fixture() -> (DatabaseConnection, Uuid, Uuid, Uuid) {
             .unwrap();
         };
     }
-    table!(forum_category);
+    let mut category_table = schema.create_table_from_entity(forum_category::Entity);
+    category_table.col(
+        sea_orm::sea_query::ColumnDef::new(sea_orm::sea_query::Alias::new(
+            rustok_api::bound_table::PARTITION,
+        ))
+        .uuid()
+        .not_null(),
+    );
+    db.execute_raw(sea_orm::DbBackend::Sqlite.build(&category_table))
+        .await
+        .unwrap();
     table!(forum_topic);
     table!(forum_category_audience_policy);
     table!(forum_category_audience_role);
@@ -70,18 +80,23 @@ pub async fn fixture() -> (DatabaseConnection, Uuid, Uuid, Uuid) {
     let tenant = Uuid::new_v4();
     let category = Uuid::new_v4();
     let topic = Uuid::new_v4();
-    forum_category::ActiveModel {
-        id: Set(category),
-        tenant_id: Set(tenant),
-        moderated: Set(false),
-        topic_count: Set(0),
-        reply_count: Set(0),
-        created_at: Set(chrono::Utc::now().into()),
-        updated_at: Set(chrono::Utc::now().into()),
-    }
-    .insert(&db)
-    .await
-    .unwrap();
+    let category_tx = db.begin().await.unwrap();
+    rustok_api::StorageScope::try_from(tenant)
+        .expect("fixture storage")
+        .insert_on::<forum_category::Entity>(
+            &category_tx,
+            [forum_category::Model {
+                id: category,
+                moderated: false,
+                topic_count: 0,
+                reply_count: 0,
+                created_at: chrono::Utc::now().into(),
+                updated_at: chrono::Utc::now().into(),
+            }],
+        )
+        .await
+        .unwrap();
+    category_tx.commit().await.unwrap();
     forum_topic::ActiveModel {
         id: Set(topic),
         tenant_id: Set(tenant),

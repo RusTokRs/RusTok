@@ -100,7 +100,7 @@ async fn setup() -> (
         OrderService::new(db, event_bus).with_native_runtime(Some(
             rustok_order::OrderServiceRuntime::new(
                 None,
-                Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+                Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
             ),
         )),
     )
@@ -222,6 +222,16 @@ async fn inventory_quantities(db: &DatabaseConnection, variant_id: Uuid) -> (i32
 async fn order_inventory_is_reserved_released_and_consumed_across_lifecycle() {
     let (db, catalog, inventory, orders) = setup().await;
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let (product_id, variant_id) = create_product_and_variant(&catalog, tenant_id).await;
 
@@ -327,6 +337,16 @@ async fn order_inventory_is_reserved_released_and_consumed_across_lifecycle() {
 async fn fulfillment_shipping_consumes_reservation_and_gates_order_delivery() {
     let (db, catalog, inventory, orders) = setup().await;
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let (product_id, variant_id) = create_product_and_variant(&catalog, tenant_id).await;
 
@@ -495,10 +515,20 @@ async fn checkout_inventory_requires_adopted_ledger_and_releases_atomically_on_c
     let orders = OrderService::new(db.clone(), support::outbox_event_bus(&db)).with_native_runtime(
         Some(rustok_order::OrderServiceRuntime::new(
             None,
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         )),
     );
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let (product_id, variant_id) = create_product_and_variant(&catalog, tenant_id).await;
 
@@ -772,6 +802,16 @@ async fn paid_order_with_pending_fulfillment(
     fulfillment_service: &FulfillmentService,
 ) -> (Uuid, Uuid, rustok_fulfillment::dto::FulfillmentResponse) {
     let tenant_id = Uuid::new_v4();
+    rustok_test_host::insert_project(
+        &db,
+        tenant_id,
+        "Order fixture",
+        &format!("order-{tenant_id}"),
+        "en",
+        None,
+    )
+    .await
+    .unwrap();
     let actor_id = Uuid::new_v4();
     let (product_id, variant_id) = create_product_and_variant(catalog, tenant_id).await;
     inventory

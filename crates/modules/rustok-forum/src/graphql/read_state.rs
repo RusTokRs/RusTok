@@ -136,7 +136,6 @@ impl ForumReadStateQuery {
     async fn forum_unread_topics(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         cursor: Option<String>,
         limit: Option<i32>,
         category_id: Option<Uuid>,
@@ -153,7 +152,7 @@ impl ForumReadStateQuery {
             &[Permission::FORUM_TOPICS_LIST],
             "Permission denied: forum_topics:list required",
         )?;
-        let (storage, default_locale) = super::request_storage(ctx, binding_hint)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
         let limit = graphql_limit(limit)?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let fallback_locale = fallback_locale.or_else(|| Some(default_locale.to_owned()));
@@ -197,7 +196,6 @@ impl ForumReadStateQuery {
     async fn forum_topic_read_state(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         topic_id: Uuid,
     ) -> Result<GqlForumTopicReadState> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -207,7 +205,7 @@ impl ForumReadStateQuery {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let (storage, _) = super::request_storage(ctx, binding_hint)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
         let locale = resolve_graphql_locale(ctx, None);
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -243,7 +241,6 @@ impl ForumReadStateMutation {
     async fn mark_forum_topic_read(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         topic_id: Uuid,
         input: MarkForumTopicReadGraphqlInput,
     ) -> Result<GqlForumTopicReadState> {
@@ -254,7 +251,7 @@ impl ForumReadStateMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let (storage, _) = super::request_storage(ctx, binding_hint)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
         let locale = resolve_graphql_locale(ctx, None);
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -288,7 +285,6 @@ impl ForumReadStateMutation {
     async fn mark_forum_category_read(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         category_id: Uuid,
         input: Option<MarkForumTopicsReadBatchGraphqlInput>,
     ) -> Result<GqlForumTopicsReadBatchResult> {
@@ -299,7 +295,7 @@ impl ForumReadStateMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let (storage, _) = super::request_storage(ctx, binding_hint)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
         let locale = resolve_graphql_locale(ctx, None);
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -330,7 +326,6 @@ impl ForumReadStateMutation {
     async fn mark_all_forum_topics_read(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Option<Uuid>,
         input: Option<MarkForumTopicsReadBatchGraphqlInput>,
     ) -> Result<GqlForumTopicsReadBatchResult> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -340,7 +335,7 @@ impl ForumReadStateMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let (storage, _) = super::request_storage(ctx, binding_hint)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
         let locale = resolve_graphql_locale(ctx, None);
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,

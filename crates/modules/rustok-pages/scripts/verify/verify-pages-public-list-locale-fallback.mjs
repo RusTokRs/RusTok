@@ -172,74 +172,65 @@ const nativeBody = between(
   '#[cfg(not(feature = "ssr"))]',
   "native storefront body",
 );
-need(nativeBody, "normalize_tenant_fallback_locale(&tenant_context.default_locale)", "host-resolved tenant locale");
-if (nativeBody.includes("get_tenant_by_slug(") || nativeBody.includes("configured_tenant_slug(")) {
-  failures.push("native locale fallback must use the host-resolved tenant");
+const policy = read("crates/modules/rustok-pages/src/publication_locales.rs");
+const artifact = read("crates/modules/rustok-pages/src/services/page_builder_artifact.rs");
+const rest = read("crates/modules/rustok-pages/src/controllers/mod.rs");
+for (const source of [nativeBody, graphql, rest]) {
+  forbid(source, "tenant.default_locale.as_str()", "no Tenant fallback in mounted Pages");
+  forbid(source, "tenant_context.default_locale", "no Tenant fallback in mounted Pages");
 }
-ordered(
-  nativeBody,
-  [
-    "let (tenant_id, fallback_locale)",
-    "let requested_locale = locale",
-    ".get_public_by_slug_with_locale_fallback(",
-    "Some(fallback_locale.as_str())",
-    ".list_public_visible_with_locale_fallback(",
-    "Some(fallback_locale.as_str())"
-  ],
-  "native detail list fallback parity",
-);
-for (const marker of [
-  "fn normalize_tenant_fallback_locale(value: &str) -> String",
-  "PLATFORM_FALLBACK_LOCALE.to_string()",
-  "fn tenant_fallback_locale_uses_platform_only_when_owner_value_is_blank()",
-  'assert_eq!(normalize_tenant_fallback_locale(" ru "), "ru")',
-  'normalize_tenant_fallback_locale("   ")'
-]) {
-  need(nativeAdapter, marker, "native tenant fallback normalization");
-}
-
-const graphqlListResolver = between(
-  graphql,
-  "async fn pages(",
-  "let requested_limit = filter.per_page;",
-  "GraphQL public list resolver",
-);
-ordered(
-  graphqlListResolver,
-  [
-    "if is_public_request(ctx)",
-    "ctx.data_opt::<RequestContext>()",
-    ".then_some(tenant.default_locale.as_str())",
-    "let locale = resolve_graphql_locale(ctx, requested)",
-    "return list_public_visible_pages(",
-    "locale: Some(locale)",
-    "tenant.default_locale.as_str()",
-    "public_channel_slug(ctx).as_deref()",
-  ],
-  "GraphQL public list requested locale before tenant fallback",
-);
-const graphqlPublicList = between(
-  graphql,
-  "async fn list_public_visible_pages(",
-  "fn pages_channel_availability(",
-  "GraphQL public list helper",
-);
-ordered(
-  graphqlPublicList,
-  [
-    ".list_public_visible_with_locale_fallback(",
-    "filter,",
-    "Some(default_locale)",
-    "public_channel_slug"
-  ],
-  "GraphQL public list tenant fallback",
-);
-need(
-  graphql,
-  "get_public_by_slug_with_locale_fallback(\n                    tenant_id,\n                    security,\n                    &locale,\n                    &slug,\n                    fallback,\n                    channel_slug.as_deref(),",
-  "GraphQL public detail tenant fallback",
-);
-
+ordered(nativeBody, [
+  ".for_request_or_selected(",
+  "PagePublicationLocales::from_request(",
+  "let requested_locale = locales.requested()",
+  "let fallback_locale = locales.default_locale()",
+  ".with_publication_locales(&locales)",
+  ".get_public_by_slug_with_locale_fallback(",
+  ".with_publication_locales(Some(&locales))",
+  ".load_public_bound_artifact_with_fallback(",
+  ".list_public_visible_with_locale_fallback(",
+], "native detail/list bounded locale parity");
+ordered(policy, [
+  "(Some((id, slug)), Some(proof))",
+  ".verify_scope(tenant_id, id, Some(slug))",
+  "if !proof.is_active",
+  "proof.configuration.policy.clone()",
+], "exact selected Channel proof");
+need(policy, "_ => return Err(unavailable())", "withdrawn and foreign scope fail closed");
+const neutralPolicy = read("crates/libs/rustok-api/src/locale/site_admission.rs");
+need(policy, "self.policy.exact_candidates(locale)", "one neutral fallback implementation");
+need(neutralPolicy, "self.fallbacks.get(cursor)", "configured fallback chain");
+need(neutralPolicy, "if !self.admits(requested.as_str())", "disabled tag cannot expand");
+forbid(policy, "build_locale_candidates", "no extended fallback language");
+ordered(fallbackPublicList, [
+  "policy.verify_scope(tenant_id, channel_slug)?",
+  "let candidates = policy.candidates(&locale)",
+  "Column::Locale.is_in(candidates)",
+  "select = select.filter(page::Column::Id.in_subquery(ids))",
+  "self.page_list_from_select(",
+], "candidate membership before pagination");
+need(owner, "translations.retain(|entry| policy.admits(&entry.locale))", "public inventory filters disabled translations");
+need(artifact, "return Ok(Some(policy.candidates(locale)))", "artifact binding exact candidates");
+const graphqlListResolver = between(graphql, "async fn pages(", "let requested_limit = filter.per_page;", "GraphQL public list resolver");
+ordered(graphqlListResolver, [
+  "if is_public_request(ctx)",
+  "publication_locales(ctx, filter.locale.as_deref())?",
+  "let locale = locales.requested()",
+  "return list_public_visible_pages(",
+  "locale: Some(locale)",
+  "&locales",
+], "GraphQL selected locale before list");
+const graphqlPublicList = between(graphql, "async fn list_public_visible_pages(", "fn pages_channel_availability(", "GraphQL public list helper");
+ordered(graphqlPublicList, [
+  ".with_publication_locales(locales)",
+  ".list_public_visible_with_locale_fallback(",
+  "Some(locales.default_locale())",
+  "public_channel_slug",
+], "GraphQL public list exact policy");
+need(graphql, "ctx.data_opt::<rustok_channel_ports::ChannelLocaleProjection>()", "GraphQL uses exact host proof");
+need(rest, "publication: Option<Extension<rustok_channel_ports::ChannelLocaleProjection>>", "REST uses exact host proof");
+const actual = read("crates/modules/rustok-pages/tests/public_page_landing_graphql_sqlite.rs");
+need(actual, "public_pages_never_deliver_disabled_channel_languages", "actual scoped regression");
 for (const marker of [
   "async fn public_list_respects_explicit_tenant_fallback_locale()",
   'locale: "ru".to_string()',
@@ -261,7 +252,7 @@ for (const guard of [cacheGuard, serverFnGuard, channelGuard]) {
 
 for (const marker of [
   "Native and unauthenticated GraphQL public detail and list reads use the same",
-  "tenant fallback chain: requested locale",
+  "Channel-owned public delivery language selection",
   "Delete tombstones and historical backfill remain open"
 ]) {
   need(localPlan, marker, "Pages local plan");
@@ -277,5 +268,5 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log(
-  "[verify-pages-public-list-locale-fallback] PASS source_ready=true execution=pending requested=fr tenant_fallback=ru",
+  "[verify-pages-public-list-locale-fallback] PASS source_ready=true exact_channel_scope=true",
 );

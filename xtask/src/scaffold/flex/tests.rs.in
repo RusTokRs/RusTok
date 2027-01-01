@@ -1,6 +1,6 @@
 mod fixtures;
 
-use std::{sync::{Arc, Mutex}, collections::HashMap, time::Duration};
+use std::{sync::{Arc, atomic::{AtomicBool, Ordering}}, collections::HashMap, time::Duration};
 use async_trait::async_trait;
 use flex::{CreateFieldDefinitionCommand, UpdateFieldDefinitionCommand, FieldDefinitionService, GenericAttachedFieldDefinitionService};
 use flex_ports::{
@@ -20,18 +20,19 @@ use __OWNER__::{__MODULE__, __ENTITY__Service, FLEX_ENTITY_TYPE, RecordError};
 // mounted host's policy gate has been tested.
 struct Admission {
     db: DatabaseConnection,
-    locales: Mutex<Vec<String>>,
+    enabled: AtomicBool,
 }
 #[async_trait]
 impl FlexGenericDonorAdmissionPort<DatabaseTransaction> for Admission {
     async fn begin(&self, context: PortContext, scope: &FlexGenericScope) -> Result<FlexGenericDonorTransaction<DatabaseTransaction>, PortError> {
-        if !self.locales.lock().unwrap().contains(&context.locale) {
-            return Err(PortError::validation("fixture.locale_disabled", "Locale disabled"));
+        if !self.enabled.load(Ordering::SeqCst) {
+            return Err(PortError::forbidden("fixture.donor_disabled", "Donor admission denied"));
         }
+        flex_ports::validate_exact_attached_locale(&context.locale)?;
         let transaction = self.db.begin().await.map_err(|e| PortError::unavailable("fixture.db", e.to_string()))?;
         Ok(FlexGenericDonorTransaction {
             transaction, tenant_id: scope.tenant_id, donor: scope.donor.clone(),
-            locale: context.locale, fallback_locale: "en".into(),
+            locale: context.locale, fallback_locale: rustok_api::PLATFORM_FALLBACK_LOCALE.into(),
         })
     }
 }
@@ -80,7 +81,7 @@ async fn exercise(db: DatabaseConnection) {
             is_localized: localized, is_required: required, default_value: None, validation: None, position: None,
         }).await.unwrap();
     }
-    let admission = Arc::new(Admission { db: db.clone(), locales: Mutex::new(vec!["en".into()]) });
+    let admission = Arc::new(Admission { db: db.clone(), enabled: AtomicBool::new(true) });
     let storage = flex::in_process_registered_generic_attached_values_transaction_port(donors);
     assert!(__ENTITY__Service::with_selected_ports(None, Some(admission.clone())).is_err());
     let service = __ENTITY__Service::with_selected_ports(Some(storage.clone()), Some(admission.clone())).unwrap();
@@ -105,8 +106,8 @@ async fn exercise(db: DatabaseConnection) {
     tx.rollback().await.unwrap();
 
     assert!(service.create(en(), id, fixtures::title("en", "Duplicate"), Some(json!({"code":"duplicate"}))).await.is_err());
-    assert!(service.save_fields(ga(), id, 1, json!({"caption":"Gaeilge"})).await.is_err());
-    admission.locales.lock().unwrap().push("ga-IE".into());
+    assert!(service.save_fields(context(tenant, "und", &actions), id, 1, json!({"caption":"invalid"})).await.is_err());
+    // No language registry has to be changed to author an independent translation.
     let localized = service.save_title(ga(), id, 1, fixtures::title("ga-IE", "Teideal"), Some(json!({"caption":"Gaeilge"}))).await.unwrap();
     assert_eq!(localized.record.revision, 2);
     assert_eq!(localized.custom_fields, Some(json!({"code":"shared","caption":"Gaeilge"})));
@@ -117,9 +118,10 @@ async fn exercise(db: DatabaseConnection) {
     assert!(matches!(service.get(context(foreign, "en", &actions), id).await, Err(RecordError::NotFound)));
     let denied = context(tenant, "en", &[Action::Read]);
     assert!(matches!(service.save_fields(denied, id, 2, json!({"caption":"deny"})).await, Err(RecordError::Forbidden)));
-    admission.locales.lock().unwrap().retain(|locale| locale != "ga-IE");
+    admission.enabled.store(false, Ordering::SeqCst);
     assert!(service.get(ga(), id).await.is_err());
-    admission.locales.lock().unwrap().push("ga-IE".into());
+    assert!(service.get(en(), id).await.is_err());
+    admission.enabled.store(true, Ordering::SeqCst);
     assert_eq!(service.get(ga(), id).await.unwrap().custom_fields, localized.custom_fields);
     // The generated donor's declared storage enables the same controlled
     // schema update as any other Flex-owned value provider.

@@ -80,10 +80,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let category_id = create_category(&seed_connection, tenant_id).await?;
     let field_definition_id = create_localized_definition(&seed_connection, tenant_id).await?;
 
-    let values = FlexAttachedValuesGraphqlAdapter::new(
-        seed_connection.clone(),
-        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
-    );
+    let values = FlexAttachedValuesGraphqlAdapter::new(seed_connection.clone());
     let source = values
         .update_values(
             read_context(tenant_id, "seed-attached-values"),

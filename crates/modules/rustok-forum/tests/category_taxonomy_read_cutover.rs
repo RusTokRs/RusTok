@@ -42,8 +42,10 @@ async fn forum_category_get_and_list_read_canonical_taxonomy_copy_and_presentati
         )
         .await?;
 
-    let legacy_category = forum_category::Entity::find_by_id(support.id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let legacy_category = rustok_api::StorageScope::try_from(tenant_id)
+        .expect("fixture storage")
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(support.id))
         .one(&db)
         .await?
         .expect("legacy Forum policy row must remain");

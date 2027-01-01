@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
-async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
+async fn setup_db(tenant_id: Uuid, bilingual: bool) -> TestResult<(DatabaseConnection, Uuid)> {
     let database_url = format!(
         "sqlite:file:starter_integration_{}?mode=memory&cache=shared",
         Uuid::new_v4()
@@ -153,6 +153,35 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
         .channel
         .id;
 
+    if bilingual {
+        let languages =
+            rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(), None);
+        languages
+            .replace_publication_locale_policy(
+                rustok_api::PortContext::new(
+                    tenant_id.to_string(),
+                    rustok_api::PortActor::user(Uuid::new_v4().to_string()),
+                    "en",
+                    "starter-fixture-language",
+                )
+                .with_claim(rustok_channel_ports::CHANNEL_LOCALE_POLICY_WRITE_CLAIM)
+                .with_deadline(std::time::Duration::from_secs(2)),
+                channel_id,
+                rustok_channel_ports::ReplaceChannelLocalePolicy {
+                    expected_revision: 0,
+                    policy: rustok_channel_ports::ChannelLocalePolicy {
+                        default_locale: rustok_api::RuntimeLocale::new("en")?,
+                        locales: vec![
+                            rustok_api::RuntimeLocale::new("en")?,
+                            rustok_api::RuntimeLocale::new("ru")?,
+                        ],
+                        fallbacks: Default::default(),
+                    },
+                },
+            )
+            .await?;
+    }
+
     Ok((db, channel_id))
 }
 
@@ -160,7 +189,7 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
 async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visibility()
 -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
-    let (db, channel_id) = setup_db(tenant_id).await?;
+    let (db, channel_id) = setup_db(tenant_id, true).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let blog_taxonomy = rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone());
     let forum_taxonomy = rustok_distribution::in_process_forum_taxonomy_port(db.clone());
@@ -420,7 +449,7 @@ async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visi
 #[tokio::test]
 async fn starter_never_adopts_unrelated_unpublished_homepage() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
-    let (db, channel_id) = setup_db(tenant_id).await?;
+    let (db, channel_id) = setup_db(tenant_id, true).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let author_id = Uuid::new_v4();
     db.execute_raw(Statement::from_sql_and_values(
@@ -482,6 +511,83 @@ async fn starter_never_adopts_unrelated_unpublished_homepage() -> TestResult<()>
             .shared
             .get("ru")
             .is_some_and(|row| row.contains_key("site"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn starter_preserves_translation_inventory_without_enabling_channel_languages()
+-> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let (db, channel_id) = setup_db(tenant_id, false).await?;
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let author_id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
+        [author_id.into(), tenant_id.into()],
+    ))
+    .await?;
+    let mut security = SecurityContext::system();
+    security.user_id = Some(author_id);
+    let builder_host = rustok_core::ModuleRegistry::new()
+        .register(rustok_page_builder::PageBuilderModule::new())
+        .build_runtime_extensions()?
+        .apply_to_host_runtime(HostRuntimeContext::new(db.clone()));
+    let engine =
+        StarterEngine::new(db.clone(), event_bus.clone()).with_page_builder_host(&builder_host);
+    let channels = ChannelService::new(db.clone());
+    let before = rustok_channel_ports::ChannelLocaleConfiguration::from_settings(
+        &channels
+            .get_channel_for_tenant(tenant_id, channel_id)
+            .await?
+            .settings,
+    )?;
+    assert_eq!(
+        before.policy.locales,
+        vec![rustok_api::RuntimeLocale::new("en")?]
+    );
+    let enabled = ["pages", "page_builder"].map(str::to_owned);
+    let (_, report) = engine
+        .import_enabled_defaults(tenant_id, &security, &enabled)
+        .await?;
+    assert_eq!(report.pages_created, 1);
+    let channel = channels
+        .get_channel_for_tenant(tenant_id, channel_id)
+        .await?;
+    let profile = ChannelHomepages::from_channel_settings(&channel.settings)?;
+    let page_id = profile
+        .explicit(None, "en", "site")
+        .expect("English homepage");
+    assert_eq!(profile.explicit(None, "ru", "site"), None);
+    assert_eq!(
+        before,
+        rustok_channel_ports::ChannelLocaleConfiguration::from_settings(&channel.settings)?
+    );
+    let pages = PageService::new(db.clone(), event_bus);
+    let page = pages
+        .get_with_locale_fallback(tenant_id, security.clone(), page_id, "ru", None)
+        .await?;
+    assert_eq!(page.status, PageStatus::Published);
+    assert_eq!(page.effective_locale.as_deref(), Some("ru"));
+    assert!(page.available_locales.contains(&"en".to_owned()));
+    assert!(page.available_locales.contains(&"ru".to_owned()));
+    let russian = pages
+        .get_by_slug_with_locale_fallback(tenant_id, security.clone(), "ru", "home", None)
+        .await?;
+    assert_eq!(russian.expect("authored Russian translation").id, page_id);
+    let (_, retry) = engine
+        .import_enabled_defaults(tenant_id, &security, &enabled)
+        .await?;
+    assert_eq!(retry.pages_created, 0);
+    assert_eq!(
+        profile,
+        ChannelHomepages::from_channel_settings(
+            &channels
+                .get_channel_for_tenant(tenant_id, channel_id)
+                .await?
+                .settings
+        )?
     );
     Ok(())
 }

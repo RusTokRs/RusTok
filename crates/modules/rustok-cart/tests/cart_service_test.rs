@@ -520,6 +520,7 @@ async fn update_cart_context_rewrites_snapshot_fields() {
         .update_context(
             tenant_id,
             rustok_cart::CartContextUpdateRequest {
+                expected_default_locale_revision: None,
                 cart_id: cart.id,
                 pricing_context: rustok_cart::CartPricingContextGuard::capture(&cart).unwrap(),
                 pricing: rustok_cart::CartContextPricing::Preserve,
@@ -597,7 +598,7 @@ async fn shipping_reader_is_selected_explicitly_and_missing_provider_rolls_back(
     let option = Uuid::new_v4();
     insert_shipping_option(&db, tenant_id, option, "USD", Decimal::from(7)).await;
     let bare = CartService::new(db.clone()).with_locale_policy(Some(
-        rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        rustok_test_utils::locale_policy::fixture_channel_locale_policy(),
     ));
     let cart = bare
         .create_cart(
@@ -637,7 +638,7 @@ async fn shipping_reader_is_selected_explicitly_and_missing_provider_rolls_back(
 async fn digital_cart_does_not_require_a_shipping_provider() {
     let (db, _) = setup_with_db().await;
     let bare = CartService::new(db).with_locale_policy(Some(
-        rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        rustok_test_utils::locale_policy::fixture_channel_locale_policy(),
     ));
     let tenant_id = support::TEST_TENANT_ID;
     let cart = bare
@@ -714,7 +715,7 @@ async fn stalled_shipping_reader_times_out_and_releases_cart_writer() {
         .unwrap();
     let service = rustok_cart::CartShippingRuntime::new(std::sync::Arc::new(StalledShippingReader))
         .with_locale_policy(Some(
-            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+            rustok_test_utils::locale_policy::fixture_channel_locale_policy(),
         ))
         .cart_service(db);
     let error = tokio::time::timeout(
@@ -810,7 +811,7 @@ async fn cart_rejects_foreign_inactive_and_wrong_currency_shipping_projections_a
     for (projection, expected) in cases {
         let service = rustok_cart::CartShippingRuntime::new(Arc::new(ProjectionReader(projection)))
             .with_locale_policy(Some(
-                rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+                rustok_test_utils::locale_policy::fixture_channel_locale_policy(),
             ))
             .cart_service(db.clone());
         let error = service
@@ -829,7 +830,7 @@ async fn cart_rejects_foreign_inactive_and_wrong_currency_shipping_projections_a
     // The selected provider is authoritative even when no matching local row exists.
     let service = rustok_cart::CartShippingRuntime::new(Arc::new(ProjectionReader(valid)))
         .with_locale_policy(Some(
-            rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+            rustok_test_utils::locale_policy::fixture_channel_locale_policy(),
         ))
         .cart_service(db);
     let updated = service
@@ -1347,6 +1348,7 @@ async fn seller_aware_delivery_groups_split_same_shipping_profile() {
         .update_context(
             tenant_id,
             rustok_cart::CartContextUpdateRequest {
+                expected_default_locale_revision: None,
                 cart_id: cart.id,
                 pricing_context: rustok_cart::CartPricingContextGuard::capture(&cart).unwrap(),
                 pricing: rustok_cart::CartContextPricing::Preserve,
@@ -1584,6 +1586,7 @@ async fn create_cart_and_update_context_normalize_whitespace_email() {
         .update_context(
             tenant_id,
             rustok_cart::CartContextUpdateRequest {
+                expected_default_locale_revision: None,
                 cart_id: cart.id,
                 pricing_context: rustok_cart::CartPricingContextGuard::capture(&cart).unwrap(),
                 pricing: rustok_cart::CartContextPricing::Preserve,
@@ -1606,6 +1609,7 @@ async fn create_cart_and_update_context_normalize_whitespace_email() {
         .update_context(
             tenant_id,
             rustok_cart::CartContextUpdateRequest {
+                expected_default_locale_revision: None,
                 cart_id: cart.id,
                 pricing_context: rustok_cart::CartPricingContextGuard::capture(&updated).unwrap(),
                 pricing: rustok_cart::CartContextPricing::Preserve,
@@ -1841,11 +1845,11 @@ async fn root_and_module_storefront_providers_preserve_the_prequote_add_guard() 
     for port in [
         rustok_cart::in_process_cart_storefront_port(
             db.clone(),
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         ),
         rustok_cart::ports::in_process_cart_storefront_port(
             db.clone(),
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         ),
     ] {
         let cart = service
@@ -2083,6 +2087,7 @@ fn repriced_context_command(
     };
     let scope = rustok_cart::CartPricingScope::capture(&cart.project_context(&input).unwrap());
     rustok_cart::CartContextUpdateRequest {
+        expected_default_locale_revision: None,
         cart_id: cart.id,
         input,
         pricing_context: rustok_cart::CartPricingContextGuard::capture(cart).unwrap(),
@@ -2321,6 +2326,7 @@ async fn full_replacement_scalar_none_clears_the_single_group_shipping_selection
         .unwrap();
     assert_eq!(cart.shipping_total, Decimal::from(7));
     let command = rustok_cart::CartContextUpdateRequest {
+        expected_default_locale_revision: None,
         cart_id: cart.id,
         input: UpdateCartContextInput {
             email: cart.email.clone(),
@@ -2466,31 +2472,65 @@ async fn planless_checkout_refuses_new_price_basis_and_locked_snapshot_prepare_n
 }
 
 #[tokio::test]
-async fn selected_native_tenant_locale_gates_cart_titles_and_rolls_back_response_failure() {
+async fn selected_native_channel_locale_gates_cart_titles_and_preserves_historical_lifecycle() {
     use rustok_cart::entities::cart_line_item_translation;
     use sea_orm::EntityTrait;
     let (db, _) = setup_with_db().await;
     let tenant = support::TEST_TENANT_ID;
-    rustok_test_host::create_project_schema(&db).await.unwrap();
-    rustok_test_host::insert_language(&db, tenant, "en", "English", "English", true)
-        .await
-        .unwrap();
-    rustok_test_host::insert_language(&db, tenant, "sr-Latn-RS", "Serbian", "Srpski", false)
-        .await
-        .unwrap();
+    use rustok_channel::entities::channel;
+    use rustok_channel_ports::{
+        CHANNEL_LOCALE_POLICY_KEY, ChannelLocaleConfiguration, ChannelLocalePolicy,
+    };
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, Schema};
+    let schema = Schema::new(db.get_database_backend());
+    db.execute_raw(
+        db.get_database_backend()
+            .build(&schema.create_table_from_entity(channel::Entity)),
+    )
+    .await
+    .unwrap();
+    let channel_id = Uuid::new_v4();
+    let sr = rustok_api::RuntimeLocale::new("sr-Latn-RS").unwrap();
+    let en = rustok_api::RuntimeLocale::new("en").unwrap();
+    let now = chrono::Utc::now().fixed_offset();
+    let config = ChannelLocaleConfiguration {
+        revision: 1,
+        policy: ChannelLocalePolicy {
+            default_locale: sr.clone(),
+            locales: vec![sr.clone(), en.clone()],
+            fallbacks: Default::default(),
+        },
+    };
+    channel::ActiveModel {
+        id: Set(channel_id),
+        tenant_id: Set(tenant),
+        slug: Set("shop".into()),
+        is_active: Set(true),
+        is_default: Set(true),
+        settings: Set(serde_json::json!({(CHANNEL_LOCALE_POLICY_KEY): config})),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let policy = rustok_channel::locale_policy::in_process_channel_locale_policy_transaction_port();
     let selected = support::shipping_runtime(&db)
-        .with_locale_policy(Some(rustok_test_host::transaction_language_policy()))
+        .with_locale_policy(Some(policy.clone()))
         .cart_service(db.clone());
     let cart = selected
-        .create_cart(
+        .create_cart_with_channel(
             tenant,
             CreateCartInput {
-                locale_code: Some("sr-Latn-RS".into()),
+                locale_code: None,
                 ..create_cart_input()
             },
+            Some(channel_id),
+            Some("shop".into()),
         )
         .await
         .unwrap();
+    assert_eq!(cart.locale_code.as_deref(), Some("sr-latn-rs"));
     let mut line = line_item_input();
     line.fulfillment_requirement = CartLineFulfillmentRequirement::Digital;
     line.title = "Sačuvani naslov".into();
@@ -2505,19 +2545,21 @@ async fn selected_native_tenant_locale_gates_cart_titles_and_rolls_back_response
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].locale, "sr-Latn-RS");
     // Marketplace uses its own native owner adapter but the exact same
-    // selected Tenant authority; snapshot and title are one transaction.
+    // selected Channel authority; snapshot and title are one transaction.
     let marketplace_cart = selected
-        .create_cart(
+        .create_cart_with_channel(
             tenant,
             CreateCartInput {
                 locale_code: Some("sr-Latn-RS".into()),
                 ..create_cart_input()
             },
+            Some(channel_id),
+            Some("shop".into()),
         )
         .await
         .unwrap();
     let marketplace = support::shipping_runtime(&db)
-        .with_locale_policy(Some(rustok_test_host::transaction_language_policy()))
+        .with_locale_policy(Some(policy.clone()))
         .marketplace_service(db.clone());
     let marketplace_input = rustok_cart::AddMarketplaceCartLineItemInput {
         line_item: line.clone(),
@@ -2547,9 +2589,108 @@ async fn selected_native_tenant_locale_gates_cart_titles_and_rolls_back_response
         marketplace_saved.cart.line_items[0].title,
         "Sačuvani naslov"
     );
-    rustok_test_host::disable_language(&db, tenant, "sr-Latn-RS")
+    let checkout_input =
+        |cart: &rustok_cart::CartResponse| rustok_cart::PrepareCartCheckoutSnapshotRequest {
+            cart_id: cart.id,
+            input: UpdateCartContextInput {
+                email: cart.email.clone(),
+                region_id: cart.region_id,
+                country_code: cart.country_code.clone(),
+                locale_code: cart.locale_code.clone(),
+                selected_shipping_option_id: None,
+                shipping_selections: None,
+            },
+        };
+    let frozen = selected
+        .create_cart_with_channel(
+            tenant,
+            create_cart_input(),
+            Some(channel_id),
+            Some("shop".into()),
+        )
         .await
         .unwrap();
+    let frozen = selected
+        .add_line_item(tenant, frozen.id, line.clone())
+        .await
+        .unwrap();
+    let substituted_price = rustok_cart::CartCheckoutPricingPlan {
+        currency_code: frozen.currency_code.clone(),
+        effective_region_id: frozen.region_id,
+        cart_channel_id: frozen.channel_id,
+        cart_channel_slug: frozen.channel_slug.clone(),
+        effective_locale_code: Some("en".into()),
+        line_items: vec![rustok_cart::CartCheckoutLineItemPricingUpdate {
+            line_item_id: frozen.line_items[0].id,
+            variant_id: frozen.line_items[0].variant_id.unwrap(),
+            quantity: frozen.line_items[0].quantity,
+            unit_price: Decimal::ONE,
+            pricing_adjustment: None,
+        }],
+    };
+    assert!(
+        matches!(selected.prepare_checkout_with_pricing(tenant, checkout_input(&frozen), Some(substituted_price)).await,
+        Err(CartError::Validation(message)) if message.contains("effective locale changed"))
+    );
+    let after_refusal = selected.get_cart(tenant, frozen.id).await.unwrap();
+    assert_eq!(after_refusal.status, "active");
+    assert_eq!(after_refusal.updated_at, frozen.updated_at);
+    assert_eq!(
+        after_refusal.line_items[0].unit_price,
+        frozen.line_items[0].unit_price
+    );
+    let frozen = selected
+        .prepare_checkout_with_pricing(tenant, checkout_input(&frozen), None)
+        .await
+        .unwrap();
+    assert_eq!(frozen.status, "checking_out");
+    assert_eq!(frozen.locale_code.as_deref(), Some("sr-latn-rs"));
+    let reset_cart = selected
+        .create_cart_with_channel(
+            tenant,
+            CreateCartInput {
+                locale_code: None,
+                ..create_cart_input()
+            },
+            Some(channel_id),
+            Some("shop".into()),
+        )
+        .await
+        .unwrap();
+    let mut reset = repriced_context_command(&reset_cart);
+    reset.input.locale_code = Some("sr-Latn-RS".into());
+    reset.expected_default_locale_revision = Some(1);
+    reset.pricing = rustok_cart_ports::CartContextPricing::Preserve;
+    let mut row: channel::ActiveModel = channel::Entity::find_by_id(channel_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    row.settings = Set(
+        serde_json::json!({(CHANNEL_LOCALE_POLICY_KEY): ChannelLocaleConfiguration {
+            revision: 2, policy: ChannelLocalePolicy { default_locale: en.clone(), locales: vec![sr.clone(), en.clone()], fallbacks: Default::default() },
+        }}),
+    );
+    let updated_channel = row.update(&db).await.unwrap();
+    assert!(matches!(
+        selected.update_context(tenant, reset.clone()).await,
+        Err(CartError::PricingContextChanged)
+    ));
+    let unchanged_reset = selected.get_cart(tenant, reset_cart.id).await.unwrap();
+    assert_eq!(unchanged_reset.locale_code, reset_cart.locale_code);
+    assert_eq!(unchanged_reset.updated_at, reset_cart.updated_at);
+    reset.input.locale_code = Some("en".into());
+    reset.expected_default_locale_revision = Some(2);
+    let reset_result = selected.update_context(tenant, reset).await.unwrap();
+    assert_eq!(reset_result.locale_code.as_deref(), Some("en"));
+    let mut row: channel::ActiveModel = updated_channel.into();
+    row.settings = Set(
+        serde_json::json!({(CHANNEL_LOCALE_POLICY_KEY): ChannelLocaleConfiguration {
+            revision: 3, policy: ChannelLocalePolicy::single(en),
+        }}),
+    );
+    row.update(&db).await.unwrap();
     assert!(matches!(
         selected.add_line_item(tenant, cart.id, line).await,
         Err(CartError::Validation(_))
@@ -2558,6 +2699,19 @@ async fn selected_native_tenant_locale_gates_cart_titles_and_rolls_back_response
         marketplace
             .add_marketplace_line_item(tenant, marketplace_cart.id, marketplace_input)
             .await,
+        Err(CartError::Validation(_))
+    ));
+    // The active Cart's disabled language must fail checkout before any durable status change.
+    assert!(matches!(
+        selected
+            .prepare_checkout_with_pricing(tenant, checkout_input(&saved), None)
+            .await,
+        Err(CartError::Validation(_))
+    ));
+    let mut null_target = repriced_context_command(&saved);
+    null_target.input.locale_code = None;
+    assert!(matches!(
+        selected.update_context(tenant, null_target).await,
         Err(CartError::Validation(_))
     ));
     let retained_marketplace = selected
@@ -2570,8 +2724,12 @@ async fn selected_native_tenant_locale_gates_cart_titles_and_rolls_back_response
         marketplace_saved.cart.updated_at
     );
     let withheld = CartService::new(db.clone());
+    let retained_checkout = withheld.get_cart(tenant, frozen.id).await.unwrap();
+    assert_eq!(retained_checkout.status, "checking_out");
+    assert_eq!(retained_checkout.locale_code, frozen.locale_code);
+    assert_eq!(retained_checkout.line_items[0].title, "Sačuvani naslov");
+
     assert!(withheld.get_cart(tenant, cart.id).await.is_err());
-    assert!(withheld.abandon_cart(tenant, cart.id).await.is_err());
     let unchanged = selected.get_cart(tenant, cart.id).await.unwrap();
     assert_eq!(unchanged.status, saved.status);
     assert_eq!(unchanged.updated_at, saved.updated_at);
@@ -2580,6 +2738,26 @@ async fn selected_native_tenant_locale_gates_cart_titles_and_rolls_back_response
     assert_eq!(unchanged.line_items[0].title, "Sačuvani naslov");
     assert!(
         selected
+            .create_cart_with_channel(
+                tenant,
+                CreateCartInput {
+                    locale_code: Some("sr-Latn-RS".into()),
+                    ..create_cart_input()
+                },
+                Some(channel_id),
+                Some("shop".into())
+            )
+            .await
+            .is_err()
+    );
+    // Historical lifecycle can finish without a new live language grant.
+    assert!(withheld.abandon_cart(tenant, cart.id).await.is_ok());
+    assert_eq!(
+        withheld.get_cart(tenant, cart.id).await.unwrap().line_items[0].title,
+        "Sačuvani naslov"
+    );
+    assert!(
+        withheld
             .create_cart(
                 tenant,
                 CreateCartInput {
@@ -2588,7 +2766,6 @@ async fn selected_native_tenant_locale_gates_cart_titles_and_rolls_back_response
                 }
             )
             .await
-            .is_err()
+            .is_ok()
     );
-    assert!(selected.abandon_cart(tenant, cart.id).await.is_ok());
 }

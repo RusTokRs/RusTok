@@ -122,7 +122,6 @@ async fn builder(
     });
     let builder = CheckoutPlanBuilder::new(
         db.clone(),
-        rustok_test_host::storefront_languages(db.clone()),
         rustok_region::in_process_region_read_port(db.clone()),
         inventory.clone(),
         product.clone(),
@@ -269,4 +268,33 @@ fn marketplace_snapshot_proof_rejects_foreign_empty_and_duplicate_lines() {
     let mut wrong = response;
     wrong.snapshots.push(orphan);
     assert!(wrong.into_validated_snapshots(&cart).is_err());
+}
+
+#[tokio::test]
+async fn prepared_cart_locale_is_not_renegotiated_or_reauthorized() {
+    let (mut cart, _) = fixture();
+    cart.channel_id = Some(Uuid::new_v4());
+    cart.channel_slug = Some("shop".into());
+    cart.region_id = None;
+    cart.country_code = None;
+    cart.locale_code = Some("sr-latn-rs".into());
+    let service = StoreContextService::with_selected_ports(None, None);
+    let context = service
+        .resolve_prepared_checkout_context(cart.tenant_id, &cart)
+        .await
+        .unwrap();
+    assert_eq!(context.locale, "sr-Latn-RS");
+    assert_eq!(context.default_locale, "sr-Latn-RS");
+    assert_eq!(context.available_locales, vec!["sr-Latn-RS"]);
+    assert_eq!(
+        context.currency_code.as_deref(),
+        Some(cart.currency_code.as_str())
+    );
+    cart.locale_code = None;
+    assert!(
+        service
+            .resolve_prepared_checkout_context(cart.tenant_id, &cart)
+            .await
+            .is_err()
+    );
 }

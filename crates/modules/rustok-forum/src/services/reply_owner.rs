@@ -500,7 +500,14 @@ impl ReplyService {
         if prepared.record.status == ReplyStatus::Approved {
             TopicService::adjust_reply_count_in_tx(txn, tenant_id, prepared.record.topic_id, 1)
                 .await?;
-            CategoryService::adjust_counters_in_tx(txn, tenant_id, topic.category_id, 0, 1).await?;
+            CategoryService::adjust_counters_in_tx(
+                txn,
+                crate::services::storage_scope(tenant_id)?,
+                topic.category_id,
+                0,
+                1,
+            )
+            .await?;
             UserStatsService::adjust_reply_count_in_tx(txn, tenant_id, author_id, 1).await?;
 
             if write_event_mode
@@ -900,8 +907,14 @@ impl ReplyService {
         // never touched those counters and must not bump them here.
         if snapshot.previous_status == ReplyStatus::Approved {
             TopicService::adjust_reply_count_in_tx(&txn, tenant_id, reply.topic_id, 1).await?;
-            CategoryService::adjust_counters_in_tx(&txn, tenant_id, topic.category_id, 0, 1)
-                .await?;
+            CategoryService::adjust_counters_in_tx(
+                &txn,
+                crate::services::storage_scope(tenant_id)?,
+                topic.category_id,
+                0,
+                1,
+            )
+            .await?;
             UserStatsService::adjust_reply_count_in_tx(&txn, tenant_id, snapshot.author_id, 1)
                 .await?;
         }
@@ -1608,8 +1621,14 @@ impl ReplyService {
             )
             .await?;
             TopicService::adjust_reply_count_in_tx(&txn, tenant_id, topic_id, 1).await?;
-            CategoryService::adjust_counters_in_tx(&txn, tenant_id, topic.category_id, 0, 1)
-                .await?;
+            CategoryService::adjust_counters_in_tx(
+                &txn,
+                crate::services::storage_scope(tenant_id)?,
+                topic.category_id,
+                0,
+                1,
+            )
+            .await?;
             UserStatsService::adjust_reply_count_in_tx(&txn, tenant_id, security.user_id, 1)
                 .await?;
 

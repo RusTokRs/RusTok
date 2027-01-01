@@ -192,8 +192,10 @@ pub(crate) async fn ensure_forum_category_exists_in_tx(
     if category_id.is_nil() {
         return Err(ContentError::validation("category_id must not be nil"));
     }
-    let exists = forum_category::Entity::find_by_id(category_id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let exists = rustok_api::StorageScope::try_from(tenant_id)
+        .map_err(|error| ContentError::validation(error.to_string()))?
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(category_id))
         .one(txn)
         .await?;
     if exists.is_none() {
@@ -319,8 +321,10 @@ pub(crate) async fn adjust_forum_category_counters_in_tx(
     if category_id.is_nil() {
         return Err(ContentError::validation("category_id must not be nil"));
     }
-    let category = forum_category::Entity::find_by_id(category_id)
-        .filter(forum_category::Column::TenantId.eq(tenant_id))
+    let category = rustok_api::StorageScope::try_from(tenant_id)
+        .map_err(|error| ContentError::validation(error.to_string()))?
+        .rows::<forum_category::Entity>()
+        .filter(forum_category::Column::Id.eq(category_id))
         .one(txn)
         .await?
         .ok_or_else(|| ContentError::category_not_found(category_id))?;

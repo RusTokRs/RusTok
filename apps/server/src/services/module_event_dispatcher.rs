@@ -590,7 +590,7 @@ fn enrich_runtime_extensions_after_event_start(
                 rustok_order::OrderServiceRuntime::new(
                     Some(participant),
                     ctx.shared_get::<Option<
-                        rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<
+                        rustok_channel_ports::SharedChannelLocalePolicyTransactionPort<
                             sea_orm::DatabaseTransaction,
                         >,
                     >>()
@@ -1259,22 +1259,41 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
         }
     }
 
-    #[cfg(any(feature = "mod-flex", feature = "mod-order", feature = "mod-cart"))]
-    type Locales =
-        rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction>;
-    #[cfg(any(feature = "mod-flex", feature = "mod-order", feature = "mod-cart"))]
-    if registry.contains("flex") || registry.contains("order") || registry.contains("cart") {
-        let selected = runtime_ctx
-            .shared_get::<Option<Locales>>()
-            .or_else(|| extensions.get::<Option<Locales>>().cloned())
-            .or_else(|| runtime_ctx.shared_get::<Locales>().map(Some))
-            .or_else(|| extensions.get::<Locales>().cloned().map(Some))
+    // The embedded Channel transaction participant is selected separately
+    // from a delivery snapshot. An explicitly withdrawn transaction binding
+    // must not be reconstructed from the delivery reader or Tenant.
+    type ChannelTransactionLocales = rustok_channel_ports::SharedChannelLocalePolicyTransactionPort<
+        sea_orm::DatabaseTransaction,
+    >;
+    let channel_transaction_locales = if registry.contains("channel") {
+        runtime_ctx
+            .shared_get::<Option<ChannelTransactionLocales>>()
+            .or_else(|| {
+                extensions
+                    .get::<Option<ChannelTransactionLocales>>()
+                    .cloned()
+            })
+            .or_else(|| {
+                runtime_ctx
+                    .shared_get::<ChannelTransactionLocales>()
+                    .map(Some)
+            })
+            .or_else(|| {
+                extensions
+                    .get::<ChannelTransactionLocales>()
+                    .cloned()
+                    .map(Some)
+            })
             .unwrap_or_else(|| {
-                Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port())
-            });
-        runtime_ctx.shared_insert(selected.clone());
-        extensions.insert(selected);
-    }
+                Some(
+                rustok_channel::locale_policy::in_process_channel_locale_policy_transaction_port(),
+            )
+            })
+    } else {
+        None
+    };
+    runtime_ctx.shared_insert(channel_transaction_locales.clone());
+    extensions.insert(channel_transaction_locales);
 
     #[cfg(feature = "mod-flex")]
     if let Some(donors) = extensions
@@ -1299,17 +1318,11 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             .unwrap_or_else(|| {
                 flex::in_process_registered_generic_attached_values_transaction_port(donors.clone())
             });
-        let locale = runtime_ctx.shared_get::<Option<Locales>>().flatten();
         let admission = runtime_ctx
             .shared_get::<Admission>()
             .or_else(|| extensions.get::<Admission>().cloned())
             .unwrap_or_else(|| {
-                super::flex_registered_donor::shared(
-                    db.clone(),
-                    registry.clone(),
-                    donors,
-                    locale.clone(),
-                )
+                super::flex_registered_donor::shared(db.clone(), registry.clone(), donors)
             });
         runtime_ctx.shared_insert(storage.clone());
         runtime_ctx.shared_insert(admission.clone());
@@ -1459,7 +1472,11 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             .map(|binding| CartShippingRuntime::new(binding.storefront.clone()))
             .unwrap_or_default()
             .with_region_tax_policy(region)
-            .with_locale_policy(runtime_ctx.shared_get::<Option<Locales>>().flatten());
+            .with_locale_policy(
+                runtime_ctx
+                    .shared_get::<Option<ChannelTransactionLocales>>()
+                    .flatten(),
+            );
         let shipping = match tax {
             Some(tax) => shipping.with_tax_calculation_port(tax),
             None => shipping,
@@ -1725,34 +1742,26 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     let locale_policies = rustok_tenant::application_locale_policy_port(selected_locales);
     runtime_ctx.shared_insert(locale_policies.clone());
     extensions.insert(locale_policies.clone());
-    if registry.contains("channel") {
-        type ChannelLocales = rustok_channel_ports::SharedChannelLocalePolicyPort;
-        let selected = runtime_ctx
+    type ChannelLocales = rustok_channel_ports::SharedChannelLocalePolicyPort;
+    let selected_channel_locales = if registry.contains("channel") {
+        runtime_ctx
             .shared_get::<Option<ChannelLocales>>()
-            .or_else(|| runtime_ctx.shared_get::<ChannelLocales>().map(Some))
             .or_else(|| extensions.get::<Option<ChannelLocales>>().cloned())
+            .or_else(|| runtime_ctx.shared_get::<ChannelLocales>().map(Some))
             .or_else(|| extensions.get::<ChannelLocales>().cloned().map(Some))
             .unwrap_or_else(|| {
                 Some(
                     rustok_channel::locale_policy::in_process_channel_locale_policy_port(
                         db.clone(),
                         runtime_ctx.shared_get(),
-                        locale_policies,
                     ),
                 )
-            });
-        runtime_ctx.shared_insert(selected.clone());
-        extensions.insert(selected.clone());
-        if let Some(port) = selected {
-            runtime_ctx.shared_insert(port.clone());
-            extensions.insert(port);
-        }
-    }
-    let storefront_languages = selected_tenant
-        .clone()
-        .map(rustok_tenant::ports::storefront_languages);
-    runtime_ctx.shared_insert(storefront_languages.clone());
-    extensions.insert(storefront_languages);
+            })
+    } else {
+        None
+    };
+    runtime_ctx.shared_insert(selected_channel_locales.clone());
+    extensions.insert(selected_channel_locales);
     extensions.insert(selected_tenant.clone());
     if let Some(binding) = selected_tenant {
         extensions.insert(binding);
@@ -2275,6 +2284,65 @@ mod tests {
     use rustok_core::{EventBus, ModuleRegistry};
     use rustok_index::IndexModule;
     use rustok_search::SearchModule;
+
+    #[tokio::test]
+    async fn channel_transaction_locale_binding_preserves_selected_and_withdrawn_port() {
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_channel_ports::SharedChannelLocalePolicyTransactionPort;
+        use std::sync::Arc;
+        type Binding = SharedChannelLocalePolicyTransactionPort<sea_orm::DatabaseTransaction>;
+
+        let registry = ModuleRegistry::new().register(rustok_channel::ChannelModule);
+        let settings = RustokSettings::default();
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let make_context = || ServerRuntimeContext::new(db.clone(), settings.clone());
+        let compose = |ctx: ServerRuntimeContext, registry: &ModuleRegistry| {
+            build_shared_runtime_extensions_with_host_providers(
+                registry,
+                &settings,
+                ctx,
+                crate::auth::test_auth_config("channel-transaction-binding-test".into()),
+            )
+            .unwrap()
+        };
+
+        let ctx = make_context();
+        let extensions = compose(ctx.clone(), &registry);
+        let runtime = ctx.shared_get::<Option<Binding>>().flatten().unwrap();
+        assert!(Arc::ptr_eq(
+            &runtime,
+            extensions
+                .get::<Option<Binding>>()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+        ));
+
+        let ctx = make_context();
+        let selected =
+            rustok_channel::locale_policy::in_process_channel_locale_policy_transaction_port();
+        ctx.shared_insert(Some(selected.clone()));
+        let extensions = compose(ctx.clone(), &registry);
+        assert!(Arc::ptr_eq(
+            &selected,
+            extensions
+                .get::<Option<Binding>>()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+        ));
+
+        let ctx = make_context();
+        ctx.shared_insert(selected);
+        ctx.shared_insert(None::<Binding>);
+        let extensions = compose(ctx.clone(), &registry);
+        assert!(extensions.get::<Option<Binding>>().unwrap().is_none());
+        assert!(ctx.shared_get::<Option<Binding>>().unwrap().is_none());
+
+        let ctx = make_context();
+        let extensions = compose(ctx, &ModuleRegistry::new());
+        assert!(extensions.get::<Option<Binding>>().unwrap().is_none());
+    }
 
     #[tokio::test]
     async fn configured_recovery_binding_is_off_by_default_and_rejects_missing_owner() {
@@ -3680,7 +3748,7 @@ mod lifecycle_tests {
             Some(flex::in_process_attached_values_transaction_port(
                 flex_ports::FlexDonorRegistry::default(),
             )),
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         );
         let events = rustok_core::events::TransactionalEventBus::new(Arc::new(
             rustok_outbox::OutboxTransport::new(ctx.db_clone()),

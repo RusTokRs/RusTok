@@ -79,16 +79,16 @@ See [the decision](../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
 - `ReplyService::with_audience_facts(db, event_bus, SharedForumAudienceFactsPort) -> ReplyService`
 - `pub struct ForumReplyCreateAudienceAuthorizationService`, `ForumReplyCreateAudienceAuthorization`
 - `ReplyService::update_command(tenant_id, reply_id, security, UpdateReplyCommandInput) -> ReplyResponse`
-- `CategoryService::tree(tenant_id, security, CategoryTreeQuery) -> CategoryTreeResponse`
-- `CategoryService::move_category(tenant_id, category_id, security, MoveCategoryInput) -> MoveCategoryResponse`
-- `CategoryService::reorder_siblings(tenant_id, security, ReorderCategorySiblingsInput) -> ReorderCategorySiblingsResponse`
+- `CategoryService::tree(storage, security, CategoryTreeQuery) -> CategoryTreeResponse`
+- `CategoryService::move_category(storage, category_id, security, MoveCategoryInput) -> MoveCategoryResponse`
+- `CategoryService::reorder_siblings(storage, security, ReorderCategorySiblingsInput) -> ReorderCategorySiblingsResponse`
 - `CategoryService::archive_subtree(storage, category_id, security) -> CategorySubtreeLifecycleResponse`
 - `CategoryService::restore_subtree(storage, category_id, security) -> CategorySubtreeLifecycleResponse`
 - `CategoryService::delete(storage, category_id, security) -> ()` archives the subtree with delete permission.
-- `CategoryService::topic_policy(tenant_id, category_id, security) -> CategoryTopicPolicyResponse`
-- `CategoryService::set_topic_policy(tenant_id, category_id, security, UpdateCategoryTopicPolicyInput) -> CategoryTopicPolicyResponse`
-- `CategoryService::create_with_topic_policy(tenant_id, security, CreateCategoryInput, Option<bool>) -> CategoryResponse` — commits category metadata, its Taxonomy projection and an optional initial `allows_topics` value in one transaction; an explicit policy requires `forum_categories:manage`.
-- `CategoryService::update_with_topic_policy(tenant_id, category_id, security, UpdateCategoryInput, Option<bool>) -> CategoryResponse` — commits metadata and an optional `allows_topics` change in one transaction; an explicit policy requires `forum_categories:manage`.
+- `CategoryService::topic_policy(storage, category_id, security) -> CategoryTopicPolicyResponse`
+- `CategoryService::set_topic_policy(storage, category_id, security, UpdateCategoryTopicPolicyInput) -> CategoryTopicPolicyResponse`
+- `CategoryService::create_with_topic_policy(storage, security, CreateCategoryInput, Option<bool>) -> CategoryResponse` — commits category metadata, its Taxonomy projection and an optional initial `allows_topics` value in one transaction; an explicit policy requires `forum_categories:manage`.
+- `CategoryService::update_with_topic_policy(storage, category_id, security, UpdateCategoryInput, Option<bool>) -> CategoryResponse` — commits metadata and an optional `allows_topics` change in one transaction; an explicit policy requires `forum_categories:manage`.
 - `pub struct ForumCategoryTopicCreateAudiencePolicyService`
 - `ForumCategoryTopicCreateAudiencePolicyService::get(tenant_id, category_id, security) -> ForumCategoryTopicCreateAudiencePolicy`
 - `ForumCategoryTopicCreateAudiencePolicyService::set(tenant_id, category_id, security, SetForumCategoryTopicCreateAudiencePolicyInput) -> ForumCategoryTopicCreateAudiencePolicy`
@@ -143,14 +143,14 @@ See [the decision](../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
 - The canonical tree returns the complete tenant hierarchy in deterministic `(position, id)` sibling order through one owner call bounded to 2048 nodes and zero-based depth 16.
 - Each node includes `parent_id`, `depth`, direct `children_count`, `has_children`, localized breadcrumbs, `allows_topics`, `archived_at`, `is_archived` and nested children.
 - REST entry point: `GET /api/forum/categories/tree`.
-- GraphQL entry point: `forumCategoryTree(tenantId, locale, fallbackLocale)` on the merged `ForumQuery`.
+- GraphQL entry point: `forumCategoryTree(locale, fallbackLocale)` on the merged `ForumQuery`.
 - Categories without any localized translation fail closed instead of returning empty `name`/`slug` fields.
 - The legacy flat category list remains a bounded compatibility projection and is not the canonical hierarchy contract.
 ### Category placement commands
 - Added: `MoveCategoryInput`, `ReorderCategorySiblingsInput`, `CategoryPlacementResponse`, `MoveCategoryResponse`, `ReorderCategorySiblingsResponse`.
 - `move_category` serializes hierarchy mutations per tenant, rejects cycles, foreign parents and depth overflow, and normalizes source and destination sibling positions in one transaction.
 - `reorder_siblings` requires the complete direct-child set exactly once and persists contiguous zero-based positions atomically.
-- REST entry points: `PUT /api/forum/categories/{id}/move` and `PUT /api/forum/categories/reorder`.
+- REST publishes `PUT /api/forum/categories/{id}/move` and `PUT /api/forum/categories/reorder`. GraphQL publishes `moveForumCategory(categoryId, input)` and `reorderForumCategorySiblings(input)`. Both transports use the admitted `StorageScope`.
 - PostgreSQL and SQLite reject category writes whose resulting zero-based depth would exceed 16, including internal direct writes that bypass owner services.
 - Generic `CategoryService::update` rejects `position`; placement changes must use `move_category` or `reorder_siblings`.
 ### Category subtree lifecycle

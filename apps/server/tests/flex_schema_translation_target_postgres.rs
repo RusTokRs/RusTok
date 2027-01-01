@@ -87,11 +87,11 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let standalone = FlexStandaloneSeaOrmService::new(
         seed_connection.clone(),
         std::sync::Arc::new(rustok_outbox::OutboxTransport::new(seed_connection.clone())),
-        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
     );
     let schema = standalone
         .create_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             CreateFlexSchemaCommand {
                 slug: "schema_copy_evidence".to_string(),
@@ -355,6 +355,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     standalone
         .update_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             schema.id,
             UpdateFlexSchemaCommand {
@@ -391,6 +392,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     standalone
         .update_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             schema.id,
             UpdateFlexSchemaCommand {
@@ -443,6 +445,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     standalone
         .update_schema(
             tenant_id,
+            &rustok_api::RuntimeLocale::new("en").unwrap(),
             Some(Uuid::new_v4()),
             schema.id,
             UpdateFlexSchemaCommand {
@@ -642,7 +645,6 @@ async fn verify_commit_order_and_legacy_cursor(
     let standalone = FlexStandaloneSeaOrmService::new(
         database.clone(),
         Arc::new(rustok_outbox::OutboxTransport::new(database.clone())),
-        Some(rustok_tenant::in_process_tenant_locale_policy_transaction_port()),
     );
     let mut ids = Vec::new();
     for slug in ["first_schema", "second_schema"] {
@@ -650,6 +652,7 @@ async fn verify_commit_order_and_legacy_cursor(
             standalone
                 .create_schema(
                     tenant_id,
+                    &rustok_api::RuntimeLocale::new("en").unwrap(),
                     None,
                     CreateFlexSchemaCommand {
                         slug: slug.into(),

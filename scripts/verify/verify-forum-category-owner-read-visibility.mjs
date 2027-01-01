@@ -83,7 +83,7 @@ for (const residual of [
 for (const marker of [
   "pub(crate) async fn hidden_category_ids_for_viewer(",
   "pub(crate) async fn is_category_visible_to_viewer(",
-  "forum_category::Column::TenantId.eq(tenant_id)",
+  ".rows::<forum_category::Entity>()",
   "CategoryVisibilitySnapshot::load_with_port(",
   "Err(ForumError::CategoryNotFound(_)) => Ok(false)",
   "ForumCategoryVisibility::Public",
@@ -141,7 +141,7 @@ const pageRead = between(
 );
 for (const marker of [
   "enforce_scope(&security, Resource::ForumCategories, Action::List)?",
-  ".hidden_category_ids_for_viewer(tenant_id, !security.is_public_read())",
+  ".hidden_category_ids_for_viewer(storage, !security.is_public_read())",
   ".list_paginated_with_locale_fallback_and_hidden_categories(",
   "hidden_category_ids: &hidden_category_ids,",
 ]) {
@@ -157,7 +157,7 @@ for (const marker of [
   ".load_scoped_categories(",
   "pub(in crate::services) async fn list_paginated_with_locale_fallback_and_hidden_categories(",
   "forum_category::Column::Id.is_not_in(hidden_category_ids.to_vec())",
-  "visible_categories_query(filter.tenant_id, filter.hidden_category_ids)",
+  "visible_categories_query(filter.storage, filter.hidden_category_ids)",
   ".paginate(&self.db,",
   "let total = paginator.num_items().await?",
   "let categories = paginator.fetch_page",
@@ -168,7 +168,7 @@ for (const marker of [
 // not that the query binding happens to be named `query`. Both the count and the page must come from
 // that same paginator, so a hidden row cannot be counted and excluded from the page (or the reverse).
 const categoryFilterIndex = categorySelector.indexOf(
-  "visible_categories_query(filter.tenant_id, filter.hidden_category_ids)",
+  "visible_categories_query(filter.storage, filter.hidden_category_ids)",
 );
 const categoryPaginatorIndex = categorySelector.indexOf(".paginate(&self.db,");
 const categoryCountIndex = categorySelector.indexOf("let total = paginator.num_items().await?");

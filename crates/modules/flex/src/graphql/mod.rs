@@ -18,6 +18,18 @@ pub use query::FlexQuery;
 pub use runtime::{AttachedValuesCommandError, AttachedValuesGraphqlPort, FlexGraphqlRuntime};
 pub use types::*;
 
+fn standalone_locale(
+    ctx: &Context<'_>,
+    explicit: Option<&str>,
+) -> Result<rustok_api::RuntimeLocale> {
+    crate::standalone_operation_locale(
+        explicit,
+        ctx.data_opt::<rustok_api::RequestContext>()
+            .map(|request| request.locale.as_str()),
+    )
+    .map_err(map_flex_error)
+}
+
 fn require_authenticated_access(
     ctx: &Context<'_>,
     permission: Permission,

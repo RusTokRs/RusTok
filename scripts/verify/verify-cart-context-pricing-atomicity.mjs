@@ -18,6 +18,7 @@ export const sourceFiles = {
   owner: "crates/modules/rustok-cart/src/owner_ports.rs",
   guarded: "crates/modules/rustok-cart/src/guarded_ports.rs",
   context: "crates/modules/rustok-cart/src/services/cart/context.rs",
+  cartService: "crates/modules/rustok-cart/src/services/cart.rs",
   types: "crates/modules/rustok-cart/ports/src/pricing.rs",
   projection: "crates/modules/rustok-cart/ports/src/context_projection.rs",
   pricing: "crates/modules/rustok-cart/src/services/cart/pricing.rs",
@@ -26,6 +27,7 @@ export const sourceFiles = {
   checkout: "crates/modules/rustok-cart/src/services/cart/checkout.rs",
   snapshot: "crates/modules/rustok-cart/src/checkout_snapshot.rs",
   atomic: "crates/modules/rustok-cart/src/atomic_checkout_port.rs",
+  atomicContract: "crates/modules/rustok-cart/ports/src/atomic_checkout.rs",
   lib: "crates/modules/rustok-cart/src/lib.rs",
   planner: "crates/modules/rustok-commerce/src/storefront_checkout_pricing.rs",
   rest: "crates/modules/rustok-commerce/src/controllers/store/carts/shipping_owner_reads.rs",
@@ -112,9 +114,16 @@ export function verifyCartContextPricingAtomicity({ root = repository } = {}) {
     ["plan.scope != target", "apply_pricing_updates("],
     ["apply_pricing_updates(", "let updated = apply_context_input("],
     ["apply_context_input(", "recalculate_totals("],
-    ["recalculate_totals(", "txn.commit()"],
+    ["recalculate_totals(", "self.finish_with_response("],
   ])
     before(update, first, second, "one locked context/price adoption");
+  const finish = body(sources.cartService, "finish_with_response");
+  before(finish, ".response_on(", "txn.commit()", "localized response before commit");
+  require(finish, "txn.rollback().await?", "response failure rollback");
+  require(sources.atomicContract, "pub effective_locale_code: Option<String>", "checkout quotes bind effective locale");
+  require(sources.planner, "effective_locale_code: pricing_cart.locale_code", "pricing resolver publishes exact normalized locale");
+  const checkoutAdoption = body(sources.checkout, "apply_checkout_pricing_plan");
+  before(checkoutAdoption, "pricing_plan.effective_locale_code != expected_locale", "for update in pricing_plan.line_items", "locale proof before price effects");
   require(update, "PricingCoverage::Complete", "context repricing is complete, not a supplied subset");
   require(update, "ensure_preserved_price_basis(", "explicit preserve validation");
   for (const foreign of [

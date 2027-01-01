@@ -932,7 +932,7 @@ pub fn native_cart_shipping_runtime(
         db,
     ))
     .with_locale_policy(Some(
-        rustok_test_utils::locale_policy::fixture_tenant_locale_policy(),
+        rustok_test_utils::locale_policy::fixture_channel_locale_policy(),
     ))
     .with_region_tax_policy(rustok_cart::CartRegionTaxPolicyRuntime::new(
         rustok_region::read_region_tax_policy_projection_in_tx,

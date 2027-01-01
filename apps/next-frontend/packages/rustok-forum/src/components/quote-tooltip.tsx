@@ -12,13 +12,12 @@ function normalizeQuoteText(value: string): string {
 }
 
 interface QuoteTooltipProps {
-  tenantId?: string;
   tenantSlug?: string;
   /** The currently rendered thread. A quote from a closed composer replies here. */
   replyTopic: { id: string; title: string } | null;
 }
 
-export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipProps) {
+export function QuoteTooltip({ tenantSlug, replyTopic }: QuoteTooltipProps) {
   const { state, openReply, appendQuote, captureEditorSession } = useComposer();
   const forum = useTranslations('Forum');
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
@@ -167,7 +166,6 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
     const selectionVersion = selectionVersionRef.current;
     try {
       const quoteLookup = {
-        tenantId,
         tenantSlug,
         token: !tenantSlug || auth.tenant === tenantSlug ? auth.token || undefined : undefined,
         targetKind,

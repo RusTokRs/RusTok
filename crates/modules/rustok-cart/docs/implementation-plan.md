@@ -861,6 +861,9 @@ WASM and remote-port verification remain unproven. New source regressions were a
 
 ## Selected Cart Tenant locale and transaction response (2027-01-01)
 
+Historical checkpoint: superseded by the selected Channel transaction cutover
+below; do not reconstruct the previous Tenant-based admission.
+
 CodeGraph traced `cart_fallback_locale` to ordinary add, marketplace add,
 and Cart response projection. Cart now uses its existing shipping/Region/
 Tax composition binding to select `rustok-tenant-ports` locale transaction
@@ -907,3 +910,45 @@ context/lifecycle tests still pass. Strict Cart and Tenant FBA layouts,
 multilingual, priced-write and GraphQL cart-read source guards, and locked
 metadata table pass: 71 owners / 48 nested ports / 104 portable pairs /
 4 DDL-only Flex root pairs.
+The locked `mod-commerce,mod-flex` production server and Cart storefront
+SSR library typechecks passed, together with Cart shipping/Region/Tax
+provider, Commerce Customer/Fulfillment provider, module-surface,
+checkout, GraphQL parity, Fulfillment failure and both migration smoke
+fixtures. These integration targets were compiled, not executed. The
+previously invalid `None::<Read>()` expression in the existing Fulfillment
+withdrawal fixture was corrected to the enum value; its withdrawal
+assertion was preserved. No live PostgreSQL/deployed-profile evidence.
+
+## Channel-selected Cart language and pricing identity (2027-01-01)
+
+Cart now consumes only `rustok-channel-ports` for channel-scoped locale
+admission, replacing its Tenant ports package edge. Independent authoring
+uses canonical runtime syntax and the neutral presentation seed where absent,
+and its required active storage scope remains a separate platform fence.
+New channel Carts persist their selected effective locale before any pricing
+observation; an ID-only Channel selector stays ID-only rather than gaining a
+synthetic slug. Existing localized operations acquire the namespace and selected
+Channel proofs before Cart row locks and recheck the observed Channel identity
+under the lock. Unlike fresh writes, historical checkout/abandonment display
+does not acquire a new publication grant. Both normal and marketplace writes
+use the same admission; selected provider withdrawal or disabled language
+refuses fresh effects. The response is still built before commit.
+
+The atomic checkout price plan now binds the effective normalized locale
+alongside currency, region and Channel. Cart rechecks it under its checkout
+CAS transaction; mismatched evidence rolls back before applying line prices.
+The Commerce prepared-order planner reads the saved Cart language rather than
+renegotiating it with Tenant or current Channel publication. The general
+Commerce storefront context (pre-quote request resolution / language options)
+still requires migration to the selected Channel before the whole transport
+cutover is complete; no plan or owner can use a guessed default after pricing.
+See the [canonical migration sequence](../../../../docs/research/fluid-backend-architecture-unified-plan.md#channel-language-ownership-cutover).
+
+Verification: 118 distinct Cart/portable and 403 Commerce library/module
+tests passed (521 total), including native SQLite exact Channel default,
+disabled language, immutable checkout title and substituted price-locale
+rollback. Fifty source regression cases and strict Cart FBA/locked table
+passed. Locked server Commerce/Flex + Cart SSR and affected integration
+fixtures compiled; live PostgreSQL and deployed acceptance not claimed.
+The locked normal/build Cart tree contains Channel ports, neither Tenant
+ports nor Tenant/Channel owner runtime. Current FBA count 71/48/104/4.

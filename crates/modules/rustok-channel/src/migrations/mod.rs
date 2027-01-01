@@ -25,6 +25,7 @@ mod m20261214_000022_bind_legacy_homepages_to_default_channel;
 mod m20261214_000023_bind_legacy_shop_routes_to_default_channel;
 mod m20261224_000024_retire_channel_module_bindings;
 mod m20261224_000025_archive_channel_module_bindings;
+mod m20270101_000026_materialize_channel_language_policy;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -70,6 +71,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261214_000023_bind_legacy_shop_routes_to_default_channel::Migration),
         Box::new(m20261224_000024_retire_channel_module_bindings::Migration),
         Box::new(m20261224_000025_archive_channel_module_bindings::Migration),
+        Box::new(m20270101_000026_materialize_channel_language_policy::Migration),
     ]
 }
 
@@ -101,6 +103,13 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         MigrationDependencyDescriptor::new(
             MODULE_BINDING_ARCHIVE_MIGRATION,
             vec![MODULE_BINDING_RETIREMENT_MIGRATION],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20270101_000026_materialize_channel_language_policy",
+            vec![
+                MODULE_BINDING_ARCHIVE_MIGRATION,
+                "m20260726_000001_enforce_tenant_locale_policy",
+            ],
         ),
     ]
 }

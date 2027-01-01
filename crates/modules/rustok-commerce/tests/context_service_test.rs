@@ -1,15 +1,18 @@
 use rust_decimal::Decimal;
-use rustok_api::{
-    LocalePolicy, LocalePolicyEntry, LocalePolicyPort, PortContext, PortError, StorefrontLanguages,
-    TenantLocale,
+use rustok_api::{PortContext, PortError, RuntimeLocale};
+use rustok_channel_ports::{
+    CHANNEL_LOCALE_POLICY_KEY, ChannelLocaleConfiguration, ChannelLocalePolicy,
+    ChannelLocalePolicyPort, ChannelLocaleProjection, ReplaceChannelLocalePolicy,
+    SharedChannelLocalePolicyPort,
 };
-use rustok_commerce::dto::ResolveStoreContextInput;
-use rustok_commerce::services::StoreContextService;
+use rustok_commerce::{
+    StoreContextError, dto::ResolveStoreContextInput, services::StoreContextService,
+};
 use rustok_region::dto::{CreateRegionInput, RegionTranslationInput};
 use rustok_region::services::RegionService;
 use rustok_test_utils::db::setup_test_db;
-use sea_orm::DatabaseConnection;
-use std::str::FromStr;
+use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
+use std::{str::FromStr, sync::Arc};
 use uuid::Uuid;
 
 mod support;
@@ -17,276 +20,263 @@ mod support;
 async fn setup() -> (DatabaseConnection, StoreContextService, RegionService) {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;
+    let selected =
+        rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(), None);
     (
         db.clone(),
-        StoreContextService::new(
-            rustok_test_host::storefront_languages(db.clone()),
-            std::sync::Arc::new(RegionService::new(db.clone())),
-        ),
+        StoreContextService::new(selected, Arc::new(RegionService::new(db.clone()))),
         RegionService::new(db),
     )
 }
 
-#[tokio::test]
-async fn resolve_context_uses_tenant_locales_and_region_currency() {
-    let (db, service, regions) = setup().await;
-    let tenant_id = Uuid::new_v4();
-    seed_tenant_context(&db, tenant_id).await;
-    let region = regions
-        .create_region(
-            tenant_id,
-            CreateRegionInput {
-                translations: vec![RegionTranslationInput {
-                    locale: "en".to_string(),
-                    name: "Europe".to_string(),
-                }],
-                currency_code: "eur".to_string(),
-                tax_provider_id: None,
-                tax_rate: Decimal::from_str("20.00").expect("valid decimal"),
-                tax_included: true,
-                country_tax_policies: None,
-                countries: vec!["de".to_string(), "fr".to_string()],
-                metadata: serde_json::json!({ "source": "context-test" }),
-            },
-        )
-        .await
-        .expect("region should be created");
-
-    let resolved = service
-        .resolve_context(
-            tenant_id,
-            ResolveStoreContextInput {
-                region_id: Some(region.id),
-                country_code: None,
-                locale: Some("de".to_string()),
-                currency_code: None,
-            },
-        )
-        .await
-        .expect("context should resolve");
-
-    assert_eq!(resolved.locale, "de");
-    assert_eq!(resolved.default_locale, "en");
-    assert_eq!(
-        resolved.available_locales,
-        vec!["en".to_string(), "de".to_string()]
-    );
-    assert_eq!(resolved.currency_code.as_deref(), Some("EUR"));
-    assert_eq!(
-        resolved.region.as_ref().map(|value| value.id),
-        Some(region.id)
-    );
-}
-
-#[tokio::test]
-async fn resolve_context_uses_owner_canonical_locale_tags() {
-    let (db, service, _) = setup().await;
-    let tenant_id = Uuid::new_v4();
-    seed_tenant_context(&db, tenant_id).await;
-    insert_tenant_locale(&db, tenant_id, "pt-BR", "Portuguese", "Português", false).await;
-
-    let resolved = service
-        .resolve_context(
-            tenant_id,
-            ResolveStoreContextInput {
-                region_id: None,
-                country_code: None,
-                locale: Some("pt_br".to_string()),
-                currency_code: None,
-            },
-        )
-        .await
-        .expect("canonical tenant locale should resolve");
-
-    assert_eq!(resolved.locale, "pt-BR");
-    assert!(resolved.available_locales.contains(&"pt-BR".to_string()));
-}
-
-struct CurrentLocalePolicy(Result<LocalePolicy, PortError>);
-
-#[async_trait::async_trait]
-impl LocalePolicyPort for CurrentLocalePolicy {
-    async fn read_locale_policy(&self, context: PortContext) -> Result<LocalePolicy, PortError> {
-        assert_eq!(context.locale, rustok_api::PLATFORM_FALLBACK_LOCALE);
-        assert_eq!(context.deadline_ms, Some(3000));
-        self.0.clone()
-    }
-}
-
-fn languages(policy: Result<LocalePolicy, PortError>) -> StorefrontLanguages {
-    StorefrontLanguages(std::sync::Arc::new(CurrentLocalePolicy(policy)))
-}
-
-fn french_locale_policy() -> LocalePolicy {
-    let french = TenantLocale::new("fr").unwrap();
-    LocalePolicy {
-        revision: 2,
-        default_locale: french.clone(),
-        locales: vec![LocalePolicyEntry {
-            locale: french,
-            name: "French".into(),
-            native_name: "Français".into(),
-            is_default: true,
-            is_enabled: true,
-            fallback_locale: None,
-        }],
-    }
-}
-
-fn english_store_context_request() -> ResolveStoreContextInput {
-    ResolveStoreContextInput {
-        locale: Some("en".into()),
-        region_id: None,
-        country_code: None,
-        currency_code: None,
-    }
-}
-
-#[tokio::test]
-async fn resolve_context_uses_current_policy_after_a_tenant_default_switch() {
-    let (_, _, regions) = setup().await;
-    let tenant_id = Uuid::new_v4();
-    let service = StoreContextService::new(
-        languages(Ok(french_locale_policy())),
-        std::sync::Arc::new(regions),
-    );
-    let result = service
-        .resolve_context(tenant_id, english_store_context_request())
-        .await
-        .expect("a newer valid locale policy is not a failed tenant admission");
-
-    assert_eq!(result.default_locale, "fr");
-    assert_eq!(result.locale, "fr");
-    assert_eq!(result.available_locales, vec!["fr".to_string()]);
-    assert_eq!(service.load_default_locale(tenant_id).await.unwrap(), "fr");
-}
-
-#[tokio::test]
-async fn host_selected_language_binding_cannot_be_recreated_from_local_storage() {
-    let (db, _, _) = setup().await;
-    let tenant = Uuid::new_v4();
-    seed_tenant_context(&db, tenant).await;
-    let local = rustok_test_host::storefront_languages(db.clone());
-    let selected = languages(Ok(french_locale_policy()));
-    let host = rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(local);
-    let withdrawn = host
-        .clone()
-        .with_shared_value::<Option<StorefrontLanguages>>(None);
-    for host in [rustok_api::HostRuntimeContext::new(db), withdrawn] {
-        let error = StoreContextService::from_host(&host)
-            .resolve_context(tenant, english_store_context_request())
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(error, rustok_commerce::StoreContextError::TenantBoundary {
-            code, retryable: true, ..
-        } if code == "commerce.storefront_tenant_provider_missing")
-        );
-    }
-    let remote = host.with_shared_value(Some(selected));
-    let actual = StoreContextService::from_host(&remote)
-        .resolve_context(tenant, english_store_context_request())
-        .await
-        .unwrap();
-    assert_eq!(actual.default_locale, "fr");
-    assert_eq!(actual.locale, "fr");
-}
-
-struct PendingLanguages;
-#[async_trait::async_trait]
-impl LocalePolicyPort for PendingLanguages {
-    async fn read_locale_policy(&self, _: PortContext) -> Result<LocalePolicy, PortError> {
-        std::future::pending().await
-    }
-}
-
-#[tokio::test]
-async fn selected_storefront_languages_have_a_caller_deadline() {
-    let tenant = Uuid::new_v4();
-    let binding = StorefrontLanguages(std::sync::Arc::new(PendingLanguages));
-    let service = StoreContextService::with_selected_ports(Some(binding), None);
-    let error = tokio::time::timeout(
-        std::time::Duration::from_secs(7),
-        service.resolve_context(tenant, english_store_context_request()),
+async fn seed_tenant_context(db: &DatabaseConnection, tenant_id: Uuid) {
+    rustok_test_host::insert_project(
+        db,
+        tenant_id,
+        "Context project",
+        &format!("context-{tenant_id}"),
+        "en",
+        None,
     )
     .await
-    .expect("Commerce must enforce the combined caller deadline")
-    .unwrap_err();
-    assert!(
-        matches!(error, rustok_commerce::StoreContextError::TenantBoundary {
-            code, kind: rustok_api::PortErrorKind::Timeout, retryable: true, ..
-        } if code == "commerce.tenant_read_deadline_exceeded")
-    );
+    .unwrap();
+}
+
+fn policy(default: &str, enabled: &[&str], revision: i64) -> ChannelLocaleConfiguration {
+    ChannelLocaleConfiguration {
+        revision,
+        policy: ChannelLocalePolicy {
+            default_locale: RuntimeLocale::new(default).unwrap(),
+            locales: enabled
+                .iter()
+                .map(|tag| RuntimeLocale::new(tag).unwrap())
+                .collect(),
+            fallbacks: Default::default(),
+        },
+    }
+}
+
+async fn seed_channel(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    slug: &str,
+    config: ChannelLocaleConfiguration,
+) -> Uuid {
+    let id = Uuid::new_v4();
+    let now = chrono::Utc::now().fixed_offset();
+    rustok_channel::entities::channel::ActiveModel {
+        id: Set(id),
+        tenant_id: Set(tenant),
+        slug: Set(slug.into()),
+        is_active: Set(true),
+        is_default: Set(false),
+        settings: Set(serde_json::json!({(CHANNEL_LOCALE_POLICY_KEY): config})),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    id
+}
+
+fn input(locale: Option<&str>) -> ResolveStoreContextInput {
+    ResolveStoreContextInput {
+        locale: locale.map(str::to_owned),
+        ..Default::default()
+    }
 }
 
 #[tokio::test]
-async fn resolve_context_preserves_default_for_the_legacy_empty_locale_policy() {
-    let (_, _, regions) = setup().await;
-    let tenant_id = Uuid::new_v4();
-    let mut legacy_policy = french_locale_policy();
-    legacy_policy.revision = 0;
-    legacy_policy.locales.clear();
-    let service =
-        StoreContextService::new(languages(Ok(legacy_policy)), std::sync::Arc::new(regions));
-
-    let result = service
-        .resolve_context(tenant_id, english_store_context_request())
+async fn exact_channel_language_is_independent_of_tenant_and_other_channels() {
+    let (db, service, _) = setup().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant_context(&db, tenant).await;
+    // No Tenant locale rows; two unrelated Channel defaults.
+    let shop = seed_channel(
+        &db,
+        tenant,
+        "shop",
+        policy("sr-Latn-RS", &["sr-Latn-RS", "en"], 1),
+    )
+    .await;
+    let other = seed_channel(&db, tenant, "other", policy("fr", &["fr"], 1)).await;
+    let first = service
+        .resolve_context(tenant, Some(shop), Some("shop"), input(None))
         .await
         .unwrap();
-    assert_eq!(result.locale, "fr");
-    assert_eq!(result.available_locales, vec!["fr".to_string()]);
+    assert_eq!(first.locale, "sr-Latn-RS");
+    assert_eq!(first.available_locales, ["sr-Latn-RS", "en"]);
+    assert_eq!(
+        service
+            .resolve_context(tenant, Some(shop), None, input(Some("sr_latn_rs")))
+            .await
+            .unwrap()
+            .locale,
+        "sr-Latn-RS"
+    );
+    assert_eq!(
+        service
+            .resolve_context(tenant, Some(other), None, input(None))
+            .await
+            .unwrap()
+            .locale,
+        "fr"
+    );
+    assert!(matches!(
+        service
+            .resolve_context(tenant, Some(shop), None, input(Some("fr")))
+            .await,
+        Err(StoreContextError::Validation(_))
+    ));
+    assert!(
+        service
+            .resolve_context(tenant, Some(shop), Some("other"), input(None))
+            .await
+            .is_err()
+    );
+    assert!(
+        service
+            .resolve_context(tenant, None, Some("shop"), input(None))
+            .await
+            .is_err()
+    );
+    assert!(
+        service
+            .resolve_context(Uuid::new_v4(), Some(shop), None, input(None))
+            .await
+            .is_err()
+    );
+    let mut row: rustok_channel::entities::channel::ActiveModel =
+        rustok_channel::entities::channel::Entity::find_by_id(shop)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+    row.settings = Set(serde_json::json!({(CHANNEL_LOCALE_POLICY_KEY): policy("en", &["en"], 2)}));
+    row.update(&db).await.unwrap();
+    assert_eq!(
+        service
+            .resolve_context(tenant, Some(shop), None, input(None))
+            .await
+            .unwrap()
+            .locale,
+        "en"
+    );
+    assert!(
+        service
+            .resolve_context(tenant, Some(shop), None, input(Some("sr-Latn-RS")))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        service
+            .resolve_context(tenant, Some(other), None, input(None))
+            .await
+            .unwrap()
+            .locale,
+        "fr"
+    );
+    let detached = StoreContextService::with_selected_ports(None, None);
+    assert_eq!(
+        detached
+            .resolve_context(tenant, None, None, input(Some("pt-BR")))
+            .await
+            .unwrap()
+            .locale,
+        "pt-BR"
+    );
+    assert_eq!(
+        detached
+            .resolve_context(tenant, None, None, input(None))
+            .await
+            .unwrap()
+            .locale,
+        rustok_api::PLATFORM_FALLBACK_LOCALE
+    );
+}
+
+struct LocaleProbe(Option<ChannelLocaleProjection>);
+#[async_trait::async_trait]
+impl ChannelLocalePolicyPort for LocaleProbe {
+    async fn read_locale_policy(
+        &self,
+        context: PortContext,
+        _: Uuid,
+    ) -> Result<ChannelLocaleProjection, PortError> {
+        assert_eq!(context.deadline_ms, Some(3000));
+        assert!(
+            context
+                .claims
+                .contains(&rustok_channel_ports::CHANNEL_LOCALE_POLICY_READ_CLAIM.to_string())
+        );
+        match &self.0 {
+            Some(proof) => Ok(proof.clone()),
+            None => std::future::pending().await,
+        }
+    }
+    async fn replace_publication_locale_policy(
+        &self,
+        _: PortContext,
+        _: Uuid,
+        _: ReplaceChannelLocalePolicy,
+    ) -> Result<ChannelLocaleProjection, PortError> {
+        panic!("read must not mutate policy")
+    }
+}
+#[tokio::test]
+async fn selected_channel_proof_refuses_foreign_inactive_and_invalid_policy() {
+    let tenant = Uuid::new_v4();
+    let channel = Uuid::new_v4();
+    let exact = ChannelLocaleProjection {
+        tenant_id: tenant,
+        channel_id: channel,
+        slug: "shop".into(),
+        is_active: true,
+        configuration: policy("en", &["en"], 1),
+    };
+    let mut foreign = exact.clone();
+    foreign.tenant_id = Uuid::new_v4();
+    let mut inactive = exact.clone();
+    inactive.is_active = false;
+    let mut invalid = exact.clone();
+    invalid.configuration.policy.locales.clear();
+    let mut wrong_channel = exact.clone();
+    wrong_channel.channel_id = Uuid::new_v4();
+    for proof in [foreign, inactive, invalid, wrong_channel] {
+        let service = StoreContextService::with_selected_ports(
+            Some(Arc::new(LocaleProbe(Some(proof)))),
+            None,
+        );
+        assert!(
+            service
+                .resolve_context(tenant, Some(channel), Some("shop"), input(None))
+                .await
+                .is_err()
+        );
+    }
 }
 
 #[tokio::test]
-async fn resolve_context_rejects_foreign_or_invalid_locale_policy() {
-    let (db, _, _) = setup().await;
-    let tenant_id = Uuid::new_v4();
-    let mut disabled_default = french_locale_policy();
-    disabled_default.locales[0].is_enabled = false;
-
-    let mut duplicate = french_locale_policy();
-    duplicate.locales.push(duplicate.locales[0].clone());
-    for (policy, expected_code) in [
-        (duplicate, "tenant.locale_policy_duplicate_locale"),
-        (disabled_default, "tenant.locale_policy_invalid_default"),
-    ] {
-        let service = StoreContextService::new(
-            languages(Ok(policy)),
-            std::sync::Arc::new(RegionService::new(db.clone())),
-        );
-        assert!(matches!(
-            service
-                .resolve_context(tenant_id, english_store_context_request())
-                .await
-                .unwrap_err(),
-            rustok_commerce::StoreContextError::TenantBoundary { code, .. } if code == expected_code
-        ));
-    }
-
-    for code in [
-        "tenant.read_identity_mismatch",
-        "tenant.locale_policy_identity_mismatch",
-    ] {
-        let foreign = StoreContextService::new(
-            languages(Err(PortError::invariant_violation(
-                code,
-                "unexpected scope",
-            ))),
-            std::sync::Arc::new(RegionService::new(db.clone())),
-        );
-        assert!(matches!(
-            foreign.load_default_locale(tenant_id).await,
-            Err(rustok_commerce::StoreContextError::TenantBoundary { code: actual, .. }) if actual == code
-        ));
-    }
-    let inactive = StoreContextService::new(
-        languages(Err(PortError::not_found("tenant.inactive", "Unavailable"))),
-        std::sync::Arc::new(RegionService::new(db)),
+async fn explicit_withdrawal_masks_bare_channel_provider_and_stalled_provider_is_bounded() {
+    let db = setup_test_db().await;
+    let tenant = Uuid::new_v4();
+    let channel = Uuid::new_v4();
+    let stalled: SharedChannelLocalePolicyPort = Arc::new(LocaleProbe(None));
+    let host = rustok_api::HostRuntimeContext::new(db)
+        .with_shared_value(stalled.clone())
+        .with_shared_value(None::<SharedChannelLocalePolicyPort>);
+    let service = StoreContextService::from_host(&host);
+    assert!(
+        matches!(service.resolve_context(tenant, Some(channel), None, input(None)).await,
+        Err(StoreContextError::ChannelBoundary { code, .. }) if code == "commerce.storefront_channel_locale_provider_missing")
     );
-    assert!(matches!(
-        inactive.load_default_locale(tenant_id).await,
-        Err(rustok_commerce::StoreContextError::TenantNotFound(id)) if id == tenant_id
-    ));
+    let service = StoreContextService::with_selected_ports(Some(stalled), None);
+    assert!(
+        matches!(service.resolve_context(tenant, Some(channel), None, input(None)).await,
+        Err(StoreContextError::ChannelBoundary { code, .. }) if code == "commerce.channel_locale_deadline_exceeded")
+    );
 }
 
 #[tokio::test]
@@ -317,6 +307,8 @@ async fn resolve_context_rejects_currency_mismatch_for_region() {
     let error = service
         .resolve_context(
             tenant_id,
+            None,
+            None,
             ResolveStoreContextInput {
                 region_id: Some(region.id),
                 country_code: None,
@@ -331,97 +323,6 @@ async fn resolve_context_rejects_currency_mismatch_for_region() {
     assert!(error_message.contains("USD"));
     assert!(error_message.contains("EUR"));
     assert!(error_message.contains(&region.id.to_string()));
-}
-
-#[tokio::test]
-async fn resolve_context_falls_back_to_default_locale_when_requested_locale_disabled() {
-    let (db, service, regions) = setup().await;
-    let tenant_id = Uuid::new_v4();
-    seed_tenant_context(&db, tenant_id).await;
-    disable_tenant_locale(&db, tenant_id, "de").await;
-    let region = regions
-        .create_region(
-            tenant_id,
-            CreateRegionInput {
-                translations: vec![
-                    RegionTranslationInput {
-                        locale: "en".into(),
-                        name: "Europe".into(),
-                    },
-                    RegionTranslationInput {
-                        locale: "de".into(),
-                        name: "Europa".into(),
-                    },
-                ],
-                currency_code: "eur".to_string(),
-                tax_provider_id: None,
-                tax_rate: Decimal::from_str("20.00").expect("valid decimal"),
-                tax_included: true,
-                country_tax_policies: None,
-                countries: vec!["de".to_string()],
-                metadata: serde_json::json!({ "source": "context-disabled-locale-test" }),
-            },
-        )
-        .await
-        .expect("region should be created");
-
-    let resolved = service
-        .resolve_context(
-            tenant_id,
-            ResolveStoreContextInput {
-                region_id: Some(region.id),
-                country_code: None,
-                locale: Some("de".to_string()),
-                currency_code: None,
-            },
-        )
-        .await
-        .expect("context should resolve with default locale fallback");
-
-    assert_eq!(resolved.locale, "en");
-    assert_eq!(resolved.default_locale, "en");
-    assert_eq!(resolved.available_locales, vec!["en".to_string()]);
-    let region = resolved.region.expect("region still resolves");
-    assert_eq!(region.name, "Europe");
-    assert_eq!(region.effective_locale.as_deref(), Some("en"));
-}
-
-async fn seed_tenant_context(db: &DatabaseConnection, tenant_id: Uuid) {
-    rustok_test_host::insert_project(
-        db,
-        tenant_id,
-        "Context Tenant",
-        &format!("context-tenant-{tenant_id}"),
-        "en",
-        None,
-    )
-    .await
-    .unwrap();
-    for (locale, name, native_name, is_default) in [
-        ("en", "English", "English", true),
-        ("de", "German", "Deutsch", false),
-    ] {
-        insert_tenant_locale(db, tenant_id, locale, name, native_name, is_default).await;
-    }
-}
-
-async fn insert_tenant_locale(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    locale: &str,
-    name: &str,
-    native_name: &str,
-    is_default: bool,
-) {
-    rustok_test_host::insert_language(db, tenant_id, locale, name, native_name, is_default)
-        .await
-        .unwrap();
-}
-
-async fn disable_tenant_locale(db: &DatabaseConnection, tenant_id: Uuid, locale: &str) {
-    rustok_test_host::disable_language(db, tenant_id, locale)
-        .await
-        .unwrap();
 }
 
 #[tokio::test]
@@ -454,7 +355,7 @@ async fn explicit_region_preserves_country_choice_but_rejects_foreign_country_an
         currency_code: Some("EUR".into()),
     };
     let resolved = service
-        .resolve_context(tenant_id, request.clone())
+        .resolve_context(tenant_id, None, None, request.clone())
         .await
         .unwrap();
     assert_eq!(resolved.region.unwrap().id, region.id);
@@ -462,6 +363,8 @@ async fn explicit_region_preserves_country_choice_but_rejects_foreign_country_an
         service
             .resolve_context(
                 tenant_id,
+                None,
+                None,
                 ResolveStoreContextInput {
                     country_code: Some("GB".into()),
                     ..request.clone()
@@ -476,8 +379,7 @@ async fn explicit_region_preserves_country_choice_but_rejects_foreign_country_an
     for region_id in [Uuid::new_v4(), foreign_region.id] {
         assert!(matches!(
             service
-                .resolve_context(
-                    tenant_id,
+                .resolve_context(tenant_id, None, None,
                     ResolveStoreContextInput {
                         region_id: Some(region_id),
                         ..request.clone()
@@ -518,12 +420,14 @@ async fn external_region_deadline_is_enforced_by_commerce() {
     let tenant = Uuid::new_v4();
     seed_tenant_context(&db, tenant).await;
     let service = StoreContextService::new(
-        rustok_test_host::storefront_languages(db),
+        rustok_channel::locale_policy::in_process_channel_locale_policy_port(db, None),
         std::sync::Arc::new(PendingRegion),
     );
     let unscoped = service
         .resolve_context(
             tenant,
+            None,
+            None,
             ResolveStoreContextInput {
                 region_id: None,
                 country_code: None,
@@ -538,6 +442,8 @@ async fn external_region_deadline_is_enforced_by_commerce() {
         std::time::Duration::from_secs(4),
         service.resolve_context(
             tenant,
+            None,
+            None,
             ResolveStoreContextInput {
                 region_id: Some(Uuid::new_v4()),
                 country_code: None,

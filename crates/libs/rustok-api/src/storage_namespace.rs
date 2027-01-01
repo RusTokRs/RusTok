@@ -43,91 +43,112 @@ pub async fn pin_storage_namespace(
         .is_some())
 }
 
-/// Read the recorded display fallback from the exact base namespace in the
-/// caller's snapshot. The caller may already have a host-resolved locale;
-/// this compatibility read is used only when that projection is absent.
-/// No locale policy or tenant business operations are performed here.
-pub async fn read_namespace_default_locale_on(
-    db: &impl ConnectionTrait,
+/// Admit an exact active base storage namespace for a fresh owner mutation.
+/// Acquire before lower-ranked owner locks. This is a physical lifecycle
+/// fence, not a tenancy-routing or language policy, and grants no actor rights.
+/// PostgreSQL shares the parent until commit; SQLite reserves its writer
+/// without touching a row or firing row triggers before observing identity.
+pub async fn lock_active_storage_namespace(
+    txn: &DatabaseTransaction,
     namespace_id: Uuid,
-) -> Result<Option<String>, DbErr> {
+) -> Result<bool, DbErr> {
     if namespace_id.is_nil() {
-        return Ok(None);
+        return Ok(false);
     }
-    let backend = db.get_database_backend();
-    if backend == DbBackend::Sqlite {
-        // Older installations stored canonical UUID text and newer writers
-        // can use native blobs. Refuse conflicting representations.
-        let mut rows = db.query_all_raw(Statement::from_sql_and_values(
-            backend,
-            "SELECT default_locale FROM tenants WHERE id COLLATE NOCASE IN (?1, ?2, ?3) LIMIT 2",
-            [namespace_id.into(), namespace_id.to_string().into(), namespace_id.simple().to_string().into()],
-        )).await?;
-        if rows.len() > 1 {
-            return Err(DbErr::Custom("Ambiguous storage identity".into()));
+    match txn.get_database_backend() {
+        DbBackend::Postgres => Ok(txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id FROM tenants WHERE id = $1 AND is_active = TRUE FOR SHARE",
+                [namespace_id.into()],
+            ))
+            .await?
+            .is_some()),
+        DbBackend::Sqlite => {
+            // Match the physical namespace identity across canonical stored
+            // BLOB and historical UUID text forms. Ambiguity is corruption,
+            // never a reason to choose whichever row happens to be active.
+            txn.execute_unprepared("UPDATE tenants SET updated_at = updated_at WHERE 0")
+                .await?;
+            let rows = txn
+                .query_all_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "SELECT is_active FROM tenants WHERE id COLLATE NOCASE IN (?1, ?2, ?3) LIMIT 2",
+                    [
+                        namespace_id.into(),
+                        namespace_id.to_string().into(),
+                        namespace_id.simple().to_string().into(),
+                    ],
+                ))
+                .await?;
+            match rows.as_slice() {
+                [] => Ok(false),
+                [row] => row.try_get("", "is_active"),
+                _ => Err(DbErr::Custom("Ambiguous storage namespace identity".into())),
+            }
         }
-        return rows
-            .pop()
-            .map(|row| row.try_get("", "default_locale"))
-            .transpose();
+        _ => Err(DbErr::Custom(
+            "active storage namespace fence backend unsupported".into(),
+        )),
     }
-    let sql = match backend {
-        DbBackend::Postgres => "SELECT default_locale FROM tenants WHERE id = $1",
-        DbBackend::MySql => "SELECT default_locale FROM tenants WHERE id = ?",
-        _ => {
-            return Err(DbErr::Custom(
-                "namespace locale read backend unsupported".into(),
-            ));
-        }
-    };
-    db.query_one_raw(Statement::from_sql_and_values(
-        backend,
-        sql,
-        [namespace_id.into()],
-    ))
-    .await?
-    .map(|row| row.try_get("", "default_locale"))
-    .transpose()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::Database;
+    use sea_orm::{Database, TransactionTrait};
 
     #[tokio::test]
-    async fn namespace_locale_is_exact_and_missing_is_not_a_fallback() {
+    async fn active_namespace_fence_is_exact_and_does_not_touch_row() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
-            "CREATE TABLE tenants (id TEXT PRIMARY KEY, default_locale TEXT NOT NULL)",
-        )
-        .await
-        .unwrap();
-        let namespace = Uuid::new_v4();
+            "CREATE TABLE tenants (id BLOB PRIMARY KEY, is_active BOOLEAN NOT NULL, updated_at TEXT NOT NULL);
+             CREATE TABLE touched (id BLOB);
+             CREATE TRIGGER tenant_touch AFTER UPDATE ON tenants BEGIN INSERT INTO touched VALUES (NEW.id); END;",
+        ).await.unwrap();
+        let active = Uuid::new_v4();
+        let inactive = Uuid::new_v4();
+        for (id, enabled) in [(active, true), (inactive, false)] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO tenants VALUES (?1, ?2, 'original')",
+                [id.into(), enabled.into()],
+            ))
+            .await
+            .unwrap();
+        }
+        let tx = db.begin().await.unwrap();
+        assert!(lock_active_storage_namespace(&tx, active).await.unwrap());
+        assert!(!lock_active_storage_namespace(&tx, inactive).await.unwrap());
+        assert!(
+            !lock_active_storage_namespace(&tx, Uuid::new_v4())
+                .await
+                .unwrap()
+        );
+        assert!(
+            !lock_active_storage_namespace(&tx, Uuid::nil())
+                .await
+                .unwrap()
+        );
+        assert!(
+            tx.query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT id FROM touched"
+            ))
+            .await
+            .unwrap()
+            .is_none()
+        );
+        tx.commit().await.unwrap();
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "INSERT INTO tenants (id, default_locale) VALUES (?1, 'ru')",
-            [namespace.into()],
+            "INSERT INTO tenants VALUES (?1, 1, 'original')",
+            [active.simple().to_string().into()],
         ))
         .await
         .unwrap();
-        assert_eq!(
-            read_namespace_default_locale_on(&db, namespace)
-                .await
-                .unwrap(),
-            Some("ru".into())
-        );
-        assert_eq!(
-            read_namespace_default_locale_on(&db, Uuid::new_v4())
-                .await
-                .unwrap(),
-            None
-        );
-        assert_eq!(
-            read_namespace_default_locale_on(&db, Uuid::nil())
-                .await
-                .unwrap(),
-            None
-        );
+        let tx = db.begin().await.unwrap();
+        assert!(lock_active_storage_namespace(&tx, active).await.is_err());
+        tx.rollback().await.unwrap();
     }
 }

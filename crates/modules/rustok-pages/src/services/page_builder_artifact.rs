@@ -64,15 +64,30 @@ pub(crate) struct SeoLandingProjection {
 pub struct PageBuilderArtifactService {
     db: DatabaseConnection,
     cache: Option<PagesCacheReadRuntime>,
+    publication_locales: Option<crate::PagePublicationLocales>,
 }
 
 impl PageBuilderArtifactService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db, cache: None }
+        Self {
+            db,
+            cache: None,
+            publication_locales: None,
+        }
     }
 
     pub fn with_cache(mut self, cache: Option<PagesCacheReadRuntime>) -> Self {
         self.cache = cache;
+        self
+    }
+
+    /// Use the already-verified request policy for binding selection. This
+    /// never changes a stored artifact or its integrity validation.
+    pub fn with_publication_locales(
+        mut self,
+        locales: Option<&crate::PagePublicationLocales>,
+    ) -> Self {
+        self.publication_locales = locales.cloned();
         self
     }
 
@@ -300,6 +315,7 @@ impl PageBuilderArtifactService {
             locale,
             fallback_locale,
             channel_slug,
+            self.publication_locales.as_ref(),
         )
         .await?;
         match binding {
@@ -333,6 +349,7 @@ impl PageBuilderArtifactService {
             locale,
             fallback_locale,
             channel_slug,
+            self.publication_locales.as_ref(),
         )
         .await?
         .is_some();
@@ -352,16 +369,21 @@ impl PageBuilderArtifactService {
         translated_locales: &[String],
     ) -> PagesResult<Option<SeoLandingProjection>> {
         let txn = self.db.begin().await?;
-        let projection = if let Some(preferred_locales) = public_landing_locale_candidates_in_tx(
-            &txn,
-            tenant_id,
-            page_id,
-            locale,
-            Some(fallback_locale),
-            channel_slug,
-        )
-        .await?
+        let projection = if let Some(mut preferred_locales) =
+            public_landing_locale_candidates_in_tx(
+                &txn,
+                tenant_id,
+                page_id,
+                locale,
+                Some(fallback_locale),
+                channel_slug,
+                self.publication_locales.as_ref(),
+            )
+            .await?
         {
+            if self.publication_locales.is_some() {
+                preferred_locales.retain(|candidate| candidate == locale);
+            }
             Some(
                 self.load_seo_bindings_in_tx(
                     &txn,
@@ -397,6 +419,7 @@ impl PageBuilderArtifactService {
             default_locale,
             None,
             None,
+            self.publication_locales.as_ref(),
         )
         .await?
         else {
@@ -425,7 +448,16 @@ impl PageBuilderArtifactService {
         primary_order: &[String],
         translated_locales: &[String],
     ) -> PagesResult<SeoLandingProjection> {
-        let mut locales = translated_locales.to_vec();
+        let translated_locales: Vec<_> = translated_locales
+            .iter()
+            .filter(|tag| {
+                self.publication_locales
+                    .as_ref()
+                    .is_none_or(|policy| policy.admits(tag))
+            })
+            .cloned()
+            .collect();
+        let mut locales = translated_locales.clone();
         locales.extend_from_slice(primary_order);
         locales.sort_unstable();
         locales.dedup();
@@ -492,6 +524,7 @@ async fn resolve_public_binding_in_tx(
     locale: &str,
     fallback_locale: Option<&str>,
     channel_slug: Option<&str>,
+    publication: Option<&crate::PagePublicationLocales>,
 ) -> PagesResult<Option<page_published_landing_artifact::Model>> {
     let Some(candidates) = public_landing_locale_candidates_in_tx(
         txn,
@@ -500,6 +533,7 @@ async fn resolve_public_binding_in_tx(
         locale,
         fallback_locale,
         channel_slug,
+        publication,
     )
     .await?
     else {
@@ -522,7 +556,11 @@ async fn public_landing_locale_candidates_in_tx(
     locale: &str,
     fallback_locale: Option<&str>,
     channel_slug: Option<&str>,
+    publication: Option<&crate::PagePublicationLocales>,
 ) -> PagesResult<Option<Vec<String>>> {
+    if let Some(policy) = publication {
+        policy.verify_scope(tenant_id, channel_slug)?;
+    }
     let page_query =
         || page::Entity::find_by_id(page_id).filter(page::Column::TenantId.eq(tenant_id));
     let page = match txn.get_database_backend() {
@@ -541,6 +579,9 @@ async fn public_landing_locale_candidates_in_tx(
         || !page_is_visible_for_channel_in_tx(txn, tenant_id, page_id, channel_slug).await?
     {
         return Ok(None);
+    }
+    if let Some(policy) = publication {
+        return Ok(Some(policy.candidates(locale)));
     }
     Ok(Some(build_locale_candidates(
         [

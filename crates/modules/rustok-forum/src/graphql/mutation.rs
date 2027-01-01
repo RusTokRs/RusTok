@@ -1,7 +1,7 @@
 use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::Permission;
 use rustok_api::graphql::{GraphQLError, require_module_enabled};
-use rustok_api::{AuthContext, RequestContext, TenantContext};
+use rustok_api::{AuthContext, RequestContext};
 use rustok_core::events::TransactionalEventBus;
 use rustok_moderation_ports::ModerationReasonCode;
 use rustok_profiles_ports::GqlProfileSummary;
@@ -22,7 +22,7 @@ use crate::{
 };
 
 use super::author_profiles::load_mutation_author_profile;
-use super::{ForumGraphqlRuntimeData, require_forum_permission, resolve_tenant_scope, types::*};
+use super::{ForumGraphqlRuntimeData, require_forum_permission, types::*};
 
 const MODULE_SLUG: &str = "forum";
 
@@ -34,7 +34,6 @@ impl ForumContentMutation {
     async fn create_forum_topic(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         input: CreateForumTopicInput,
     ) -> Result<GqlForumTopic> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -46,14 +45,15 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:create required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         let audience_context = topic_create_audience_port_context(
             ForumTopicCreateTransport::Graphql,
             tenant_id,
             auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let runtime = ctx
             .data_opt::<ForumGraphqlRuntimeData>()
@@ -94,7 +94,6 @@ impl ForumContentMutation {
     async fn update_forum_topic(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         id: Uuid,
         input: UpdateForumTopicInput,
     ) -> Result<GqlForumTopic> {
@@ -107,8 +106,9 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:update required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<RequestContext>();
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -119,7 +119,7 @@ impl ForumContentMutation {
             request
                 .map(|r| r.locale.as_str())
                 .filter(|locale| !locale.trim().is_empty())
-                .unwrap_or(tenant.default_locale.as_str()),
+                .unwrap_or(default_locale),
         )?;
         let service = super::forum_graphql_runtime(ctx)
             .topic_service(db.clone(), event_bus.clone())
@@ -156,12 +156,7 @@ impl ForumContentMutation {
         Ok(map_topic(topic, author_profile))
     }
 
-    async fn delete_forum_topic(
-        &self,
-        ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
-        id: Uuid,
-    ) -> Result<bool> {
+    async fn delete_forum_topic(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -171,8 +166,9 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:delete required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         let service =
             super::forum_graphql_runtime(ctx).topic_service(db.clone(), event_bus.clone());
         service
@@ -189,12 +185,7 @@ impl ForumContentMutation {
         Ok(true)
     }
 
-    async fn restore_forum_topic(
-        &self,
-        ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
-        id: Uuid,
-    ) -> Result<bool> {
+    async fn restore_forum_topic(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -204,8 +195,9 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:manage required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         super::forum_graphql_runtime(ctx)
             .topic_service(db.clone(), event_bus.clone())
             .restore(
@@ -221,13 +213,7 @@ impl ForumContentMutation {
         Ok(true)
     }
 
-    async fn pin_forum_topic(
-        &self,
-        ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
-        id: Uuid,
-        pinned: bool,
-    ) -> Result<bool> {
+    async fn pin_forum_topic(&self, ctx: &Context<'_>, id: Uuid, pinned: bool) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -237,14 +223,15 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:manage required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,
             tenant_id,
             auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let security = rustok_core::SecurityContext::from_permission_snapshot(
             Some(auth.user_id),
@@ -265,13 +252,7 @@ impl ForumContentMutation {
         Ok(true)
     }
 
-    async fn lock_forum_topic(
-        &self,
-        ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
-        id: Uuid,
-        locked: bool,
-    ) -> Result<bool> {
+    async fn lock_forum_topic(&self, ctx: &Context<'_>, id: Uuid, locked: bool) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -281,14 +262,15 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:manage required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,
             tenant_id,
             auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let security = rustok_core::SecurityContext::from_permission_snapshot(
             Some(auth.user_id),
@@ -309,12 +291,7 @@ impl ForumContentMutation {
         Ok(true)
     }
 
-    async fn close_forum_topic(
-        &self,
-        ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
-        id: Uuid,
-    ) -> Result<bool> {
+    async fn close_forum_topic(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -324,14 +301,15 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:manage required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,
             tenant_id,
             auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let security = rustok_core::SecurityContext::from_permission_snapshot(
             Some(auth.user_id),
@@ -345,12 +323,7 @@ impl ForumContentMutation {
         Ok(true)
     }
 
-    async fn reopen_forum_topic(
-        &self,
-        ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
-        id: Uuid,
-    ) -> Result<bool> {
+    async fn reopen_forum_topic(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -360,14 +333,15 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:manage required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,
             tenant_id,
             auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let security = rustok_core::SecurityContext::from_permission_snapshot(
             Some(auth.user_id),
@@ -381,12 +355,7 @@ impl ForumContentMutation {
         Ok(true)
     }
 
-    async fn delete_forum_reply(
-        &self,
-        ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
-        id: Uuid,
-    ) -> Result<bool> {
+    async fn delete_forum_reply(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -396,8 +365,9 @@ impl ForumContentMutation {
             "Permission denied: forum_replies:delete required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         super::forum_graphql_runtime(ctx)
             .reply_service(db.clone(), event_bus.clone())
             .delete(
@@ -413,12 +383,7 @@ impl ForumContentMutation {
         Ok(true)
     }
 
-    async fn restore_forum_reply(
-        &self,
-        ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
-        id: Uuid,
-    ) -> Result<bool> {
+    async fn restore_forum_reply(&self, ctx: &Context<'_>, id: Uuid) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -428,8 +393,9 @@ impl ForumContentMutation {
             "Permission denied: forum_replies:manage required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         super::forum_graphql_runtime(ctx)
             .reply_service(db.clone(), event_bus.clone())
             .restore(
@@ -448,7 +414,6 @@ impl ForumContentMutation {
     async fn approve_forum_reply(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         reply_id: Uuid,
         topic_id: Uuid,
     ) -> Result<bool> {
@@ -461,14 +426,15 @@ impl ForumContentMutation {
             "Permission denied: forum_replies:moderate required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,
             tenant_id,
             auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let security = rustok_core::SecurityContext::from_permission_snapshot(
             Some(auth.user_id),
@@ -491,7 +457,6 @@ impl ForumContentMutation {
     async fn reject_forum_reply(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         reply_id: Uuid,
         topic_id: Uuid,
     ) -> Result<bool> {
@@ -504,14 +469,15 @@ impl ForumContentMutation {
             "Permission denied: forum_replies:moderate required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,
             tenant_id,
             auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let security = rustok_core::SecurityContext::from_permission_snapshot(
             Some(auth.user_id),
@@ -534,7 +500,6 @@ impl ForumContentMutation {
     async fn set_forum_category_subscription(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Uuid,
         category_id: Uuid,
     ) -> Result<GqlForumCategory> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -545,7 +510,7 @@ impl ForumContentMutation {
             "Permission denied: forum_categories:read required",
         )?;
 
-        let (storage, default_locale) = super::engagement_storage(ctx, binding_hint)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
         let context = category_read_audience_port_context(
             ForumCategoryReadTransport::Graphql,
             ForumCategoryReadOperation::Subscription,
@@ -583,7 +548,6 @@ impl ForumContentMutation {
     async fn clear_forum_category_subscription(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Uuid,
         category_id: Uuid,
     ) -> Result<GqlForumCategory> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -594,7 +558,7 @@ impl ForumContentMutation {
             "Permission denied: forum_categories:read required",
         )?;
 
-        let (storage, default_locale) = super::engagement_storage(ctx, binding_hint)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
         let context = category_read_audience_port_context(
             ForumCategoryReadTransport::Graphql,
             ForumCategoryReadOperation::Subscription,
@@ -630,7 +594,6 @@ impl ForumContentMutation {
     async fn set_forum_topic_subscription(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Uuid,
         topic_id: Uuid,
         locale: Option<String>,
     ) -> Result<GqlForumTopic> {
@@ -642,7 +605,7 @@ impl ForumContentMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let (storage, default_locale) = super::engagement_storage(ctx, binding_hint)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
         let resolved_locale = locale.unwrap_or_else(|| default_locale.to_owned());
         let mut response = subscription_topic_response(
             ctx,
@@ -685,7 +648,6 @@ impl ForumContentMutation {
     async fn clear_forum_topic_subscription(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Uuid,
         topic_id: Uuid,
     ) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -695,7 +657,7 @@ impl ForumContentMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let (storage, _) = super::engagement_storage(ctx, binding_hint)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
         super::forum_graphql_runtime(ctx)
             .subscription_service(db.clone())
             .clear_topic_subscription(
@@ -713,7 +675,6 @@ impl ForumContentMutation {
     async fn create_forum_reply(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         topic_id: Uuid,
         input: CreateForumReplyInput,
     ) -> Result<GqlForumReply> {
@@ -726,14 +687,15 @@ impl ForumContentMutation {
             "Permission denied: forum_replies:create required",
         )?;
 
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+
+        let tenant_id = storage.for_adapter();
         let audience_context = reply_create_audience_port_context(
             ForumReplyCreateTransport::Graphql,
             tenant_id,
             auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let runtime = ctx
             .data_opt::<ForumGraphqlRuntimeData>()
@@ -793,7 +755,6 @@ impl ForumContentMutation {
     async fn report_forum_topic(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         topic_id: Uuid,
         reason_code: String,
         locale: Option<String>,
@@ -806,9 +767,9 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:read required",
         )?;
         let reason_code = parse_report_reason_code(&reason_code)?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
-        let resolved_locale = locale.unwrap_or_else(|| tenant.default_locale.clone());
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
+        let resolved_locale = locale.unwrap_or_else(|| default_locale.to_owned());
 
         let report_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -842,7 +803,6 @@ impl ForumContentMutation {
     async fn report_forum_reply(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         reply_id: Uuid,
         reason_code: String,
         locale: Option<String>,
@@ -855,9 +815,9 @@ impl ForumContentMutation {
             "Permission denied: forum_replies:read required",
         )?;
         let reason_code = parse_report_reason_code(&reason_code)?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
-        let resolved_locale = locale.unwrap_or_else(|| tenant.default_locale.clone());
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
+        let resolved_locale = locale.unwrap_or_else(|| default_locale.to_owned());
 
         let report_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -889,7 +849,6 @@ impl ForumContentMutation {
     async fn set_forum_topic_vote(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Uuid,
         topic_id: Uuid,
         value: i32,
         locale: Option<String>,
@@ -901,7 +860,7 @@ impl ForumContentMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let (storage, default_locale) = super::engagement_storage(ctx, binding_hint)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
         let resolved_locale = locale.unwrap_or_else(|| default_locale.to_owned());
 
         let write_context = topic_read_audience_port_context(
@@ -929,12 +888,7 @@ impl ForumContentMutation {
         Ok(true)
     }
 
-    async fn clear_forum_topic_vote(
-        &self,
-        ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Uuid,
-        topic_id: Uuid,
-    ) -> Result<bool> {
+    async fn clear_forum_topic_vote(&self, ctx: &Context<'_>, topic_id: Uuid) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let auth = require_forum_permission(
@@ -942,7 +896,7 @@ impl ForumContentMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let (storage, _) = super::engagement_storage(ctx, binding_hint)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
 
         super::forum_graphql_runtime(ctx)
             .vote_service(db.clone())
@@ -962,7 +916,6 @@ impl ForumContentMutation {
     async fn set_forum_reply_vote(
         &self,
         ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Uuid,
         reply_id: Uuid,
         value: i32,
         locale: Option<String>,
@@ -974,7 +927,7 @@ impl ForumContentMutation {
             &[Permission::FORUM_REPLIES_READ],
             "Permission denied: forum_replies:read required",
         )?;
-        let (storage, default_locale) = super::engagement_storage(ctx, binding_hint)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
         let resolved_locale = locale.unwrap_or_else(|| default_locale.to_owned());
 
         let write_context = topic_read_audience_port_context(
@@ -1002,12 +955,7 @@ impl ForumContentMutation {
         Ok(true)
     }
 
-    async fn clear_forum_reply_vote(
-        &self,
-        ctx: &Context<'_>,
-        #[graphql(name = "tenantId")] binding_hint: Uuid,
-        reply_id: Uuid,
-    ) -> Result<bool> {
+    async fn clear_forum_reply_vote(&self, ctx: &Context<'_>, reply_id: Uuid) -> Result<bool> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let auth = require_forum_permission(
@@ -1015,7 +963,7 @@ impl ForumContentMutation {
             &[Permission::FORUM_REPLIES_READ],
             "Permission denied: forum_replies:read required",
         )?;
-        let (storage, _) = super::engagement_storage(ctx, binding_hint)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
 
         super::forum_graphql_runtime(ctx)
             .vote_service(db.clone())
@@ -1035,7 +983,6 @@ impl ForumContentMutation {
     async fn mark_forum_topic_solution(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         topic_id: Uuid,
         reply_id: Uuid,
     ) -> Result<bool> {
@@ -1046,14 +993,14 @@ impl ForumContentMutation {
             .data::<AuthContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?
             .clone();
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,
             tenant_id,
             &auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let runtime = ctx
             .data_opt::<ForumGraphqlRuntimeData>()
@@ -1081,7 +1028,6 @@ impl ForumContentMutation {
     async fn clear_forum_topic_solution(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Option<Uuid>,
         topic_id: Uuid,
         expected_reply_id: Option<Uuid>,
     ) -> Result<bool> {
@@ -1092,14 +1038,14 @@ impl ForumContentMutation {
             .data::<AuthContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?
             .clone();
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,
             tenant_id,
             &auth,
             ctx.data_opt::<rustok_api::RequestContext>(),
-            tenant.default_locale.as_str(),
+            default_locale,
         )?;
         let runtime = ctx
             .data_opt::<ForumGraphqlRuntimeData>()

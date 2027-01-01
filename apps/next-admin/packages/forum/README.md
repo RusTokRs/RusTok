@@ -6,8 +6,8 @@ The host composes the Forum workspaces. Topic move, merge, split, fork, reply-ra
 same-origin GraphQL gateway with the expected session. The gateway supplies
 the routing context from the authenticated session. After an acknowledged
 command, the workspace reloads the affected Forum data.
-Category create, update, archive, restore and delete use the same gateway and
-expected session. Category lifecycle commands send the category ID.
+Category create, update, move, archive, restore and delete use the gateway
+with the expected session. The shared gateway supplies the storage identity.
 
 ## Responsibilities
 

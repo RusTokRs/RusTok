@@ -345,8 +345,9 @@ Four related planes must remain distinct:
 - `rustok-api::locale` owns the shared BCP47-like normalizer and locale
   candidate helpers. Runtime/tenant and stored-provenance locale types now use
   that normalizer with their distinct `und` rules.
-- Server middleware resolves effective locale against `tenant_locales` through
-  the Tenant-owned locale policy contract.
+- Current server middleware resolves effective locale against `tenant_locales`
+  through the Tenant-owned locale policy contract; replace that authority
+  under the [Channel-owned language ADR](../../DECISIONS/2027-01-01-channel-owned-language-policy.md).
 - The accepted storage target is language-neutral base rows plus parallel
   `*_translations` and optional `*_bodies`, with normalized `VARCHAR(32)`
   locale columns.

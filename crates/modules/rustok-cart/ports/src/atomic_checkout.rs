@@ -26,6 +26,7 @@ pub struct CartCheckoutPricingPlan {
     pub effective_region_id: Option<Uuid>,
     pub cart_channel_id: Option<Uuid>,
     pub cart_channel_slug: Option<String>,
+    pub effective_locale_code: Option<String>,
     pub line_items: Vec<CartCheckoutLineItemPricingUpdate>,
 }
 

@@ -1509,7 +1509,7 @@ mod tests {
                 flex_ports::FlexDonorRegistry::owner_values([("order", "order")])
                     .expect("static Order donor definition"),
             )),
-            Some(rustok_test_utils::locale_policy::fixture_tenant_locale_policy()),
+            Some(rustok_test_utils::locale_policy::fixture_channel_locale_policy()),
         );
         let tenant = rustok_api::TenantContext {
             id: Uuid::new_v4(),

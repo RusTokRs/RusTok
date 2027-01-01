@@ -303,7 +303,8 @@ pub type SharedFlexGenericAttachedValuesTransactionPort<T> =
     Arc<dyn FlexGenericAttachedValuesTransactionPort<T>>;
 
 /// Host-owned admission for a registered native donor. The host proves the
-/// selected tenant/module/locale policy before yielding the transaction. The
+/// selected storage scope, module admission and canonical locale before yielding
+/// the transaction; fallback is presentation only, not publication authority. The
 /// caller still authorizes the owner action and locks the aggregate.
 pub struct FlexGenericDonorTransaction<T> {
     pub transaction: T,

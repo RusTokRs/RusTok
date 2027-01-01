@@ -684,3 +684,19 @@ selected Flex Standalone and server module-surface targets. These wider
 integration fixtures were compiled, not executed; the 131-case local
 packet above is the execution evidence. No live PostgreSQL or independent
 deployed profile acceptance was performed.
+
+
+## Channel-owned language transaction and frozen checkout evidence (2027-01-01)
+
+Supersedes the preceding Tenant-language slice under the accepted Channel
+language ADR. Direct scoped creation selects the exact Channel transaction
+participant, verifies the returned scope and explicitly requested language
+under the active namespace fence before schema/owner writes. Independent
+creation uses canonical explicit locale or the neutral seed. Receipt-bound
+creation uses the immutable checkout request language (Cart context takes
+precedence) without a new publication grant. Both completion entry points
+retain the same Order creation implementation. The public pending-creation
+receipt validator rejects substituted language evidence. Context-free reads
+and lifecycle projections use the saved snapshot; explicit contextual reads
+are unchanged. No native provider reconstruction or Tenant language edge.
+Verification status recorded in the unified plan.

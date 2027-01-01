@@ -326,6 +326,7 @@ async fn seo_uses_the_actual_locale_when_the_requested_translation_is_missing() 
 
     let runtime = SeoTargetRuntimeContext {
         runtime_extensions: Default::default(),
+        publication: None,
         db: fixture.db.clone(),
         event_bus: fixture.event_bus.clone(),
         static_settings_reader: None,
@@ -378,6 +379,7 @@ async fn seo_reads_do_not_depend_on_the_working_document() -> TestResult<()> {
 
     let runtime = SeoTargetRuntimeContext {
         runtime_extensions: Default::default(),
+        publication: None,
         db: fixture.db.clone(),
         event_bus: fixture.event_bus.clone(),
         static_settings_reader: None,
@@ -407,6 +409,7 @@ async fn seo_reads_do_not_depend_on_the_working_document() -> TestResult<()> {
 async fn sitemap(fixture: &Fixture) -> TestResult<Vec<SeoSitemapCandidateRecord>> {
     let runtime = SeoTargetRuntimeContext {
         runtime_extensions: Default::default(),
+        publication: None,
         db: fixture.db.clone(),
         event_bus: fixture.event_bus.clone(),
         static_settings_reader: None,
@@ -432,6 +435,99 @@ async fn load(
     load_in_locale(fixture, scope, channel_slug, "en").await
 }
 
+fn scoped_admission(
+    tenant_id: Uuid,
+    slug: &str,
+    enabled: &[&str],
+    default: &str,
+) -> rustok_api::SiteLocaleAdmission {
+    rustok_api::SiteLocaleAdmission::new(enabled.iter().copied(), default.into())
+        .with_channel_policy(
+            rustok_api::ChannelPublicationScope {
+                tenant_id,
+                channel_id: Uuid::new_v4(),
+                slug: slug.into(),
+                revision: 1,
+            },
+            Default::default(),
+        )
+        .unwrap()
+}
+
+#[tokio::test]
+async fn scoped_seo_rejects_disabled_or_unproven_publication_without_losing_authoring()
+-> TestResult<()> {
+    let fixture = reviewed_published_page(None).await?;
+    let mut runtime = SeoTargetRuntimeContext {
+        runtime_extensions: Default::default(),
+        publication: None,
+        db: fixture.db.clone(),
+        event_bus: fixture.event_bus.clone(),
+        static_settings_reader: None,
+    };
+    let request = SeoTargetLoadRequest {
+        tenant_id: fixture.tenant_id,
+        target_id: fixture.page_id,
+        default_locale: "en",
+        locale: "fr",
+        scope: SeoTargetLoadScope::PublicRoute,
+        channel_slug: Some(CHANNEL),
+    };
+    let provider = PagesSeoTargetProvider;
+    assert!(provider.load_target(&runtime, request).await?.is_none());
+    runtime.publication = Some(scoped_admission(
+        Uuid::new_v4(),
+        CHANNEL,
+        &["en", "fr"],
+        "en",
+    ));
+    assert!(provider.load_target(&runtime, request).await?.is_none());
+    runtime.publication = Some(scoped_admission(fixture.tenant_id, CHANNEL, &["fr"], "fr"));
+    assert!(provider.load_target(&runtime, request).await?.is_none());
+    let route = rustok_seo_targets::SeoTargetRouteResolveRequest {
+        tenant_id: fixture.tenant_id,
+        default_locale: "en",
+        locale: "fr",
+        route: "/fr/pages/shop",
+        channel_slug: Some(CHANNEL),
+    };
+    assert!(provider.resolve_route(&runtime, route).await?.is_none());
+    runtime.publication = Some(scoped_admission(
+        fixture.tenant_id,
+        CHANNEL,
+        &["en", "fr"],
+        "en",
+    ));
+    let record = provider
+        .load_target(&runtime, request)
+        .await?
+        .ok_or("enabled fallback missing")?;
+    assert_eq!(record.effective_locale, "en");
+    assert_eq!(record.alternates.len(), 1);
+    assert_eq!(record.alternates[0].locale, "en");
+    assert_eq!(
+        provider
+            .resolve_route(&runtime, route)
+            .await?
+            .ok_or("fallback route missing")?
+            .target_id,
+        fixture.page_id
+    );
+    runtime.publication = Some(scoped_admission(fixture.tenant_id, CHANNEL, &["fr"], "fr"));
+    let author = provider
+        .load_target(
+            &runtime,
+            SeoTargetLoadRequest {
+                scope: SeoTargetLoadScope::Authoring,
+                ..request
+            },
+        )
+        .await?
+        .ok_or("translation inventory missing")?;
+    assert_eq!(author.effective_locale, "en");
+    Ok(())
+}
+
 async fn load_in_locale(
     fixture: &Fixture,
     scope: SeoTargetLoadScope,
@@ -440,6 +536,11 @@ async fn load_in_locale(
 ) -> TestResult<Option<SeoLoadedTargetRecord>> {
     let runtime = SeoTargetRuntimeContext {
         runtime_extensions: Default::default(),
+        publication: if matches!(scope, SeoTargetLoadScope::PublicRoute) {
+            channel_slug.map(|slug| scoped_admission(fixture.tenant_id, slug, &["en", "fr"], "en"))
+        } else {
+            None
+        },
         db: fixture.db.clone(),
         event_bus: fixture.event_bus.clone(),
         static_settings_reader: None,

@@ -83,7 +83,7 @@ impl ForumTopicVisibilityService {
     ) -> ForumResult<Vec<Uuid>> {
         ForumCategoryVisibilityPolicyService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .hidden_category_ids_for_viewer(tenant_id, is_authenticated)
+            .hidden_category_ids_for_viewer(super::storage_scope(tenant_id)?, is_authenticated)
             .await
     }
 

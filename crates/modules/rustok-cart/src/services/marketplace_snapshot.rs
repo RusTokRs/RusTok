@@ -108,19 +108,26 @@ impl CartMarketplaceSnapshotService {
         validate_decimal_unit_price(input.line_item.unit_price, &snapshot)?;
 
         let transaction = self.db.begin().await?;
-        let policy = crate::locale_policy::selected_policy_on(
+        let (observed, policy) = crate::locale_policy::observe_authoring_policy(
             self.locales.as_ref(),
             &transaction,
             tenant_id,
-            true,
+            cart_id,
         )
         .await?;
         let cart = load_cart_for_update_in_tx(&transaction, tenant_id, cart_id).await?;
+        crate::locale_policy::verify_channel_binding(&observed, &cart)?;
         ensure_active(&cart.status, "add_marketplace_line_item")?;
         validate_cart_currency(&cart.currency_code, &snapshot)?;
 
-        let (locale, fallback) =
-            crate::locale_policy::authoring_locale(policy, tenant_id, cart.locale_code.as_deref())?;
+        let (locale, fallback) = crate::locale_policy::authoring_locale(
+            policy.as_ref(),
+            tenant_id,
+            cart.channel_id,
+            cart.channel_slug.as_deref(),
+            cart.locale_code.as_deref(),
+            false,
+        )?;
         let shipping_profile_slug = super::cart::helpers::normalize_line_item_shipping_profile(
             input.line_item.fulfillment_requirement,
             input.line_item.shipping_profile_slug.as_deref(),

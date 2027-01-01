@@ -281,10 +281,10 @@ pub async fn create_payment_collection(
     }
 
     let store_context = crate::StoreContextService::with_selected_ports(
-        runtime.storefront_languages.clone(),
+        runtime.channel_locales.clone(),
         runtime.region_read_port.clone(),
     )
-    .resolve_cart_context(tenant.id, &cart, &request_context.locale)
+    .resolve_cart_context(tenant.id, &cart)
     .await
     .map_err(|error| super::map_storefront_context_error(error, tenant.id))?;
 
@@ -431,7 +431,7 @@ pub async fn complete_cart_checkout(
         .with_customer_read_port(runtime.customer_read_port.clone())
         .with_product_catalog_read_port(runtime.selected_product_catalog_read_port.clone())
         .with_pricing_read_port(runtime.pricing_read_port.clone())
-        .with_storefront_languages(runtime.storefront_languages.clone())
+        .with_channel_locales(runtime.channel_locales.clone())
         .with_region_read_port(runtime.region_read_port.clone())
         .with_checkout_inventory(runtime.checkout_inventory.clone())
         .with_fulfillment_execution_port(runtime.fulfillment_execution_port.clone())

@@ -140,7 +140,7 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
             .shared_get::<rustok_order::OrderServiceRuntime>()
             .or_else(|| ctx.shared_get::<rustok_order::OrderServiceRuntime>())
             .or_else(|| {
-                type Locales = rustok_tenant_ports::SharedTenantLocalePolicyTransactionPort<
+                type Locales = rustok_channel_ports::SharedChannelLocalePolicyTransactionPort<
                     sea_orm::DatabaseTransaction,
                 >;
                 let locales = host

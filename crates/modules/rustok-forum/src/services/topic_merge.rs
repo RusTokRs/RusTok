@@ -434,14 +434,8 @@ impl ForumTopicMergeService {
         // counted from creation, so archiving it as the merge tombstone must
         // release that contribution.
         if source_category_id == target_category_id {
-            CategoryService::adjust_counters_in_tx(
-                &txn,
-                storage.for_adapter(),
-                source_category_id,
-                -1,
-                0,
-            )
-            .await?;
+            CategoryService::adjust_counters_in_tx(&txn, storage, source_category_id, -1, 0)
+                .await?;
         } else {
             // A category counter write recomputes both counts from owner rows.
             // Preserve the old reply count until both source deltas have been
