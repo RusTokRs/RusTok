@@ -150,10 +150,11 @@ ordered(outboxTest, [
 ordered(eventsPreparation, [
   "EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {",
   "prepare_sql(&request, stop, prepare_effects).await?",
-  "let transport = cancellable(stop, crate::outbox_database_transport(request.db)).await??;",
   "let legacy = request.profile == EventDeliveryProfile::OutboxIggy;",
+  "let transport = cancellable(stop, crate::outbox_database_transport(request.db)).await??;",
   "historical_local_drain: legacy",
-  "crate::legacy_iggy_relay(",
+  "historical_factory.historical_route(",
+  "selected.validate(&identity, &request.relay_admission.policy)?;",
   ".local_relay(request.db, target, &request.relay_admission.policy)",
   "transport,",
 ], "Events-owned outbox relay target ordering");

@@ -56,8 +56,8 @@ pub async fn delivery_configuration(
     let connector = IggyConnectorSettingsService::configuration(ctx)
         .await
         .map_err(|error| match error {
-            IggyConnectorSettingsError::Database(error) => {
-                EventDeliverySettingsError::Database(error)
+            IggyConnectorSettingsError::Owner(error) => {
+                EventDeliverySettingsError::Database(sea_orm::DbErr::Custom(error.to_string()))
             }
             other => EventDeliverySettingsError::IggyNotConfigured(other.to_string()),
         })?;
@@ -474,6 +474,7 @@ mod tests {
             selection: crate::EventModuleSelection::default(),
             active_runtime: None,
             secrets: None,
+            settings_provider: None,
         };
         let change = ProfileChange {
             default_profile: EventDeliveryProfile::Outbox,
@@ -511,6 +512,7 @@ mod tests {
             selection: crate::EventModuleSelection::default(),
             active_runtime: None,
             secrets: None,
+            settings_provider: None,
         };
         let result = save_profile(
             &ctx,

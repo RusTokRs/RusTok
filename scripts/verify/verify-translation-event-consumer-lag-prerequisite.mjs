@@ -102,8 +102,8 @@ for (const marker of [
 
 for (const marker of [
   'let broker = open_connector(request, stop).await?;',
-  'IggyConsumerRuntime::new(broker.clone())',
-  'crate::legacy_iggy_relay(',
+  'historical_factory.historical_route(',
+  'IggyConsumerRuntime::new(broker)',
 ]) requireText(eventRuntime, marker, `${paths.eventRuntime}: connector ownership`);
 
 for (const forbidden of [

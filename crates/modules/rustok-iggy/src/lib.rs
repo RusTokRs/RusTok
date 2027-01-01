@@ -147,7 +147,7 @@ pub use position::{
     ConsumerPartitionPosition, ConsumerPositionError, ConsumerPositionSnapshot,
     IggyConsumerPositionObserver,
 };
-pub use rustok_iggy_connector::consumer_poison_publication_id;
+pub use rustok_iggy_connector_ports::consumer_poison_publication_id;
 pub use serialization::{EventSerializer, JsonSerializer, MessagePackSerializer};
 pub use topology::TopologyManager;
 pub use transport::{

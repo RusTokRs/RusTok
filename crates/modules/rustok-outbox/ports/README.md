@@ -17,7 +17,7 @@ publishing or acknowledgement logic lives in this package.
 The native `rustok-outbox` owner implements the contracts and continues to own
 claim/lease/CAS, retry/DLQ, retained event identity and route checkpoints. The
 Events delivery graph receives its local relay and retention from the selected
-host factory, then supplies only runtime handles to worker supervision. Historical Iggy drain remains a native composition participant.
+host factory, then supplies only runtime handles to worker supervision. Historical Iggy drain is selected through the separate native composition contract described below.
 
 `OutboxRetentionPort` accepts the exact configured `OutboxRetentionConfig`
 under platform service authority, a per-sweep invocation key and a deadline.
@@ -47,3 +47,22 @@ with opaque database and acknowledged-target types, not a remote API. It
 allocates handles only; SQL admission and worker start stay with the caller.
 The local result binds the exact `LOCAL_OUTBOX_ROUTE` and admitted policy.
 Withdrawal refuses graph preparation; no native local fallback exists.
+
+`OutboxHistoricalFactory` constructs the relay and the selected
+`OutboxHistoricalRoutePort` from one admitted broker. The opaque associated
+types keep the database, broker, listener, target and stop receiver out of
+the portable dependency graph. The route pair and policy are checked before
+publication; the selected cursor proves exact route/group/topic/event scope
+before use. `OutboxHistoricalCursorPort` exposes native cooperative receive,
+reconcile and shutdown only. No broker topology, SQL, receipt state or remote
+worker implementation is duplicated in the port crate.
+
+`OutboxDlqPort` owns the tenant-qualified filter/page and replay command/
+historical receipt. The host selects one native owner bound to its database.
+Read evidence includes the effective tenant for each row and exact filter,
+total, limit and order. Replay binds the UUID key, actor, tenant, client,
+event and generation; the native `DlqReplayAuthority` associated transaction
+type keeps credential locks/checks within the existing owner transaction.
+The owner never cancels an admitted mutation: deadline expiry participates
+in the same rollback and retryable receipt release protocol. Historical
+success confirms its original generation, not the current event state.

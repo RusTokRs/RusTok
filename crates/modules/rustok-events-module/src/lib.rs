@@ -34,11 +34,6 @@ pub use runtime_preparation::{
 pub use rustok_events_embedded::EventDeliveryProfile;
 #[cfg(feature = "connector-settings")]
 pub use rustok_iggy::config::{IggyConfig, IggyMode};
-#[cfg(feature = "connector-settings")]
-pub use rustok_iggy_connector::{
-    IggyConnectorConfigurationSnapshot, IggyConnectorControl, IggyConnectorControlError,
-    IggyConnectorSettingsInput, IggyConnectorUpdateOutcome, SharedIggyConnectorControl,
-};
 mod journal_settings;
 pub use journal_settings::IggyJournalSettings;
 #[cfg(feature = "iggy-publisher")]
@@ -74,10 +69,9 @@ pub use rustok_events_embedded::{
     lookup_neutral_poison_receipt,
 };
 #[cfg(feature = "iggy-worker")]
-pub use rustok_iggy_connector::migrations::{
-    ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonReceipt,
-    ConsumerPoisonReceiptError, ConsumerPoisonReceiptInspector, ConsumerPoisonReceiptState,
-    ConsumerPoisonReceiptStore, ConsumerPoisonReceiptSummary, fence_owner_poison_claim,
+pub use rustok_iggy_connector_ports::{
+    ConsumerPoisonIdentity, ConsumerPoisonReceipt, ConsumerPoisonReceiptError,
+    ConsumerPoisonReceiptState,
 };
 #[cfg(feature = "iggy-worker")]
 pub mod event_dlq_duplicate_alert_observability;
@@ -106,8 +100,6 @@ mod event_runtime;
 pub mod outbox_retention_worker;
 #[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
 pub use event_runtime::EventRuntime;
-#[cfg(feature = "profile-control")]
-pub use event_runtime::legacy_iggy_relay;
 #[cfg(feature = "iggy-worker")]
 pub use event_runtime::{ContractConsumerSource, IggyConsumerRuntime};
 /// Verified owner retirement evidence consumed by the profile-control API.
@@ -158,16 +150,6 @@ pub use outbox_settings::{resolve_outbox_relay_config, resolve_outbox_retention}
 mod outbox_intake;
 #[cfg(feature = "outbox-publisher")]
 pub use outbox_intake::OutboxIntakeSource;
-
-/// Operator API for the Outbox backend; callers admit the active Events
-/// route and provide trusted request authority. No Outbox entity is exposed.
-#[cfg(feature = "outbox-worker")]
-pub mod outbox_dlq {
-    pub use rustok_outbox::dlq::{
-        DlqEvent, DlqFilter, DlqPage, DlqReplayAuthority, DlqReplayRequest, list_failed_events,
-        replay_dlq,
-    };
-}
 
 #[cfg(feature = "outbox-worker")]
 mod outbox_metrics;

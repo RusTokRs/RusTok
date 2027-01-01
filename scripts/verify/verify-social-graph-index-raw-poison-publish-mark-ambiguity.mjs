@@ -45,6 +45,7 @@ const contract = JSON.parse(readFileSync(resolve(repoRoot, contractPath), "utf8"
 const test = readFileSync(resolve(repoRoot, testPath), "utf8");
 const cargo = readFileSync(resolve(repoRoot, cargoPath), "utf8");
 const receipt = readFileSync(resolve(repoRoot, receiptPath), "utf8");
+const receiptPort = readFileSync(resolve(repoRoot, "crates/modules/rustok-iggy-connector/ports/src/poison_receipt.rs"), "utf8");
 const transport = readFileSync(resolve(repoRoot, transportPath), "utf8");
 const worker = readFileSync(resolve(repoRoot, workerPath), "utf8");
 const failures = [];
@@ -241,10 +242,11 @@ requireText(
   'rustok-iggy-connector = { workspace = true, features = ["migrations"] }',
 );
 
+for (const marker of ["must be a whole number of seconds", "Self::ClaimLost"]) {
+  requireText("portable consumer poison receipt contract", receiptPort, marker);
+}
 for (const marker of [
-  "must be a whole number of seconds",
   "lease_expires_at <= CURRENT_TIMESTAMP",
-  "Self::ClaimLost",
   "WHERE publisher_id =",
   "state = 'publishing'",
 ]) {

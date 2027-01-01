@@ -33,7 +33,7 @@ fn map_iggy_settings_error(
         | IggyConnectorSettingsError::InvalidConfiguration(_) => {
             <FieldError as GraphQLError>::bad_user_input("Invalid Iggy connector configuration")
         }
-        IggyConnectorSettingsError::Database(error) => {
+        IggyConnectorSettingsError::Owner(error) => {
             graphql_settings_internal_error("Unable to update Iggy connector configuration", error)
         }
     }

@@ -45,6 +45,9 @@ impl ProfileFixture {
             ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs([
                 "iggy_connector",
             ]));
+            rustok_server::services::iggy_connector_settings_service::select_connector_settings(
+                &ctx,
+            );
         }
         let cache = CacheService::from_url(None);
         ctx.shared_insert(cache.clone());

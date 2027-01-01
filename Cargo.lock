@@ -14913,6 +14913,7 @@ dependencies = [
  "rustok-events",
  "rustok-iggy",
  "rustok-iggy-connector",
+ "rustok-iggy-connector-ports",
  "rustok-outbox-storage",
  "rustok-runtime",
  "rustok-telemetry",
@@ -14938,6 +14939,7 @@ dependencies = [
  "rustok-events-embedded",
  "rustok-iggy",
  "rustok-iggy-connector",
+ "rustok-iggy-connector-ports",
  "rustok-outbox",
  "rustok-outbox-ports",
  "rustok-outbox-storage",
@@ -15382,9 +15384,11 @@ dependencies = [
  "iggy",
  "pgwire-replication",
  "rmp-serde",
+ "rustok-api",
  "rustok-core",
  "rustok-events",
  "rustok-iggy-connector",
+ "rustok-iggy-connector-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -15405,7 +15409,9 @@ dependencies = [
  "chrono",
  "futures-util",
  "iggy",
+ "rustok-api",
  "rustok-core",
+ "rustok-iggy-connector-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -15426,12 +15432,24 @@ dependencies = [
  "rustok-api",
  "rustok-auth-ui",
  "rustok-graphql",
- "rustok-iggy-connector",
+ "rustok-iggy-connector-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-leptos",
  "rustok-ui-transport",
  "serde",
+]
+
+[[package]]
+name = "rustok-iggy-connector-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -18368,6 +18386,7 @@ dependencies = [
  "rustok-groups",
  "rustok-iggy",
  "rustok-iggy-connector",
+ "rustok-iggy-connector-ports",
  "rustok-index",
  "rustok-index-admin",
  "rustok-index-ports",
@@ -18504,6 +18523,7 @@ dependencies = [
  "rustok-events-module",
  "rustok-iggy",
  "rustok-iggy-connector",
+ "rustok-iggy-connector-ports",
  "rustok-index",
  "rustok-index-ports",
  "rustok-outbox",

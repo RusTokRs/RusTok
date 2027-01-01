@@ -127,6 +127,7 @@ impl ProductCatalogReadPort for crate::CatalogService {
             request.product_id,
             locale,
             request.fallback_locale.as_deref(),
+            None,
             &context,
         )
         .await
@@ -156,6 +157,7 @@ impl ProductCatalogReadPort for crate::CatalogService {
             variant.product_id,
             locale,
             request.fallback_locale.as_deref(),
+            None,
             &context,
         )
         .await

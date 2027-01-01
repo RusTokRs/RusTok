@@ -26,10 +26,9 @@ pub use cursor_admission::{
     open_iggy_consumer, receive_delivery_until_stop,
 };
 #[cfg(feature = "iggy-consumer")]
-pub use rustok_iggy_connector::migrations::{
-    ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonReceipt,
-    ConsumerPoisonReceiptError, ConsumerPoisonReceiptInspector, ConsumerPoisonReceiptState,
-    ConsumerPoisonReceiptStore, ConsumerPoisonReceiptSummary, fence_owner_poison_claim,
+pub use rustok_iggy_connector_ports::{
+    ConsumerPoisonIdentity, ConsumerPoisonReceipt, ConsumerPoisonReceiptError,
+    ConsumerPoisonReceiptState,
 };
 
 mod profile;

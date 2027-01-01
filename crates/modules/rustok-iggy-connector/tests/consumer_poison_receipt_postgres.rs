@@ -92,6 +92,17 @@ impl PostgresPoisonReceiptTestDb {
     }
 }
 
+async fn verify_released_reconciliation(
+    transaction: &sea_orm::DatabaseTransaction,
+    old: &rustok_iggy_connector_ports::NeutralReceiptTails,
+    new: &rustok_iggy_connector_ports::NeutralReceiptTails,
+    groups: &std::collections::BTreeSet<String>,
+) -> Result<(), ConsumerPoisonReceiptError> {
+    use rustok_iggy_connector_ports::{NeutralReceiptReconciliation, NeutralReceiptReconciliationPort};
+    let request = NeutralReceiptReconciliation::AfterRelease { historical_tails: old.clone(), current_tails: new.clone(), current_groups: groups.clone() };
+    rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction.verify_reconciliation_on(transaction, &request).await?.validate_for(&request)
+}
+
 #[tokio::test]
 async fn released_neutral_settlement_never_falls_back_to_historical_tails() -> TestResult<()> {
     use std::collections::{BTreeMap, BTreeSet};
@@ -128,7 +139,7 @@ async fn released_neutral_settlement_never_falls_back_to_historical_tails() -> T
                     publisher,
                     Duration::from_secs(30),
                 )
-                .await?,
+                .await?.claim,
             ConsumerPoisonPublishClaim::Claimed
         );
         store.mark_published(receipt, publisher).await?;
@@ -149,34 +160,49 @@ async fn released_neutral_settlement_never_falls_back_to_historical_tails() -> T
     ]);
     let mut new = BTreeMap::from([(key("reused-group", "rustok"), 3)]);
     let groups = BTreeSet::from(["reused-group".to_owned()]);
+    // Before release, the same current-group receipt has historical identity:
+    // it must block reusing that target even if the historical tail covers it.
+    use rustok_iggy_connector_ports::{NeutralReceiptReconciliation, NeutralReceiptReconciliationPort};
+    let first = rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction;
+    let txn = test_db.db.begin().await?;
+    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+    let before = NeutralReceiptReconciliation::BeforeRelease {
+        historical_tails: old.clone(), target_groups: BTreeSet::from(["pristine-group".to_owned()]),
+    };
+    first.verify_reconciliation_on(&txn, &before).await?.validate_for(&before)?;
+    let conflicting = NeutralReceiptReconciliation::BeforeRelease {
+        historical_tails: old.clone(), target_groups: groups.clone(),
+    };
+    assert!(first.verify_reconciliation_on(&txn, &conflicting).await.is_err());
+    txn.rollback().await?;
     let txn = test_db.db.begin().await?;
     txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .await?;
-    ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+    verify_released_reconciliation(&txn, &old, &new, &groups)
         .await?;
     // Even though the historical tail covers offset 3, it is not
     // authority for the reused group once the successor is released.
     new.insert(key("reused-group", "rustok"), 2);
     assert!(
-        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+        verify_released_reconciliation(&txn, &old, &new, &groups)
             .await
             .is_err()
     );
     new.clear();
     assert!(
-        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+        verify_released_reconciliation(&txn, &old, &new, &groups)
             .await
             .is_err()
     );
     new.insert(key("reused-group", "wrong-stream"), 100);
     assert!(
-        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+        verify_released_reconciliation(&txn, &old, &new, &groups)
             .await
             .is_err()
     );
     new = BTreeMap::from([(key("reused-group", "rustok"), 3)]);
     assert!(
-        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(
+        verify_released_reconciliation(
             &txn,
             &BTreeMap::new(),
             &new,
@@ -206,13 +232,13 @@ async fn released_neutral_settlement_never_falls_back_to_historical_tails() -> T
                 publisher,
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::Claimed
     );
     store.mark_published(&pending, publisher).await?;
     let txn = test_db.db.begin().await?;
     assert!(
-        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+        verify_released_reconciliation(&txn, &old, &new, &groups)
             .await
             .is_err()
     );
@@ -223,7 +249,7 @@ async fn released_neutral_settlement_never_falls_back_to_historical_tails() -> T
     txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .await?;
     assert!(
-        ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+        verify_released_reconciliation(&txn, &old, &new, &groups)
             .await
             .is_err()
     );
@@ -232,7 +258,7 @@ async fn released_neutral_settlement_never_falls_back_to_historical_tails() -> T
     let txn = test_db.db.begin().await?;
     txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .await?;
-    ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups)
+    verify_released_reconciliation(&txn, &old, &new, &groups)
         .await?;
     txn.rollback().await?;
     test_db.cleanup().await
@@ -266,8 +292,8 @@ async fn concurrent_publishers_have_one_claim_owner() -> TestResult<()> {
             Duration::from_secs(30),
         )
     );
-    let first = first?;
-    let second = second?;
+    let first = first?.claim;
+    let second = second?.claim;
     assert!(
         matches!(
             (first, second),
@@ -322,7 +348,7 @@ async fn expired_lease_requires_reconciliation_and_preserves_original_publisher(
                 first_publisher,
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::Claimed
     );
     // The external broker may have accepted the first publication before
@@ -338,7 +364,7 @@ async fn expired_lease_requires_reconciliation_and_preserves_original_publisher(
                 second_publisher,
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::ReconciliationRequired
     );
 
@@ -354,7 +380,7 @@ async fn expired_lease_requires_reconciliation_and_preserves_original_publisher(
                 second_publisher,
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::AlreadyPublished
     );
     let retained = store
@@ -424,7 +450,7 @@ async fn group_scope_upgrade_preserves_ambiguous_receipt_and_admits_second_group
                 Uuid::new_v4(),
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::ReconciliationRequired,
     );
 
@@ -447,7 +473,7 @@ async fn group_scope_upgrade_preserves_ambiguous_receipt_and_admits_second_group
                 second_publisher,
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::Claimed,
     );
     let new = second_store
@@ -503,7 +529,7 @@ async fn conflicts_roll_back_without_overwriting_original_identity() -> TestResu
                 publisher,
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::Claimed
     );
     assert!(matches!(
@@ -557,7 +583,7 @@ async fn terminal_states_and_aggregate_inspection_remain_consistent() -> TestRes
                 published_owner,
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::Claimed
     );
     store
@@ -574,7 +600,7 @@ async fn terminal_states_and_aggregate_inspection_remain_consistent() -> TestRes
                 acknowledged_owner,
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::Claimed
     );
     store
@@ -592,7 +618,7 @@ async fn terminal_states_and_aggregate_inspection_remain_consistent() -> TestRes
                 reserved_owner,
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::Claimed
     );
     store
@@ -618,7 +644,7 @@ async fn terminal_states_and_aggregate_inspection_remain_consistent() -> TestRes
                 Uuid::new_v4(),
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::AlreadyPublished
     );
     assert_eq!(
@@ -630,7 +656,7 @@ async fn terminal_states_and_aggregate_inspection_remain_consistent() -> TestRes
                 Uuid::new_v4(),
                 Duration::from_secs(30),
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::AlreadyAcknowledged
     );
 

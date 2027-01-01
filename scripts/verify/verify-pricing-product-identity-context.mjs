@@ -21,6 +21,10 @@ export const sourcePaths = {
   graphqlRuntime: "crates/modules/rustok-commerce/src/graphql_runtime.rs",
   pricingMutations: "crates/modules/rustok-commerce/src/graphql/mutations/pricing.rs",
   productRuntime: "crates/modules/rustok-product/src/runtime.rs",
+  flexSchemaSelection: "apps/server/src/services/field_definition_registry_bootstrap.rs",
+  eventHost: "apps/server/src/services/module_event_dispatcher.rs",
+  productProjection: "crates/modules/rustok-product/src/services/catalog/projection.rs",
+  productQueries: "crates/modules/rustok-product/src/services/catalog/queries.rs",
   identities: "crates/modules/rustok-product/ports/src/variant_identity.rs",
   bindings: "crates/modules/rustok-product/ports/src/pricing_lifecycle.rs",
   identityTypes: "crates/modules/rustok-product/ports/src/types.rs",
@@ -170,8 +174,34 @@ export function verifyPricingProductIdentityContext(sources) {
   require(sources.productRuntime, "variant_identity_read_port: Option<Arc<dyn ProductVariantIdentityReadPort>>", "explicit Product capability");
   require(functionBody(
     sources.productRuntime,
-    "in_process_with_flex_schema",
+    "compose_in_process",
   ), ".with_variant_identity_read_port(catalog.clone())", "shared embedded Product owner");
+  for (const source of [sources.host, sources.eventHost]) {
+    require(source, "let flex_schema = select_product_flex_schema(",
+      "Product HTTP/event composition selects the same Flex schema authority");
+    forbid(source, "FlexAttachedFieldReadService::new(", "no independent host schema factory");
+    require(source, "!runtime.matches_selected_flex_schema(selected)",
+      "precomposed Product runtime rejects contradictory explicit Flex selection");
+  }
+  const selectedFlex = functionBody(sources.flexSchemaSelection, "select_product_flex_schema");
+  require(selectedFlex, "registry.is_some_and(|registry| !registry.contains(\"product\"))",
+    "Product owner must be selected");
+  before(selectedFlex, "local", "build_selected_field_def_registry",
+    "explicit Flex selection precedes native composition");
+  require(selectedFlex, "server.shared_get::<Option<SelectedProductFlexSchema>>()",
+    "explicit Flex withdrawal masks bare reader");
+  const schemaCall = functionBody(sources.productProjection, "catalog_flex_schema");
+  require(schemaCall, "tokio::time::timeout(deadline, port.read_attached_schema(context.clone(), donor))",
+    "bounded Flex schema read");
+  require(schemaCall, ".verify_scope(tenant_id, donor)", "exact Flex schema response correlation");
+  const storefront = functionBody(sources.productQueries, "get_published_product_by_id_with_locale_fallback_in_context");
+  before(storefront, "if visible.as_ref().is_none_or(", ".get_product_for_catalog_read(",
+    "storefront visibility check");
+  require(storefront, "Some(context) => { self.get_product_for_catalog_read(tenant_id, product_id, locale, Some(fallback_locale), Some(MAX_STOREFRONT_PRODUCT_VARIANTS), context)",
+    "public storefront uses selected Flex schema with bounded variants");
+  require(functionBody(sources.productRuntime, "in_process_with_flex_schema"),
+    "Self::compose_in_process(db, event_bus, pricing_port, inventory_port, taxonomy_port, CatalogFlexSchemaRead::Selected(flex_schema))",
+    "selected Flex composition preserves common Product owner");
   require(functionBody(
     sources.productRuntime,
     "external",

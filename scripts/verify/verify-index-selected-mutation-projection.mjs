@@ -46,7 +46,7 @@ const live = consumer.split('pub async fn project_consumed(')[1];
 assert.ok(live, 'Owner live projection must exist');
 const ordered = [
   '.register_tenant_schema(envelope.tenant_id())',
-  'SocialGraphIndexDlqReceiptStore::admit_projection(&transaction, &identity)',
+  '.admit_projection(&transaction, &identity)',
   '.apply_on(&transaction, &delivery)',
   'SocialGraphIndexDlqReceiptStore::record_projection_completion(&transaction, &identity)',
   '.commit()',
@@ -61,7 +61,9 @@ requireMarkers(host, [
   '.get::<SocialGraphIndexProjectionFactory>()',
   'let projection_factory = selected_projection_factory(ctx)?;',
   'Selected Index mutation projection is unavailable',
-  'SocialGraphIndexConsumer::prepare(ctx.db_clone(), projection_factory)',
+  'Selected Iggy owner source fence is unavailable',
+  'Selected Iggy neutral group receipt authority is unavailable',
+  'SocialGraphIndexConsumer::prepare(\n                    ctx.db_clone(),\n                    projection_factory,\n                    source_fence,\n                    neutral_group,',
 ]);
 assert.ok(host.indexOf('let projection_factory = selected_projection_factory(ctx)?;') < host.indexOf('.verified_contract_consumer_route()'));
 assert.doesNotMatch(host, /in_process_index_mutation_projection|PostgresMutationStore/);

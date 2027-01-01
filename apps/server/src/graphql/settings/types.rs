@@ -1,6 +1,6 @@
 use async_graphql::{InputObject, SimpleObject};
 use rustok_email::ports::EmailAdminSettingsSnapshot;
-use rustok_events_module::{IggyConnectorConfigurationSnapshot, IggyConnectorSettingsInput};
+use rustok_iggy_connector_ports::{IggyConnectorConfigurationSnapshot, IggyConnectorSettingsInput};
 
 /// The active, read-only Email deployment settings view.
 #[derive(SimpleObject)]

@@ -19,6 +19,8 @@ workspace = true
 async-trait.workspace = true
 chrono = { workspace = true, optional = true }
 rustok-core.workspace = true
+rustok-iggy-connector-ports.workspace = true
+rustok-api.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

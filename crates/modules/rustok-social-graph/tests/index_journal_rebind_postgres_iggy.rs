@@ -173,7 +173,7 @@ async fn social_graph_owner_rebind_preserves_projection_and_physical_admission()
     )
     .await?;
 
-    let store = SocialGraphIndexDlqReceiptStore::new(db.clone());
+    let store = SocialGraphIndexDlqReceiptStore::new(db.clone(), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction));
     let actor = Uuid::new_v4();
     let preparation =
         rustok_iggy::IggyDrainObserver::connect(old_config.clone(), &old_route).await?;
@@ -212,8 +212,8 @@ async fn social_graph_owner_rebind_preserves_projection_and_physical_admission()
             },
         )
     };
-    let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route).await?;
-    let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route).await?;
+    let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
+    let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
     let listeners = EventBus::new();
     let host_effects = Arc::new(AtomicUsize::new(0));
     let mut dispatcher = EventDispatcher::new(listeners.clone());
@@ -239,8 +239,7 @@ async fn social_graph_owner_rebind_preserves_projection_and_physical_admission()
                 broker.admitted_route_fingerprint(),
                 rustok_index_ports::IndexMutationProjectionFactory(
                     rustok_index::in_process_index_mutation_projection,
-                ),
-            )
+                ), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction))
             .await?;
             let owner = prepared.into_consumer();
             assert_eq!(owner.physical_group(), expected_group);
@@ -332,7 +331,8 @@ async fn social_graph_owner_rebind_preserves_projection_and_physical_admission()
         assert!(old_observer.verify_journal_source_rebind_readiness(
             &db, &new_observer, &old_groups, &new_groups, &[],
         ).await.is_err());
-        let owners: [&dyn rustok_events_module::OfflineOwnerRouteSettlement; 1] = [&selection];
+        let selected = selection.settlement(std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction));
+        let owners: [&dyn rustok_events_module::OfflineOwnerRouteSettlement; 1] = [&selected];
         let closed = old_observer.commit_closed_journal_rebind(
             &db, &new_observer, &old_groups, &new_groups, &owners, observation, actor,
         ).await?;

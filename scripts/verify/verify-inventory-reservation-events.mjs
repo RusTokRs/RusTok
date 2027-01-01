@@ -36,6 +36,7 @@ export const sourceFiles = {
   factory: "apps/server/src/services/event_transport_factory.rs",
   hostIggy: "crates/modules/rustok-events-module/src/runtime_preparation.rs",
   eventRuntime: "crates/modules/rustok-events-module/src/event_runtime.rs",
+  historicalRoute: "crates/modules/rustok-outbox/src/historical_route.rs",
   iggyWorker: "crates/modules/rustok-events-module/src/iggy_module_delivery_worker.rs",
   broker: "crates/modules/rustok-outbox/src/iggy_publisher.rs",
   iggyConsumer: "crates/modules/rustok-outbox/src/iggy_module_delivery.rs",
@@ -322,17 +323,18 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
   // publishes to Iggy and settles independent durable module obligations.
   require(body(sources.factory, "prepare_event_runtime"), "rustok_events_module::prepare_event_graph(", "host delegates production route selection to Events");
   const legacy = body(sources.hostIggy, "prepare_sql");
-  require(legacy, "crate::legacy_iggy_relay(", "Events selects the production broker and module consumer");
+  require(legacy, "historical_factory.historical_route(", "Events selects the production broker and module consumer");
   require(legacy, "resources.push(Arc::new(module_delivery))", "Events returns the selected consumer as a typed resource");
   require(sources.factory, "ctx.shared_insert_event_resource(resource)", "consumer config is registered at startup");
   require(body(sources.factory, "publish_event_runtime"), "registration.publish(ctx)", "resources are registered under the host publication fence");
-  const route = body(sources.eventRuntime, "legacy_iggy_relay");
-  require(route, "OutboxRelay::new_broker_only(db.clone(), target.clone()).with_delivery_route(route)", "relay dispatch is broker-only");
-  require(route, "IggyModuleDeliveryRoute::Outbox { target, legacy_route,", "consumer uses the same broker route");
+  const route = body(sources.historicalRoute, "historical_route");
+  before(route, "OutboxRelay::new_broker_only(db.clone(), target.clone())", ".with_delivery_route(identity.target.clone())", "relay dispatch is broker-only on the selected route");
+  require(route, "let delivery = NativeHistoricalRoute { db: db.clone(), identity: identity.clone(), target,", "consumer uses the same broker route");
   require(body(sources.broker.slice(sources.broker.indexOf("impl EventTransport for IggyBrokerDelivery")), "publish_contract"),
     "require_broker_only_route(&self.route)?; self.publisher.publish( envelope.id(), false, true, self.publisher.broker().publish_contract(envelope),",
     "broker publishes the original sealed identity with a checkpoint");
-  require(body(sources.iggyWorker, "open"), "IggyModuleDelivery::open_with_delivery( self.db.clone(), target,", "worker opens the registered broker route");
+  require(body(sources.iggyWorker, "open"), "delivery.open(&scope).await", "worker uses selected cursor");
+  require(body(sources.historicalRoute, "open"), "IggyModuleDelivery::open_with_delivery( self.db.clone(), &self.target,", "worker opens the registered broker route");
   const open = body(sources.iggyConsumer, "open_with_delivery");
   require(open, "AcknowledgedModuleDelivery::new(listeners)?", "consumer uses the acknowledged module dispatcher");
   before(open, "DeliveryReceipts::register(", "open_persistent_contract_consumer_group(", "durable obligations before consuming");

@@ -801,7 +801,7 @@ pub fn compose_application_router(
                 middleware_runtime_ctx.clone(),
             ),
         )))
-        .with_shared_value(rustok_events_module::SharedIggyConnectorControl(Arc::new(
+        .with_shared_value(rustok_iggy_connector_ports::SharedIggyConnectorControl(Arc::new(
             crate::services::iggy_connector_control_adapter::ServerIggyConnectorControl::new(
                 middleware_runtime_ctx.clone(),
             ),

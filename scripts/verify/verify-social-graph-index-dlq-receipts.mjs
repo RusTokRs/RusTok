@@ -168,7 +168,7 @@ for (const marker of [
 
 const receiptCheck = files.consumer.indexOf("self.consumed_dlq_receipt(consumed).await?");
 const projection = files.consumer.indexOf(
-  "SocialGraphIndexDlqReceiptStore::admit_projection(&transaction, &identity).await?",
+  ".admit_projection(&transaction, &identity)",
   receiptCheck,
 );
 if (receiptCheck < 0 || projection <= receiptCheck) {

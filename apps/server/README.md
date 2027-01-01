@@ -672,3 +672,10 @@ requires the existing durable transactional Events writer. The owner commands
 still do not publish detachment events or populate assignment IDs. Remote Media
 namespace authorization, digest admission and coordinated cutover remain pending.
 The registration regression is authored, not compiled or executed.
+
+### Social Graph source-route operator
+
+The binary `rustok-social-graph-source-route` is composed at the server
+host because it selects the native connector group receipt authority.
+Use `cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- --help`.
+The same binary name and commands remain; no second module-local CLI.

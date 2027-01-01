@@ -1068,7 +1068,7 @@ Compilation and runtime verification remain pending.
 ### DLQ owner boundary (2026-12-09; source only)
 
 The HTTP controller delegates listing and replay to the Outbox owner through
-`rustok_events_module::outbox_dlq`. Outbox owns the tenant-qualified query,
+`rustok_outbox_ports::OutboxDlqPort` (replacing the former Events facade). Outbox owns the tenant-qualified query,
 generation fence, source and history readback, command receipt, and append-only
 audit. The host supplies `DlqReplayAuthority`, which binds tenant, actor and
 OAuth client to the live credential, locks the existing authority chain before
@@ -1518,3 +1518,89 @@ Standalone Outbox service and server library with `mod-forum,mod-social_graph`
 plus `event_bus_runtime_guard`, `tenant_cache_architecture_guard` and
 `tenant_generation_delivery_gate_guard` test targets compile (not executed).
 No live PostgreSQL/Iggy or deployed acceptance claimed.
+
+## Selected historical broker drain (2027-01-01)
+
+The host selects `OutboxHistoricalFactory` alongside the local factory.
+Events supplies the already-admitted broker, listener bus, effect decorator
+and exact admitted relay policy; no second connector is opened. The native
+owner constructs a broker-only relay and selected route authority from one
+target. Source and target retain the persisted `server-iggy-fanout:<fingerprint>`
+and `server-iggy-broker:<fingerprint>` identities. Withdrawal refuses before
+storage/effects; mismatch after broker opening triggers the existing bounded
+connector cleanup path and preserves failure evidence. The persisted historical
+profile remains read-only for draining, not a selectable delivery mode.
+
+Events no longer constructs or imports the native broker delivery, cutover
+or module cursor. Group selection, initialization, opening, bounded idle
+receive, reconciliation and shutdown use the selected in-process contracts.
+Native owner code retains the existing initialization SQL, receipt registration,
+source verification, acknowledged effects, broker acknowledgement and
+reconciliation sequence. The cursor request/evidence binds the route pair,
+group, topic and complete event-type inventory. Mismatched opened cursor
+is closed before refusing admission, with cleanup failure kept visible.
+Stop remains cooperative: once admitted, effects and cursor commit finish
+before closing; reconnect reuses the same selected route and scope. No RPC
+or whole-operation timeout cancels an admitted effect.
+
+The last Events -> Outbox production root reference is the DLQ administration
+facade; that contract requires its own selected owner cut before updating root
+counts. Iggy Connector remains a separate owner boundary.
+
+Verification: 195 passing scoped Rust cases (103 Events, 81 Outbox, 11
+portable), eight ignored. Actual graph preparation refused withdrawn historical
+factory before database/effects; selected cursor scope substitution closed the
+opened cursor and retained a close error. Strict Outbox FBA, locked owner
+table, portable normal/build purity, retention/metrics, runtime-order mutation
+fixture, cache (34 invariants), Translation prerequisite and Pages source
+guards passed. The broader Inventory source guard retains exactly the 13
+failures reproduced from HEAD (Search and persistence pins), no new failure.
+Standalone Outbox and server `mod-forum,mod-social_graph` library plus
+`event_bus_runtime_guard` and `tenant_generation_delivery_gate_guard` test
+targets compiled; no live PostgreSQL/Iggy broker execution or deployed
+acceptance claimed.
+
+## Selected DLQ administration and Outbox root removal (2027-01-01)
+
+DLQ read and replay use the defining storage-free `OutboxDlqPort`. The host
+binds the actual native owner to its admitted SQL writer, and withdrawal
+removes that selection. HTTP still admits the current Outbox writer and
+logs:read / logs:manage credentials; there is no native fallback in the
+controller or Events. The normalized filter, effective tenant per row,
+exact request, bounded count and sort order are checked before return.
+Owner SQL retains the canonical tenant column precedence and existing
+payload fallback; the proof uses the same SQL projection. Count and
+page remain in one read snapshot, now owned by Outbox.
+
+Replay validates the exact context and UUID idempotency key. The selected
+native owner retains the sole generation/CAS, credential/role lock order,
+receipt and append-only audit protocol. A native authority callback borrows
+the real transaction; deadline expiry is checked at existing admission/
+settlement fences without cancelling an admitted mutation. A returned
+receipt proves the original command and requeued generation, not current
+event state. Exact replay and live credential revocation remain mandatory.
+
+Events removes the former DLQ facade and native Outbox normal/build
+dependency. The owner is a dev-only fixture; serving host selects native
+Outbox and explicitly enables its Iggy implementation. Locked architecture
+inventory: 71 owners, 47 ports, 62 requirements, 100 public edges, five
+owner-root pairs. Four are historical Flex DDL requirements; Events -> Iggy
+Connector remains the next real runtime boundary.
+
+Verified: 196 passing scoped Rust cases (103 Events, 81 Outbox, 12 portable),
+eight ignored. Native receipt tests now execute through the selected port,
+including retained success/refusal, credential denial and rollback; selected
+list verifies the filtered total and rejects a foreign request. Portable test
+rejects foreign row/empty-page evidence, a substituted receipt and conflicting
+caller key/actor. Strict FBA, locked owner table, both Events normal/build
+profiles without native Outbox, portable purity, DLQ/relay/retention guards,
+runtime-order mutation fixture, cache (34 invariants) and Pages guards passed.
+Standalone Outbox and server `mod-forum,mod-social_graph` library plus
+`event_bus_runtime_guard` and `tenant_generation_delivery_gate_guard` targets
+compile. No live PostgreSQL/Iggy or deployed acceptance claimed.
+
+The additional filtered server lib test invocation
+`controllers::admin_events::tests` was stopped during dependency codegen to
+preserve the local filesystem's remaining 20 GiB; it did not reach test
+execution. The server production and test-target checks above are verified,
+but the actual server-lib credential/withdrawal tests are still unexecuted.

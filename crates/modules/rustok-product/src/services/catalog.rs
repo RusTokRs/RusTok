@@ -176,6 +176,13 @@ mod tests {
 pub type NativeBrandReferenceReadPort =
     dyn rustok_brand_ports::BrandReferenceReadPort<sea_orm::DatabaseTransaction>;
 
+/// Defines which authority may supply public attached-schema reads.
+#[derive(Clone)]
+pub(crate) enum CatalogFlexSchemaRead {
+    NativeShared,
+    Selected(Option<std::sync::Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>),
+}
+
 #[derive(Clone)]
 pub struct CatalogService {
     pub(crate) db: DatabaseConnection,
@@ -192,7 +199,7 @@ pub struct CatalogService {
         Option<std::sync::Arc<dyn rustok_taxonomy_ports::ProductCategoryParentsReadPort>>,
     taxonomy_term_names_port:
         Option<std::sync::Arc<dyn rustok_taxonomy_ports::TaxonomyTermNamesReadPort>>,
-    flex_schema_read_port: Option<std::sync::Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>,
+    flex_schema_read_port: CatalogFlexSchemaRead,
     flex_schema_source: ProductFlexSchemaSource,
     attached_values_write_admission:
         Option<std::sync::Arc<dyn ProductAttachedValuesWriteAdmission>>,
@@ -212,17 +219,26 @@ impl CatalogService {
             taxonomy_port: None,
             category_parents_port: None,
             taxonomy_term_names_port: None,
-            flex_schema_read_port: None,
+            flex_schema_read_port: CatalogFlexSchemaRead::NativeShared,
             flex_schema_source: ProductFlexSchemaSource::Shared,
             attached_values_write_admission: None,
         }
     }
 
     pub fn with_flex_schema_read_port(
-        mut self,
+        self,
         port: std::sync::Arc<dyn flex_ports::FlexAttachedSchemaReadPort>,
     ) -> Self {
-        self.flex_schema_read_port = Some(port);
+        self.with_selected_flex_schema_read_port(Some(port))
+    }
+
+    /// A selected but withdrawn authority must not fall back to historical
+    /// tables. An unconfigured native profile remains an explicit SQL owner.
+    pub fn with_selected_flex_schema_read_port(
+        mut self,
+        port: Option<std::sync::Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>,
+    ) -> Self {
+        self.flex_schema_read_port = CatalogFlexSchemaRead::Selected(port);
         self
     }
 

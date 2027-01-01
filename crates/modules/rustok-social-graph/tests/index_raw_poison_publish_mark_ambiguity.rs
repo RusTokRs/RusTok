@@ -212,7 +212,7 @@ async fn exercise_publish_mark_ambiguity(
                 first_publisher,
                 PUBLISH_LEASE,
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::Claimed
     );
     assert_receipt_state(&store, &identity, ConsumerPoisonReceiptState::Publishing).await?;
@@ -233,7 +233,7 @@ async fn exercise_publish_mark_ambiguity(
                 recovery_publisher,
                 PUBLISH_LEASE,
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::Busy
     );
 
@@ -258,7 +258,7 @@ async fn exercise_publish_mark_ambiguity(
                 recovery_publisher,
                 PUBLISH_LEASE,
             )
-            .await?,
+            .await?.claim,
         ConsumerPoisonPublishClaim::Claimed
     );
     assert!(matches!(

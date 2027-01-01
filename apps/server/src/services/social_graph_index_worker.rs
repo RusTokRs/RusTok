@@ -10,7 +10,10 @@ use rustok_events_module::{
     NeutralPoisonError, NeutralPoisonPolicy, consumer_idle_poll, establish_neutral_poison_result,
     finish_iggy_consumer, lookup_neutral_poison_receipt,
 };
-use rustok_events_module::{ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore};
+use rustok_iggy_connector::migrations::ConsumerPoisonReceiptStore;
+use rustok_iggy_connector_ports::{
+    ConsumerPoisonReceiptPort, ConsumerPoisonReceiptState, SharedConsumerPoisonReceiptPort,
+};
 use rustok_index_ports::MutationApplyOutcome;
 use rustok_social_graph::index_consumer::{
     SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE, SOCIAL_GRAPH_INDEX_TOPIC,
@@ -198,26 +201,46 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
             "Social Graph Index route admission interrupted by shutdown".into(),
         ));
     }
+    let source_fence = ctx
+        .shared_get::<rustok_iggy_connector_ports::SharedConsumerPoisonSourceFencePort<
+            sea_orm::DatabaseTransaction,
+        >>()
+        .ok_or_else(|| Error::Message("Selected Iggy owner source fence is unavailable".into()))?;
+    let neutral_group = ctx.shared_get::<rustok_iggy_connector_ports::SharedNeutralGroupReceiptPort<sea_orm::DatabaseTransaction>>()
+        .ok_or_else(|| Error::Message("Selected Iggy neutral group receipt authority is unavailable".into()))?;
     let preparation = if source == ContractConsumerSource::Journal {
         SocialGraphIndexConsumer::prepare_admitted_standalone(
             ctx.db_clone(),
             &route,
             projection_factory,
+            source_fence,
+            neutral_group,
         )
         .await
     } else {
         // Historical Outbox retention owns the original logical group.
         // Never redirect this profile to a standalone successor.
-        match SocialGraphIndexConsumer::bind_physical_source_route(ctx.db_clone(), &route).await {
+        match SocialGraphIndexConsumer::bind_physical_source_route(
+            ctx.db_clone(),
+            &route,
+            neutral_group.clone(),
+        )
+        .await
+        {
             Ok(generation) => {
                 if stop.is_stopping() {
                     return Err(Error::Message(
                         "Social Graph Index startup interrupted by shutdown".into(),
                     ));
                 }
-                SocialGraphIndexConsumer::prepare(ctx.db_clone(), projection_factory)
-                    .await
-                    .map(|preparation| (preparation, generation))
+                SocialGraphIndexConsumer::prepare(
+                    ctx.db_clone(),
+                    projection_factory,
+                    source_fence,
+                    neutral_group,
+                )
+                .await
+                .map(|preparation| (preparation, generation))
             }
             Err(error) => Err(error),
         }
@@ -316,8 +339,10 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         )));
     }
     let group = Arc::new(group);
-    let poison_receipts =
-        consumer.guard_neutral_poison_receipts(ConsumerPoisonReceiptStore::new(ctx.db_clone()));
+    let poison_receipts: SharedConsumerPoisonReceiptPort = Arc::new(
+        ConsumerPoisonReceiptStore::new(ctx.db_clone())
+            .with_claim_guard(consumer.neutral_poison_claim_guard()),
+    );
     let poison_publisher_id = Uuid::new_v4();
 
     // The startup reservation excludes competing initializers; this short
@@ -381,7 +406,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
 async fn social_graph_index_worker_loop(
     consumer: SocialGraphIndexConsumer,
     group: Arc<ContractConsumer>,
-    poison_receipts: ConsumerPoisonReceiptStore,
+    poison_receipts: SharedConsumerPoisonReceiptPort,
     poison_publisher_id: Uuid,
     config: SocialGraphIndexWorkerConfig,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
@@ -432,7 +457,7 @@ async fn social_graph_index_worker_loop(
                 if let Err(exit) = handle_event_delivery(
                     &consumer,
                     &group,
-                    &poison_receipts,
+                    poison_receipts.as_ref(),
                     poison_publisher_id,
                     &config,
                     &mut stop_rx,
@@ -447,7 +472,7 @@ async fn social_graph_index_worker_loop(
                 if let Err(exit) = handle_decode_failure(
                     &consumer,
                     &group,
-                    &poison_receipts,
+                    poison_receipts.as_ref(),
                     poison_publisher_id,
                     &config,
                     &mut stop_rx,
@@ -498,7 +523,7 @@ fn record_route_admission_failure(error: &SocialGraphIndexConsumerError) {
 async fn handle_event_delivery(
     consumer: &SocialGraphIndexConsumer,
     group: &Arc<ContractConsumer>,
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
@@ -560,7 +585,7 @@ async fn handle_event_delivery(
 async fn handle_decode_failure(
     consumer: &SocialGraphIndexConsumer,
     group: &Arc<ContractConsumer>,
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
@@ -663,7 +688,7 @@ enum RawPoisonCompletion {
 async fn process_delivery(
     consumer: &SocialGraphIndexConsumer,
     group: &Arc<ContractConsumer>,
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
@@ -947,7 +972,7 @@ async fn publish_dead_lettered_result(
 async fn process_decode_failure(
     consumer: &SocialGraphIndexConsumer,
     group: &Arc<ContractConsumer>,
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
@@ -1194,7 +1219,7 @@ fn neutral_poison_terminalization_failure(error: NeutralPoisonError) -> String {
 async fn acknowledge_raw_poison_result(
     consumer: &SocialGraphIndexConsumer,
     group: &Arc<ContractConsumer>,
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     policy: NeutralPoisonPolicy,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     failure: &ContractDecodeFailure,

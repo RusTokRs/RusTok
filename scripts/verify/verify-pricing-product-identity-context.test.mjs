@@ -323,3 +323,36 @@ test("standalone Pricing selects only Channel active identity and no native writ
   const portable = {...baseline, channelPortsManifest: baseline.channelPortsManifest + "\nrustok-channel-embedded.workspace = true"};
   assert.ok(verifyPricingProductIdentityContext(portable).some(f => f.includes("portable Channel ports cannot import a native adapter")));
 });
+
+test("public storefront cannot bypass selected Flex schema reads", () => {
+  const sources = changed(
+    "productQueries",
+    "self.get_product_for_catalog_read(",
+    "self.get_product_in(",
+  );
+  assert.ok(verifyPricingProductIdentityContext(sources).some(
+    (failure) => failure.includes("public storefront uses selected Flex"),
+  ));
+});
+
+test("event composition cannot independently construct Flex schema reader", () => {
+  const sources = changed(
+    "eventHost",
+    "let flex_schema = select_product_flex_schema(",
+    "let flex_schema = FlexAttachedFieldReadService::new(",
+  );
+  assert.ok(verifyPricingProductIdentityContext(sources).some(
+    (failure) => failure.includes("no independent host schema factory"),
+  ));
+});
+
+test("Flex schema read requires caller budget", () => {
+  const sources = changed(
+    "productProjection",
+    "tokio::time::timeout(deadline,",
+    "unbounded_call(deadline,",
+  );
+  assert.ok(verifyPricingProductIdentityContext(sources).some(
+    (failure) => failure.includes("bounded Flex schema read"),
+  ));
+});

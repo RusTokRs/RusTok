@@ -308,3 +308,180 @@ A missing policy entry means no expiry, unlimited size, and persisted
 durability. Zero is rejected as an ambiguous broker sentinel; callers use
 absent values for unbounded settings. Compilation, source guards, and live
 broker verification remain pending.
+
+## Selected Iggy connector settings (2027-01-01)
+
+The defining `rustok-iggy-connector-ports` package publishes existing control
+DTOs, operator interface and a portable singleton settings port. Events
+retains platform/profile selection, secret resolution scoped to the owner
+tenant, normalized form validation, and active-versus-desired comparison.
+The serving host chooses the real native provider after manifest admission;
+installed but withdrawn settings authority fails closed. Core-only hosts
+never read connector settings or resolve credentials.
+
+The native owner performs read and serialized update/readback, preserving
+the external secret reference and owner across bundled-mode saves. The provider
+validates exact actor, tenant, singleton and admitted update; a suppressed
+write cannot return success. Read and write deadlines are bounded, but
+started mutation settlement is not cancelled. These are transaction-local
+update proofs, not durable command replay. The owner owns SDK validation
+and bounded connect/close probe, with no topology mutation. The selected
+in-process adapter converts the existing IggyConfig using the canonical
+ConnectorConfig conversion; resolved passwords never enter stored DTOs.
+GraphQL and Leptos control adapters consume the defining portable DTOs.
+
+Events still imports native Iggy Connector for neutral poison receipts and
+offline reconciliation. No root removal is claimed in this slice. The
+locked inventory is 71 owners, 48 portable packages, 62 manifest requirements,
+101 public edges and five owner-root pairs.
+
+Verification: 163 scoped Rust cases passed (105 Events profile-control,
+57 native Connector, one portable), four ignored. Installed withdrawal and
+foreign singleton fail before storage/probe; foreign readback actor refuses
+a bundled save. The actual SQLite owner preserves the previous external secret
+owner and reference; a suppressed SQL update is refused and leaves the
+original settings unchanged. The portable projection also rejects a changed
+retained reference, exact foreign secret-owner admission and singleton
+substitution. Strict Connector FBA layout, locked table, portable purity,
+SSR dependency graph without native Connector/SDK, Events host-storage,
+Connector source, Outbox FBA, runtime-order and cache source guards pass.
+The host-global authority guard retains exactly two baseline HEAD markers
+for Events delivery configuration read; the broader poison receipt guard
+retains exactly six baseline markers for the existing migrations feature and
+Social Graph calls. No regression introduced; next poison-receipt cut must
+reconcile its in-scope markers. No live broker or deployed acceptance.
+
+Locked offline compilation also passed for the isolated `rustok-iggy-connector-admin`
+SSR library and `rustok-server --no-default-features --features mod-forum,mod-social_graph`
+library plus `event_bus_runtime_guard` test target (compiled, not executed).
+
+## Selected neutral poison receipt runtime (2027-01-01)
+
+The neutral source identity, states, stable errors, publication UUID function,
+lookup/claim evidence and `ConsumerPoisonReceiptPort` are defined in
+[rustok-iggy-connector-ports](../ports/src/poison_receipt.rs), with no SQL or
+SDK dependency. The native store is the sole persistence implementation.
+It validates the exact SQL row and the requested identity, including absence;
+the same reservation transaction retains the first diagnostic, wins the
+existing physical-source advisory lock/owner guard, claims the row, reads
+back the actual publisher and validates its proof before commit. Events
+rejects a substituted identity, publication ID, state or publisher before
+acknowledgement/publication; it sends with the proven first diagnostic.
+No automatic replay is allowed for expired/uncertain publishing claims.
+The owner-specific borrowed-transaction guard, aggregate inspection and
+offline rebind/reconciliation are separate remaining native capabilities.
+
+Scoped verification: 183 Rust cases passed (four ignored), including exact
+claim publisher/diagnostic, substituted terminal identity and absent lookup
+proof. Strict Iggy Connector FBA lint, locked contract-table inventory,
+portable dependency isolation and the dedicated neutral poison source guard
+passed. Six wider historical Forum/Social Graph source/evidence verifiers
+retain exactly their HEAD failures (13, 8, 34, 3, 1, 1); no new regressions.
+The Connector PostgreSQL evidence target and all three affected Social Graph
+PostgreSQL/Iggy fixture targets compiled with locked offline Cargo; the real
+Forum/Social Graph server profile and its event runtime guard and both Forum
+poison fixture targets compiled as well. No live PostgreSQL, Iggy broker, or
+deployed acceptance is claimed.
+
+## Selected poison inspection and owner claim guard (2027-01-01)
+
+The count-only aggregate and read authority are defined in
+[portable inspection](../ports/src/poison_inspection.rs), with the same
+canonical group validator used by receipt identity. The one native aggregate
+query remains in Iggy Connector. Exact group binding (including an absent
+group), checked sum, known states and expired-claim subset are verified
+before returning metrics. The server host explicitly selects the observer
+for the installed connector only; absence reports unavailable, and each
+read has a bounded independent deadline. No inspection can claim or mutate
+receipts.
+
+The [owner claim guard](../ports/src/poison_receipt.rs) now uses a generic
+borrowed transaction and returns the exact admitted physical identity.
+Social Graph exports its own selected guard, not a connector store factory;
+the host binds it to the one native neutral receipt store. The connector
+retains its common advisory source fence and calls the guard before neutral
+receipt locks. A substituted admission fails before reservation. Offline
+global and per-group reconciliation plus the reverse owner-choice fence
+still use native Connector storage and are the remaining root cut.
+
+Scoped verification: 186 Rust cases passed (four ignored), including native
+selected empty-group observation and a substituted owner guard that leaves
+no reservation. Strict FBA, locked edge inventory, portable dependency
+isolation and all three dedicated inspector/receipt/observer source guards
+passed. Six wider historical source/evidence guard results remain identical
+to HEAD (13, 8, 34, 3, 1, 1). Live PostgreSQL/Iggy execution remains pending.
+The native Connector PostgreSQL receipt fixture, Social Graph physical
+poison-choice PostgreSQL fixture and the real server `mod-forum,mod-social_graph`
+profile including event runtime guard compiled with locked offline Cargo.
+
+## Selected global reconciliation and reverse source fence (2027-01-01)
+
+[Portable transaction contracts](../ports/src/poison_transaction.rs) define
+before-release and after-release global reconciliation, with typed exact
+phase/group/tail proof and a borrowed physical reverse source fence.
+The native `NativeConsumerPoisonTransaction` uses the sole connector-owned
+SQL path. Both global phases acquire the existing receipt write-exclusion
+lock and check READ COMMITTED visibility, inactive RLS and fully acknowledged
+terminal rows before reading inventory; before-release refuses target
+group history and after-release refuses fallback to historical tails for
+any current group (including pristine groups). No schema or broker
+quiescence behavior is changed. The reverse fence retains the exact
+advisory lock and neutral-choice check ahead of either owner receipt
+or Index mutation locks.
+
+Events requires the selected reconciliation port for its offline coordinator
+and verifies the exact proof before further source/route settlement. Social
+Graph live preparation receives the selected reverse fence from the host;
+its two owner-choice paths share one exact coordinate validator. Explicit
+withdrawal cannot authorize projection or an owner poison claim. Remaining
+native dependency is Social Graph's per-group offline receipt history,
+write exclusion and drain-boundary queries exposed through Events embedded.
+
+Scoped verification: 188 Rust cases passed (four ignored). The portable
+regressions bind reconciliation phase and complete group/tail evidence,
+including a pristine target, and reject substituted reverse coordinates.
+Strict FBA, locked table, dedicated receipt/inspection/observer and
+selected Index projection source guards passed. Seven wider historical
+source guards retain exactly their HEAD failures (13, 8, 34, 3, 1, 1, 10);
+no new failures were introduced. Live broker/PostgreSQL evidence remains
+pending.
+The Connector PostgreSQL receipt fixture (including new first-release
+selection cases), Social Graph physical poison-choice and journal rebind
+fixtures plus both raw-poison fixtures compiled with locked offline Cargo.
+The real Forum/Social Graph server profile and the event runtime guard
+compiled. No live PostgreSQL or Iggy execution is claimed.
+
+## Selected per-group receipt checks and Events root removal (2027-01-01)
+
+The [per-group contract](../ports/src/poison_transaction.rs) binds inventory
+write exclusion, history, pending terminal state and observed group/stream/
+topic/partition-tail requests to exact results on the caller's transaction.
+A foreign absent result or substituted boundary is rejected by the shared
+binding. The sole native `NativeConsumerPoisonTransaction` owns the SQL;
+offline checks preserve the original table exclusion and now check complete
+READ COMMITTED/RLS visibility and terminal bookkeeping consistently with
+global reconciliation. History is a read, not a lock or broker proof.
+Social Graph selects the same group authority for route admission,
+offline drain, history and successor checks. The host's offline adapter
+keeps the immutable successor DTO separate from selected authority.
+
+Events and Events embedded no longer re-export the native connector
+receipt store or declare Iggy Connector in normal/build dependencies.
+Native connector remains dev-only for explicit fixtures; the real broker
+transport legitimately links native infrastructure through `rustok-iggy`.
+The locked table is 71 owners / 48 ports / 102 portable imports / 4
+owner-root pairs (all four historical Flex schema dependencies). The
+operator source-route binary is a host entry point in `rustok-server`,
+retaining one executable name and all existing commands; no duplicate
+module executable or implicit native provider was introduced.
+
+Scoped verification: 189 Rust cases passed, four ignored. The shared
+group-proof regression rejects substituted absent-history results,
+wrong result kinds and altered pristine partition tails. Dedicated
+source guards and strict FBA pass; seven wider historical source checks
+retain exactly their HEAD failures (13, 8, 34, 3, 1, 1, 10), with zero new
+errors. No live PostgreSQL, broker or deployed acceptance claimed.
+The affected Social Graph PostgreSQL/Iggy poison-choice, journal rebind
+and both raw-poison fixture targets compiled with locked offline Cargo.
+The real server profile `mod-forum,mod-social_graph`, event runtime guard
+and the relocated operator binary compiled under that profile.

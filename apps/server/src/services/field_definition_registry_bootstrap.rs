@@ -314,6 +314,47 @@ pub(crate) fn build_selected_field_def_registry(
     )
 }
 
+/// The host selects one schema reader for Product's public projections.
+/// The historical definition tables remain readable in native Product profiles
+/// even without the optional Flex administration module (MP-05).
+#[cfg(feature = "mod-product")]
+pub(crate) type SelectedProductFlexSchema = Arc<dyn flex_ports::FlexAttachedSchemaReadPort>;
+
+#[cfg(feature = "mod-product")]
+pub(crate) fn select_product_flex_schema(
+    server: &crate::services::server_runtime_context::ServerRuntimeContext,
+    events: &TransactionalEventBus,
+    registry: Option<&rustok_core::ModuleRegistry>,
+    local: Option<Option<SelectedProductFlexSchema>>,
+) -> rustok_core::Result<Option<SelectedProductFlexSchema>> {
+    // An explicit None masks any stale reader. A disabled donor is never
+    // resurrected by an override or by a compiled native adapter.
+    if registry.is_some_and(|registry| !registry.contains("product")) {
+        return Ok(None);
+    }
+    if let Some(selected) = local {
+        server.shared_insert(selected.clone());
+        return Ok(selected);
+    }
+    if let Some(selected) = server.shared_get::<Option<SelectedProductFlexSchema>>() {
+        return Ok(selected);
+    }
+    let selected = if let Some(port) = server.shared_get::<SelectedProductFlexSchema>() {
+        Some(port)
+    } else {
+        let definitions = match registry {
+            Some(registry) => build_selected_field_def_registry(events, registry)?,
+            None => build_field_def_registry(events)?,
+        };
+        Some(Arc::new(flex::FlexAttachedFieldReadService::new(
+            server.db_clone(),
+            definitions,
+        )) as SelectedProductFlexSchema)
+    };
+    // Two default composition callers must receive the same selection.
+    Ok(server.shared_get_or_insert(selected))
+}
+
 #[cfg(any(feature = "mod-flex", test))]
 pub(crate) fn build_governed_field_def_registry(
     events: &TransactionalEventBus,
@@ -402,6 +443,70 @@ mod tests {
     fn registry() -> flex::FieldDefRegistry {
         let events = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
         build_field_def_registry(&events).unwrap()
+    }
+
+    #[cfg(feature = "mod-product")]
+    #[tokio::test]
+    async fn product_schema_selection_reuses_exact_authority_and_masks_stale_reader() {
+        use super::{SelectedProductFlexSchema, select_product_flex_schema};
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let server = ServerRuntimeContext::new(db.clone(), Default::default());
+        let events = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
+        let registry = super::detached_donor_registry();
+        let selected: SelectedProductFlexSchema = Arc::new(
+            flex::FlexAttachedFieldReadService::new(db, flex::FieldDefRegistry::new()),
+        );
+        let first = select_product_flex_schema(
+            &server,
+            &events,
+            Some(&registry),
+            Some(Some(selected.clone())),
+        )
+        .unwrap()
+        .unwrap();
+        let second = select_product_flex_schema(&server, &events, Some(&registry), None)
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&selected, &first));
+        assert!(Arc::ptr_eq(&first, &second));
+        let runtime = rustok_product::ProductCatalogReadRuntime::in_process_with_flex_schema(
+            server.db_clone(),
+            events.clone(),
+            None,
+            None,
+            None,
+            Some(first.clone()),
+        );
+        assert!(runtime.matches_selected_flex_schema(&Some(first.clone())));
+        assert!(!runtime.matches_selected_flex_schema(&None));
+        assert!(!runtime.matches_selected_flex_schema(&Some(Arc::new(
+            flex::FlexAttachedFieldReadService::new(
+                server.db_clone(),
+                flex::FieldDefRegistry::new()
+            ),
+        ))));
+        server.shared_insert(selected.clone());
+        assert!(
+            select_product_flex_schema(&server, &events, Some(&registry), Some(None),)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            select_product_flex_schema(&server, &events, Some(&registry), None,)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            select_product_flex_schema(
+                &server,
+                &events,
+                Some(&rustok_core::ModuleRegistry::new()),
+                Some(Some(selected)),
+            )
+            .unwrap()
+            .is_none()
+        );
     }
 
     #[tokio::test]

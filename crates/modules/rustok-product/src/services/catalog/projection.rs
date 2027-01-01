@@ -32,10 +32,20 @@ async fn catalog_flex_schema(
     tenant_id: Uuid,
 ) -> CommerceResult<CustomFieldsSchema> {
     let donor = rustok_product_ports::PRODUCT_ENTITY_TYPE;
-    let snapshot = port
-        .read_attached_schema(context.clone(), donor)
-        .await
+    context
+        .require_read_semantics()
         .map_err(flex_schema_error)?;
+    let deadline = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default());
+    let snapshot =
+        tokio::time::timeout(deadline, port.read_attached_schema(context.clone(), donor))
+            .await
+            .map_err(|_| {
+                flex_schema_error(PortError::timeout(
+                    "flex.attached_schema_timeout",
+                    "Flex schema read timed out",
+                ))
+            })?
+            .map_err(flex_schema_error)?;
     snapshot
         .verify_scope(tenant_id, donor)
         .map_err(flex_schema_error)?;
@@ -1391,6 +1401,7 @@ impl CatalogService {
         product_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
+        variant_limit: Option<u64>,
         context: &PortContext,
     ) -> CommerceResult<ProductResponse> {
         self.get_product_projection_in(
@@ -1400,7 +1411,7 @@ impl CatalogService {
             ProductProjectionRead {
                 locale,
                 fallback_locale,
-                variant_limit: None,
+                variant_limit,
                 schema: ProductProjectionSchema::CatalogRead(context),
             },
         )
@@ -1563,8 +1574,15 @@ impl CatalogService {
                     ProductProjectionSchema::Pinned(schema) => schema,
                     ProductProjectionSchema::CatalogRead(context)
                         if self.flex_schema_source == ProductFlexSchemaSource::Shared
-                            && let Some(port) = &self.flex_schema_read_port =>
+                            && let CatalogFlexSchemaRead::Selected(port) =
+                                &self.flex_schema_read_port =>
                     {
+                        let port = port.as_ref().ok_or_else(|| {
+                            flex_schema_error(PortError::unavailable(
+                                "flex.attached_schema_unavailable",
+                                "Flex attached schema provider is not selected",
+                            ))
+                        })?;
                         loaded = catalog_flex_schema(port.as_ref(), context, tenant_id).await?;
                         &loaded
                     }

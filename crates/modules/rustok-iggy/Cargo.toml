@@ -37,6 +37,8 @@ sea-orm-migration = { workspace = true, optional = true }
 rustok-core.workspace = true
 rustok-events.workspace = true
 rustok-iggy-connector.workspace = true
+rustok-iggy-connector-ports.workspace = true
+rustok-api.workspace = true
 
 [features]
 default = ["iggy"]

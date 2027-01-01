@@ -132,14 +132,14 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
         owner_db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres, "INSERT INTO tenants (id) VALUES ($1)", vec![tenant.into()],
         )).await?;
-        let owner = SocialGraphIndexDlqReceiptStore::new(owner_db.clone());
+        let owner = SocialGraphIndexDlqReceiptStore::new(owner_db.clone(), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).with_source_fence(Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction));
         let neutral = ConsumerPoisonReceiptStore::new(neutral_db)
             .with_claim_guard(Arc::new(owner.clone()));
 
         let route = "a".repeat(64);
         let other_route = "b".repeat(64);
         let fresh_group = "fixture-fresh-physical-route";
-        let second_owner = SocialGraphIndexDlqReceiptStore::new(projection_db.clone());
+        let second_owner = SocialGraphIndexDlqReceiptStore::new(projection_db.clone(), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).with_source_fence(Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction));
         let (first, second) = tokio::join!(
             owner.bind_physical_route(fresh_group, &route),
             second_owner.bind_physical_route(fresh_group, &other_route),
@@ -239,7 +239,7 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
         assert!(owner.current_successor_target_admission(fresh_group).await?.is_none());
         let stale_snapshot = projection_db.begin().await?;
         stale_snapshot.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
-        assert!(matches!(SocialGraphIndexDlqReceiptStore::verify_paused_receipt_drain_on(
+        assert!(matches!(SocialGraphIndexDlqReceiptStore::verify_paused_receipt_drain_on(&rustok_iggy_connector_ports::NeutralGroupReceiptBinding::new(std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)),
             &stale_snapshot, fresh_group, winner, 3,
         ).await, Err(SocialGraphIndexDlqReceiptError::Storage(_))));
         stale_snapshot.rollback().await?;
@@ -310,14 +310,14 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             tenant, owner_id.event_id, successor, "rustok", "domain", 1, 10, vec![0xff, 0x01],
         )?;
         assert!(owner.find(&successor_owner).await?.is_none());
-        assert_eq!(neutral.reserve_and_claim(&successor_neutral, "fixture.neutral", 1, Uuid::new_v4(), LEASE).await?,
+        assert_eq!(neutral.reserve_and_claim(&successor_neutral, "fixture.neutral", 1, Uuid::new_v4(), LEASE).await?.claim,
             ConsumerPoisonPublishClaim::Claimed);
         assert!(matches!(owner.reserve_and_claim(&successor_owner, "fixture.owner", 1, Uuid::new_v4(), LEASE).await,
             Err(SocialGraphIndexDlqReceiptError::IdentityConflict)));
         assert!(owner.find(&owner_id).await?.is_some());
 
         let (owner_id, neutral_id) = identities(tenant, 11)?;
-        assert_eq!(neutral.reserve_and_claim(&neutral_id, "fixture.neutral", 1, Uuid::new_v4(), LEASE).await?,
+        assert_eq!(neutral.reserve_and_claim(&neutral_id, "fixture.neutral", 1, Uuid::new_v4(), LEASE).await?.claim,
             ConsumerPoisonPublishClaim::Claimed);
         assert!(matches!(owner.reserve_and_claim(&owner_id, "fixture.owner", 1, Uuid::new_v4(), LEASE).await,
             Err(SocialGraphIndexDlqReceiptError::IdentityConflict)));
@@ -333,7 +333,7 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
                     neutral.reserve_and_claim(&neutral_id, "fixture.neutral", 1, Uuid::new_v4(), LEASE),
                 )
             }).await?;
-            assert!(matches!((&owner_claim, &neutral_claim),
+            assert!(matches!((&owner_claim, neutral_claim.as_ref().map(|proof| proof.claim)),
                 (Ok(SocialGraphIndexDlqPublishClaim::Claimed), Err(ConsumerPoisonReceiptError::IdentityConflict))
                 | (Err(SocialGraphIndexDlqReceiptError::IdentityConflict), Ok(ConsumerPoisonPublishClaim::Claimed))
             ), "unexpected concurrent outcomes: {owner_claim:?}, {neutral_claim:?}");
@@ -344,10 +344,12 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
         // must not complete. After commit, both poison paths must reject it.
         let (owner_id, neutral_id) = identities(tenant, 30)?;
         let transaction = projection_db.begin().await?;
-        rustok_iggy_connector::migrations::fence_owner_poison_claim(
-            &transaction, &owner_id.consumer_group, &owner_id.source_stream,
-            &owner_id.source_topic, owner_id.source_partition, owner_id.source_offset,
-        ).await?;
+        let source = rustok_iggy_connector_ports::NeutralSourceCoordinate {
+            consumer_group: owner_id.consumer_group.clone(), stream: owner_id.source_stream.clone(),
+            topic: owner_id.source_topic.clone(), partition: owner_id.source_partition, offset: owner_id.source_offset,
+        };
+        use rustok_iggy_connector_ports::ConsumerPoisonSourceFencePort;
+        rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction.fence_owner_choice_on(&transaction, &source).await?.validate_for(&source)?;
         transaction.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "INSERT INTO social_graph_index_source_completions (consumer_group, source_stream, source_topic, source_partition, source_offset, tenant_id, event_id, payload_sha256) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",

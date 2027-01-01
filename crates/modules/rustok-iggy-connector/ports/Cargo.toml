@@ -1,0 +1,19 @@
+[package]
+name = "rustok-iggy-connector-ports"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Portable Iggy Connector control and owner settings contracts"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+rustok-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

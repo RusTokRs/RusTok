@@ -882,7 +882,7 @@ equivalence verification remain pending.
 ## DLQ owner boundary (2026-12-09; source only)
 
 The HTTP controller delegates listing and replay to the Outbox owner through
-`rustok_events_module::outbox_dlq`. Outbox owns the tenant-qualified query,
+`rustok_outbox_ports::OutboxDlqPort` (replacing the former Events facade). Outbox owns the tenant-qualified query,
 generation fence, source and history readback, command receipt, and append-only
 audit. The host supplies `DlqReplayAuthority`, which binds tenant, actor and
 OAuth client to the live credential, locks the existing authority chain before

@@ -5,13 +5,12 @@ mod consumer_poison_inspection;
 #[path = "consumer_poison_receipt.rs"]
 mod consumer_poison_receipt;
 
-pub use consumer_poison_inspection::{
-    ConsumerPoisonReceiptInspector, ConsumerPoisonReceiptSummary,
-};
-pub use consumer_poison_receipt::{
-    ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonPublishClaim,
-    ConsumerPoisonReceipt, ConsumerPoisonReceiptError, ConsumerPoisonReceiptState,
-    ConsumerPoisonReceiptStore, fence_owner_poison_claim,
+pub use consumer_poison_inspection::ConsumerPoisonReceiptInspector;
+pub use consumer_poison_receipt::{ConsumerPoisonReceiptStore, NativeConsumerPoisonTransaction};
+
+pub use rustok_iggy_connector_ports::{
+    ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceipt,
+    ConsumerPoisonReceiptError, ConsumerPoisonReceiptState,
 };
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {

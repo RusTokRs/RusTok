@@ -17,6 +17,7 @@ const files = {
     "apps/server/src/services/runtime_guardrails.rs",
     "utf8",
   ),
+  composition: readFileSync("apps/server/src/services/app_runtime.rs", "utf8"),
   observer: readFileSync(
     "apps/server/src/services/social_graph_index_poison_observer.rs",
     "utf8",
@@ -78,7 +79,9 @@ for (const marker of [
 }
 
 for (const marker of [
-  "ConsumerPoisonReceiptInspector::new(ctx.db_clone())",
+  "ctx.shared_get::<SharedConsumerPoisonInspectionPort>()",
+  "summary.validate_for(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP)",
+  "tokio::time::timeout(",
   ".summarize(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP)",
   "consumer_poison_metrics::record_snapshot(",
   "consumer_poison_metrics::record_unavailable(METRICS_CONSUMER)",
@@ -127,7 +130,10 @@ for (const forbidden of [
   forbidText("read-only poison observer production code", observerProduction, forbidden);
 }
 
-const snapshotFailureStart = observerProduction.indexOf("match inspector");
+requireText("selected inspection composition", files.composition, "ConsumerPoisonReceiptInspector::new(");
+requireText("withdrawn inspection selection", files.composition, "shared_remove::<SharedConsumerPoisonInspectionPort>()");
+forbidText("observer cannot construct owner", observerProduction, "ConsumerPoisonReceiptInspector::new(");
+const snapshotFailureStart = observerProduction.indexOf("match summary {");
 const snapshotFailureEnd = observerProduction.indexOf("fn record_summary");
 if (snapshotFailureStart < 0 || snapshotFailureEnd <= snapshotFailureStart) {
   failures.push("poison observer snapshot failure path could not be isolated");

@@ -494,8 +494,8 @@ mod tests {
         let actor = Uuid::new_v4();
 
         let result: TestResult<()> = async {
-            let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route).await?;
-            let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route).await?;
+            let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
+            let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
 
             // Run one generation, then stop the reader at its exact durable
             // WAL feedback boundary before invoking any offline operator.

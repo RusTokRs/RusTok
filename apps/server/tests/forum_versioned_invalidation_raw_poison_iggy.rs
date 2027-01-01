@@ -229,7 +229,7 @@ async fn run_raw_poison_proof(evidence: &PostgresIggyEvidence) -> TestResult<Sce
             PUBLISH_LEASE,
         )
         .await?;
-    if first_claim != ConsumerPoisonPublishClaim::Claimed {
+    if first_claim.claim != ConsumerPoisonPublishClaim::Claimed {
         return Err(invalid_data(format!(
             "first raw poison publication did not acquire the durable claim: {first_claim:?}"
         ))
@@ -306,7 +306,7 @@ async fn run_raw_poison_proof(evidence: &PostgresIggyEvidence) -> TestResult<Sce
                 PUBLISH_LEASE,
             )
             .await?;
-        if restart_claim != ConsumerPoisonPublishClaim::AlreadyPublished {
+        if restart_claim.claim != ConsumerPoisonPublishClaim::AlreadyPublished {
             return Err(invalid_data(format!(
                 "redelivery did not reuse the durable published receipt: {restart_claim:?}"
             ))

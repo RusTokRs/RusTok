@@ -33,7 +33,7 @@ pub async fn iggy_connector_configuration_native()
     #[cfg(feature = "ssr")]
     {
         use rustok_api::{HOST_AUTHORITY_REQUIRED, HostAuthority, HostAuthorityContext};
-        use rustok_iggy_connector::SharedIggyConnectorControl;
+        use rustok_iggy_connector_ports::SharedIggyConnectorControl;
 
         let authority = leptos_axum::extract::<HostAuthorityContext>()
             .await
@@ -84,7 +84,7 @@ pub async fn update_iggy_connector_configuration_native(
             AuthContext, HOST_AUTHORITY_REQUIRED, HostAuthority, HostAuthorityContext,
             TenantContext,
         };
-        use rustok_iggy_connector::{IggyConnectorSettingsInput, SharedIggyConnectorControl};
+        use rustok_iggy_connector_ports::{IggyConnectorSettingsInput, SharedIggyConnectorControl};
 
         let authority = leptos_axum::extract::<HostAuthorityContext>()
             .await

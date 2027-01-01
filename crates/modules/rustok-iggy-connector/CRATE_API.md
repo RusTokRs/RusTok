@@ -25,7 +25,7 @@ method.
 - `connect_broker` starts or connects to the configured broker and returns an `IggyConnector`.
 - `BrokerSession` connects to an existing broker. With the `iggy` feature it supplies read-only group positions, manual-commit explicit-offset polling and direct publication to an existing partition.
 - `pub trait IggyConnector`
-- `pub trait IggyConnectorControl`
+- `rustok_iggy_connector_ports::IggyConnectorControl`
 - `pub struct IggyConnectorConfigurationSnapshot`, `IggyConnectorSettingsInput`
 - `pub trait MessageSubscriber`, `pub trait ConsumerCursor`
 - `IggyConnector::committed_group_offsets` observes stored group offsets on the admitted broker connection and rejects topic-incarnation changes during the read.
@@ -124,3 +124,42 @@ method.
   by observed old group/stream/topic/partition tails. Unknown history or
   reuse of any group with physical neutral history on the target fails
   closed. It neither deletes receipts nor grants route activation.
+
+The defining `rustok-iggy-connector-ports` package publishes control DTOs,
+`IggyConnectorSettingsPort` and singleton read/write projections. The native
+`settings_store::NativeIggyConnectorSettings` owns the actual settings table,
+serialized update/readback, external config validation and probe cleanup.
+The opaque config adapter in `rustok-iggy` only performs the canonical
+configuration conversion; the host selects the actual owner.
+
+### Selected neutral receipt runtime
+
+`rustok_iggy_connector_ports::ConsumerPoisonReceiptPort` defines the portable
+lookup, reserve/claim, published and acknowledged operations. The selected
+native `ConsumerPoisonReceiptStore` implements this authority and returns a
+validated `ConsumerPoisonClaimProjection` bound to the exact identity,
+persisted first diagnostic, publication ID and publisher attempt. The claim
+projection is verified in the same native transaction before commit; no
+consumer may infer a fresh claim from expiration. `ConsumerPoisonLookupProjection`
+also binds an absent result to the exact requested identity.
+
+The defining portable inspection API is `ConsumerPoisonInspectionPort`
+and immutable `ConsumerPoisonReceiptSummary`, which validates the exact
+consumer group even for zero counts. Only the native inspector owns the
+aggregate query. `ConsumerPoisonClaimGuard<Transaction>` is a portable
+owner decision participant checked after the existing physical source lock
+and before neutral reservation; the exact admitted source identity must
+match. Its implementation borrows the existing transaction.
+
+`NeutralReceiptReconciliationPort<Transaction>` and
+`ConsumerPoisonSourceFencePort<Transaction>` define the selected borrowed
+global reconciliation and reverse choice checks; `NativeConsumerPoisonTransaction`
+owns actual SQL lock/visibility/terminal and physical-source evidence.
+The proofs are scoped to the request and the caller's transaction, not
+durable receipt or broker authority.
+
+The defining `NeutralGroupReceiptPort<Transaction>` and
+`NeutralGroupReceiptBinding` select per-group history/pending, write exclusion
+and boundary checks. Native `NativeConsumerPoisonTransaction` implements
+the sole SQL authority. Both false and true query results bind exact request;
+a group check cannot claim, publish, acknowledge or repair a receipt.

@@ -12,6 +12,13 @@ pub use relay_admission::{
     MAX_RELAY_CONCURRENCY, OutboxRelayAdmissionPort, RelayAdmissionBinding, RelayAdmissionEvidence,
     RelayConfig, SharedOutboxRelayAdmissionPort,
 };
+mod dlq;
+pub use dlq::{
+    DlqEvent, DlqFilter, DlqListRequest, DlqPage, DlqReplayAuthority, DlqReplayReceipt,
+    DlqReplayRequest, MAX_DLQ_PAGE_SIZE, OutboxDlqPort, SharedOutboxDlqPort,
+};
+mod historical_route;
+pub use historical_route::*;
 mod runtime_factory;
 pub use runtime_factory::{
     LOCAL_OUTBOX_ROUTE, LocalRelayRuntime, OutboxRuntimeFactory, SharedOutboxRuntimeFactory,

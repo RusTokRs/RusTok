@@ -48,10 +48,9 @@ shutdown. `iggy-publisher` exposes these checks without enabling Outbox.
 
 ### Outbox operator boundary
 
-The `outbox_dlq` facade under `outbox-worker` exposes only the owner DTOs,
-listing and audited replay command, with the trusted `DlqReplayAuthority` seam.
-The host admits the active route and supplies credential authority; it never
-updates Outbox rows or settles replay receipts directly.
+DLQ administration is selected by the serving host through
+`rustok-outbox-ports::OutboxDlqPort`; Events does not re-export the native
+Outbox owner. The active writer profile remains the HTTP admission gate.
 
 ### SQL intake boundary
 
@@ -136,7 +135,7 @@ Conversely, `verify_outbox_drain_for_iggy` is available under `iggy-worker`
 without linking the full SQL relay. It accepts a fresh database without an
 Outbox queue, or verifies its actual drain using the shared storage-level
 transaction fences, dispatch-attempt and consumer-acknowledgement predicates.
-Existing reverse-cutover and retention paths reuse those predicates. Historical `legacy_iggy_relay`
+Existing reverse-cutover and retention paths reuse those predicates. Historical `OutboxHistoricalFactory`
 requires `profile-control`, which also provides profile switching. The
 current server still uses that combined feature.
 
@@ -337,3 +336,26 @@ maintenance retains its independent storage capability.
 `RuntimePreparation`, profile reversal and offline successor retirement receive
 the host-selected `RelayAdmissionBinding<DatabaseTransaction>`; Events owns
 the transaction settlement and rejects absent or foreign admission evidence.
+
+The host-selected historical route factory returns the broker-only relay and
+module delivery authority bound to one physical broker and exact policy.
+Events supervises selected cursor operations and closes mismatched cursor
+evidence before returning failure; no native Outbox route fallback exists.
+
+Iggy settings configuration/readiness selects
+`rustok_iggy_connector_ports::IggyConnectorSettingsPort` at the host. The
+Events control plane keeps installation, secret resolution and active-profile
+policy, but imports no native connector settings store or probe. An absent
+provider on an installed connector fails closed before secret/store/probe.
+
+The selected neutral poison receipt protocol takes a
+`&dyn rustok_iggy_connector_ports::ConsumerPoisonReceiptPort`. The host
+composes the actual owner store, including the Social Graph physical-choice
+guard, and passes the selected shared handle to the consumer. Events checks
+the exact lookup and claim proofs, including absent results and retained
+diagnostics, before authorizing broker publication or acknowledgement.
+
+Poison inspection and the transaction-aware owner claim guard are imported
+from `rustok_iggy_connector_ports`, not the Events facade. The host selects
+the native count-only inspector and composes the owner guard with the
+durable neutral store. Offline Connector verification remains separate.

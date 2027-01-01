@@ -7,6 +7,7 @@ const files = {
     "crates/modules/rustok-iggy-connector/src/migrations.rs",
     "utf8",
   ),
+  port: readFileSync("crates/modules/rustok-iggy-connector/ports/src/poison_inspection.rs", "utf8"),
   inspection: readFileSync(
     "crates/modules/rustok-iggy-connector/src/consumer_poison_inspection.rs",
     "utf8",
@@ -30,7 +31,6 @@ function forbidText(name, source, text) {
 for (const marker of [
   '#[path = "consumer_poison_inspection.rs"]',
   "ConsumerPoisonReceiptInspector",
-  "ConsumerPoisonReceiptSummary",
 ]) {
   requireText("connector migration export", files.migrations, marker);
 }
@@ -45,22 +45,29 @@ for (const marker of [
   "acknowledged: u64",
   "pub const fn has_recovery_work",
   "pub const fn has_expired_claims",
+  "pub trait ConsumerPoisonInspectionPort",
+  "pub fn validate_for(",
+  "self.consumer_group != consumer_group",
+  "recognized != self.total",
+  "self.expired_publishing > self.publishing",
+  "aggregate state counts do not match the total receipt count",
+]) {
+  requireText("portable poison inspection", files.port, marker);
+}
+for (const marker of [
   "pub struct ConsumerPoisonReceiptInspector",
   "pub async fn summarize(",
-  "validate_consumer_group(consumer_group)?",
+  'validate_identity_part("consumer_group", consumer_group)?',
   "SELECT COUNT(*) AS total",
   "COALESCE(SUM(CASE WHEN state = 'reserved'",
   "state = 'publishing' AND lease_expires_at <= CURRENT_TIMESTAMP",
   "FROM iggy_consumer_poison_receipts WHERE consumer_group = {prefix}1",
-  "recognized != summary.total",
-  "summary.expired_publishing > summary.publishing",
-  "aggregate state counts do not match the total receipt count",
   "unknown_state_fails_closed",
 ]) {
   requireText("consumer poison inspection", files.inspection, marker);
 }
 
-const production = files.inspection.split("#[cfg(test)]")[0];
+const production = files.inspection.split("#[cfg(test)]")[0] + files.port.split("#[cfg(test)]")[0];
 for (const forbidden of [
   "delivery_id:",
   ".delivery_id",

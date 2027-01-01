@@ -8,6 +8,7 @@ const files = {
     "crates/modules/rustok-iggy-connector/src/migrations.rs",
     "utf8",
   ),
+  ports: readFileSync("crates/modules/rustok-iggy-connector/ports/src/poison_receipt.rs", "utf8"),
   receipts: readFileSync(
     "crates/modules/rustok-iggy-connector/src/consumer_poison_receipt.rs",
     "utf8",
@@ -36,6 +37,8 @@ const files = {
 };
 
 const failures = [];
+const runtime = readFileSync("crates/modules/rustok-events-module/src/event_runtime.rs", "utf8");
+const transactionPort = readFileSync("crates/modules/rustok-iggy-connector/ports/src/poison_transaction.rs", "utf8");
 
 function requireText(name, source, text) {
   if (!source.includes(text)) {
@@ -51,7 +54,8 @@ function forbidText(name, source, text) {
 
 for (const marker of [
   'sea-orm = { workspace = true, optional = true }',
-  'migrations = ["dep:sea-orm", "dep:sea-orm-migration"]',
+  'sea-orm-migration.workspace = true',
+  'migrations = ["dep:sea-orm", "dep:chrono"]',
 ]) {
   requireText("Iggy connector durable-storage feature", files.cargo, marker);
 }
@@ -86,6 +90,15 @@ for (const marker of [
   "pub const fn delivery_id(&self) -> Uuid",
   "pub const fn source_offset(&self) -> u64",
   "pub fn payload(&self) -> &[u8]",
+  '"iggy.connector.poison_identity_conflict"',
+  "pub trait ConsumerPoisonReceiptPort",
+  "pub struct ConsumerPoisonLookupProjection",
+  "pub struct ConsumerPoisonClaimProjection",
+  "pub fn into_selected(",
+]) {
+  requireText("Iggy portable receipt contract", files.ports, marker);
+}
+for (const marker of [
   "pub struct ConsumerPoisonReceiptStore",
   "pub async fn find(",
   "pub async fn reserve_and_claim",
@@ -94,7 +107,6 @@ for (const marker of [
   "pub async fn mark_acknowledged",
   "ConsumerPoisonPublishClaim::AlreadyPublished",
   "ConsumerPoisonPublishClaim::AlreadyAcknowledged",
-  '"iggy.connector.poison_identity_conflict"',
   "first_delivery_attempt_count",
   "source_offset_i64",
   "stored_payload != identity.payload",
@@ -111,6 +123,7 @@ for (const marker of [
 }
 
 const productionReceipts = files.receipts.split("#[cfg(test)]")[0];
+const portableReceipt = files.ports.split("#[cfg(test)]")[0];
 requireText(
   "Iggy poison claim must allow only fresh reservations",
   productionReceipts,
@@ -141,7 +154,7 @@ for (const forbidden of [
   "receipt.delivery_attempt_count !=",
   "observed_delivery_attempt_count == receipt",
 ]) {
-  forbidText("neutral poison receipt production code", productionReceipts, forbidden);
+  forbidText("neutral poison receipt production code", productionReceipts + portableReceipt, forbidden);
 }
 
 for (const marker of [
@@ -182,10 +195,10 @@ for (const marker of [
   "ContractDelivery::DecodeFailure(failure)",
   "rustok_events_module::receive_delivery_until_stop(",
   "ConsumerPoisonReceiptStore::new(ctx.db_clone())",
-  "group.neutral_poison_identity(&poison)",
+  ".neutral_poison_identity(&poison)",
   "establish_neutral_poison_result(",
   "acknowledge_raw_poison_result(",
-  "group.acknowledge_neutral_decode_failure(",
+  ".acknowledge_neutral_decode_failure(",
   "undecodable broker offset uncommitted",
 ]) {
   requireText("Social Graph raw poison worker", files.worker, marker);
@@ -272,7 +285,7 @@ for (const marker of [
   "ensure_no_owner_dlq_for_neutral_event(consumed)",
   "ConsumerPoisonReceiptState::Reserved | ConsumerPoisonReceiptState::Publishing",
   "establish_neutral_poison_result(",
-  "&receipt.stable_error_code, receipt.first_delivery_attempt_count",
+  "&receipt.stable_error_code,\n                    receipt.first_delivery_attempt_count,",
   "prepare_neutral_event_acknowledgement(consumed)",
 ]) {
   requireText("Social Graph decoded neutral recovery", decodedRecoveryFlow, marker);
@@ -289,7 +302,7 @@ if (typedPrep < 0 || typedPhysicalAck <= typedPrep) {
   failures.push("Events must prepare the decoded neutral owner before broker ACK");
 }
 requireText("Social Graph decoded neutral owner retention", files.consumer,
-  "self.projector.acknowledge_outbox_event(consumed.envelope()).await?");
+  "self.projector\n                .acknowledge_outbox_event(consumed.envelope())\n                .await?");
 
 const rawStart = files.worker.indexOf("async fn process_decode_failure(");
 const ackStart = files.worker.indexOf("async fn acknowledge_raw_poison_result(", rawStart);
@@ -320,10 +333,10 @@ const ownerStore = readFileSync("crates/modules/rustok-social-graph/src/index_dl
 const projectionStart = files.consumer.indexOf("pub async fn project_consumed(");
 const projectionEnd = files.consumer.indexOf("pub async fn acknowledge_consumed", projectionStart);
 const projectionFlow = files.consumer.slice(projectionStart, projectionEnd);
-const projectionFence = projectionFlow.indexOf("SocialGraphIndexDlqReceiptStore::admit_projection(&transaction, &identity)");
-const indexApply = projectionFlow.indexOf(".apply_in_transaction(&transaction");
+const projectionFence = projectionFlow.indexOf(".admit_projection(&transaction, &identity)");
+const indexApply = projectionFlow.indexOf(".apply_on(&transaction, &delivery)");
 const completionWrite = projectionFlow.indexOf("record_projection_completion(&transaction, &identity)");
-const projectionCommit = projectionFlow.indexOf("transaction.commit()", completionWrite);
+const projectionCommit = projectionFlow.indexOf(".commit()", completionWrite);
 if (projectionFence < 0 || indexApply <= projectionFence || completionWrite <= indexApply || projectionCommit <= completionWrite) {
   failures.push("Social Graph must fence physical projection and commit completion with the Index mutation");
 }
@@ -332,13 +345,27 @@ requireText("positive completion fences both poison choices", ownerStore,
 requireText("neutral positive-result guard", ownerStore,
   "if projection_completion_row(");
 requireText("Social Graph installs transactional owner guard", files.worker,
-  "consumer.guard_neutral_poison_receipts(");
-requireText("owner reservation checks neutral choice under common fence", ownerStore,
-  "fence_owner_poison_claim(");
+  "consumer.neutral_poison_claim_guard(");
+requireText("owner reservation checks selected neutral choice under common fence", ownerStore,
+  "self.fence_owner_choice_on(transaction, identity).await?");
+requireText("selected reverse fence borrows the transaction", ownerStore, ".fence_owner_choice_on(transaction, &source)");
+requireText("reverse fence proof is exact", ownerStore, "proof.validate_for(&source)");
+requireText("native reverse fence owns shared lock", files.receipts, "fence_owner_poison_claim(");
+const reverseProjection = ownerStore.slice(ownerStore.indexOf("pub(crate) async fn admit_projection("), ownerStore.indexOf("pub(crate) async fn admit_projection(") + 2400);
+if (reverseProjection.indexOf("self.fence_owner_choice_on(transaction, identity).await?") < 0 ||
+    reverseProjection.indexOf("Self::find_by_physical_source_on(") <= reverseProjection.indexOf("self.fence_owner_choice_on(transaction, identity).await?")) {
+  failures.push("reverse projection fence must precede owner receipt reads");
+}
+const reverseClaim = ownerStore.slice(ownerStore.indexOf("async fn reserve_and_claim_in_transaction("));
+if (reverseClaim.indexOf("self.fence_owner_choice_on(transaction, identity).await?") < 0 ||
+    reverseClaim.indexOf("projection_completion_row(") <= reverseClaim.indexOf("self.fence_owner_choice_on(transaction, identity).await?")) {
+  failures.push("reverse owner claim fence must precede positive completion check");
+}
 requireText("neutral guard reads owner store on reservation transaction", ownerStore,
-  "impl ConsumerPoisonClaimGuard for SocialGraphIndexDlqReceiptStore");
+  "impl ConsumerPoisonClaimGuard<DatabaseTransaction> for SocialGraphIndexDlqReceiptStore");
 requireText("neutral claim checks competing owner after common fence", files.receipts,
   "guard.check(transaction, identity).await?");
+requireText("neutral claim rejects substituted guard admission", files.receipts, "if &admitted != identity");
 requireText("poison choice uses a transaction-scoped fence", files.receipts,
   "pg_advisory_xact_lock(hashtextextended");
 const fenceCall = files.receipts.indexOf("lock_poison_choice(", files.receipts.indexOf("async fn reserve_and_claim_in_transaction("));
@@ -367,8 +394,9 @@ const lookup = protocol.indexOf("lookup_neutral_poison_receipt(store, identity")
 const gate = protocol.indexOf("!policy.dlq_enabled && existing.is_none()");
 const reserve = protocol.indexOf(".reserve_and_claim(");
 const send = protocol.indexOf("group.publish_poison(&poison).await");
+const proof = protocol.indexOf(".validate(identity, publisher)");
 const settle = protocol.indexOf("settle_neutral_poison_publication(", send);
-if (lookup < 0 || gate <= lookup || reserve <= gate || send <= reserve || settle <= send) {
+if (lookup < 0 || gate <= lookup || reserve <= gate || proof <= reserve || send <= proof || settle <= send) {
   failures.push("Events must look up, gate, reserve, publish once and durably settle before returning");
 }
 for (const marker of [
@@ -379,6 +407,12 @@ for (const marker of [
 ]) {
   requireText("Events neutral poison safety", protocol, marker);
 }
+requireText("Selected receipt lookup binds absence and presence", files.events, ".into_selected(identity)");
+requireText("Authoritative claim diagnostic", protocol, "poison.stable_error_code = proof.receipt.stable_error_code");
+requireText("Authoritative claim attempt", protocol, "poison.attempts = proof.receipt.first_delivery_attempt_count");
+requireText("Selected receipt port consumer", files.events, "store: &dyn ConsumerPoisonReceiptPort");
+requireText("Claim proof must be checked before SQL commit", files.receipts, "claim.validate(identity, publisher_id)");
+requireText("Claim proof includes locked publisher", files.receipts, 'stored_uuid(&current, "publisher_id", backend)');
 requireText("Events group identity fence", files.events, "identity.consumer_group() == consumer_group");
 requireText("Events exact-byte identity fence", files.events, "identity.payload() == poison.raw_payload()");
 for (const forbidden of [".release_claim(", ".acknowledge(", ".acknowledge_decode_failure("]) {
@@ -445,6 +479,40 @@ for (const forbidden of [
 ]) {
   forbidText("raw poison worker slice", rawFlow, forbidden);
 }
+
+for (const marker of ["NeutralReceiptReconciliationPort", "ConsumerPoisonSourceFencePort", "BeforeRelease", "AfterRelease", "validate_for"]) {
+  requireText("portable reconciliation and reverse fence", transactionPort, marker);
+}
+requireText("Events selected reconciliation", runtime, ".verify_reconciliation_on(txn, &request)");
+requireText("Events exact selected proof", runtime, ".validate_for(&request)");
+forbidText("Events must not execute native neutral settlement", runtime, "ConsumerPoisonReceiptStore::");
+const countBefore = [...runtime.matchAll(/NeutralReceiptReconciliation::BeforeRelease/g)].length;
+const countAfter = [...runtime.matchAll(/NeutralReceiptReconciliation::AfterRelease/g)].length;
+if (countBefore !== 2 || countAfter !== 2) failures.push("both closed and released/adopted global paths require selected reconciliation");
+for (const method of ["verify_global_rebind_receipts_on", "verify_released_rebind_receipts_on"]) {
+  const start = files.receipts.indexOf("async fn " + method + "(");
+  const lock = files.receipts.indexOf("Self::lock_receipts_for_offline_reconciliation_on(transaction).await?", start);
+  const integrity = files.receipts.indexOf("verify_complete_terminal_inventory_on(transaction).await?", start);
+  const rows = files.receipts.indexOf("GROUP BY consumer_group, source_stream, source_topic, source_partition", start);
+  if (start < 0 || lock <= start || integrity <= lock || rows <= integrity) failures.push(method + " must lock, check complete terminal visibility, then read inventory");
+}
+
+for (const marker of ["NeutralGroupReceiptPort", "NeutralGroupReceiptBinding", "NeutralGroupReceiptProof", "LockInventory", "History", "Pending", "WithinBoundary", "proof.validate_for(&request)"]) {
+  requireText("portable per-group receipt authority", transactionPort, marker);
+}
+for (const marker of ["neutral.lock_on(", ".has_pending_on(", ".has_history_on(", ".verify_boundary_on(", "SelectedPhysicalSuccessorSettlement"]) {
+  requireText("Social Graph consumes selected group receipt authority", ownerStore, marker);
+}
+forbidText("Social Graph must not use native connector receipt store", ownerStore, "ConsumerPoisonReceiptStore");
+for (const manifest of ["crates/modules/rustok-events-module/Cargo.toml", "crates/modules/rustok-events-module/embedded/Cargo.toml"]) {
+  const source = readFileSync(manifest, "utf8");
+  const normal = source.split("[dev-dependencies]")[0];
+  forbidText("Events normal/build must not import connector owner", normal, "rustok-iggy-connector =");
+  forbidText("Events feature must not link connector owner", normal, '"dep:rustok-iggy-connector"');
+}
+const cli = readFileSync("apps/server/src/bin/rustok-social-graph-source-route.rs", "utf8");
+requireText("operator CLI explicitly selects connector owner", cli, "NativeConsumerPoisonTransaction");
+requireText("live group provider selected by host", files.worker, "Selected Iggy neutral group receipt authority is unavailable");
 
 if (failures.length > 0) {
   console.error("Iggy consumer poison receipt verification failed:");

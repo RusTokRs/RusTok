@@ -34,7 +34,11 @@ mod attempts;
 mod checkpoints;
 pub mod dlq;
 #[cfg(feature = "iggy")]
+mod historical_route;
+#[cfg(feature = "iggy")]
 mod iggy_cutover;
+#[cfg(feature = "iggy")]
+pub use historical_route::NativeOutboxHistoricalFactory;
 #[cfg(feature = "iggy")]
 mod iggy_module_delivery;
 #[cfg(feature = "iggy")]

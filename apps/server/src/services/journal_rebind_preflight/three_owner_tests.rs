@@ -210,9 +210,9 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
         SOCIAL_GRAPH_INDEX_TOPIC,
     )
     .await?;
-    let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route).await?;
-    let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route).await?;
-    let store = SocialGraphIndexDlqReceiptStore::new(db.clone());
+    let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
+    let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
+    let store = SocialGraphIndexDlqReceiptStore::new(db.clone(), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction));
 
     let listeners = EventBus::new();
     let mut dispatcher = EventDispatcher::new(listeners.clone());
@@ -272,8 +272,7 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
                 broker.admitted_route_fingerprint(),
                 rustok_index_ports::IndexMutationProjectionFactory(
                     rustok_index::in_process_index_mutation_projection,
-                ),
-            )
+                ), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction))
             .await?;
             let social = prepared.into_consumer();
             assert_eq!(social.physical_group(), physical_group);
@@ -442,7 +441,8 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
         assert_eq!(store.admit_successor_target(&old_observer, &new_observer, &old_route, paused, &operator).await?, social);
         let old_groups = inventory(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP);
         let new_groups = inventory(&social.successor_group);
-        let owners: [&dyn OfflineOwnerRouteSettlement; 3] = [&social, &forum, &build];
+        let social_settlement = social.settlement(std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction));
+    let owners: [&dyn OfflineOwnerRouteSettlement; 3] = [&social_settlement, &forum, &build];
         require_manifest_inventory(&old_groups, &owners, false)?;
         require_manifest_inventory(&new_groups, &owners, true)?;
 

@@ -13,6 +13,8 @@ use rustok_translation_targets::{
 };
 use sea_orm::DatabaseConnection;
 
+use crate::services::catalog::CatalogFlexSchemaRead;
+
 use crate::{
     CatalogService, ProductCatalogCommandPort, ProductCatalogReadPort,
     ProductCatalogSchemaReadPort, ProductCatalogSchemaService, ProductCatalogSchemaWritePort,
@@ -35,6 +37,7 @@ pub use rustok_product_ports::{
 pub struct ProductCatalogReadRuntime {
     read_port: Arc<dyn ProductCatalogReadPort>,
     search_projection_catalog: Option<Arc<CatalogService>>,
+    flex_schema_selection: CatalogFlexSchemaRead,
     variant_identity_read_port: Option<Arc<dyn ProductVariantIdentityReadPort>>,
     variant_publication_read_port: Option<Arc<dyn ProductVariantPublicationReadPort>>,
     variant_inventory_reference_read_port:
@@ -64,6 +67,7 @@ impl ProductCatalogReadRuntime {
         Self {
             read_port,
             search_projection_catalog: None,
+            flex_schema_selection: CatalogFlexSchemaRead::NativeShared,
             variant_identity_read_port: None,
             variant_publication_read_port: None,
             variant_inventory_reference_read_port: None,
@@ -103,13 +107,13 @@ impl ProductCatalogReadRuntime {
         inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
         taxonomy_port: Option<Arc<crate::ports::NativeProductTaxonomyPort>>,
     ) -> Self {
-        Self::in_process_with_flex_schema(
+        Self::compose_in_process(
             db,
             event_bus,
             pricing_port,
             inventory_port,
             taxonomy_port,
-            None,
+            CatalogFlexSchemaRead::NativeShared,
         )
     }
 
@@ -121,14 +125,32 @@ impl ProductCatalogReadRuntime {
         taxonomy_port: Option<Arc<crate::ports::NativeProductTaxonomyPort>>,
         flex_schema: Option<Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>,
     ) -> Self {
+        Self::compose_in_process(
+            db,
+            event_bus,
+            pricing_port,
+            inventory_port,
+            taxonomy_port,
+            CatalogFlexSchemaRead::Selected(flex_schema),
+        )
+    }
+
+    fn compose_in_process(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        pricing_port: Option<Arc<crate::NativeProductPricingPort>>,
+        inventory_port: Option<Arc<crate::ports::NativeProductInventoryPort>>,
+        taxonomy_port: Option<Arc<crate::ports::NativeProductTaxonomyPort>>,
+        flex_schema: CatalogFlexSchemaRead,
+    ) -> Self {
         let search_projection_ready =
             pricing_port.is_some() && inventory_port.is_some() && taxonomy_port.is_some();
         let mut catalog = CatalogService::new(db.clone(), event_bus.clone());
         catalog.pricing_port = pricing_port;
         catalog.inventory_port = inventory_port;
         catalog.taxonomy_port = taxonomy_port.clone();
-        if let Some(port) = flex_schema {
-            catalog = catalog.with_flex_schema_read_port(port);
+        if let CatalogFlexSchemaRead::Selected(port) = &flex_schema {
+            catalog = catalog.with_selected_flex_schema_read_port(port.clone());
         }
         let catalog = Arc::new(catalog);
         let mut schema_service = ProductCatalogSchemaService::new(db, event_bus);
@@ -137,6 +159,7 @@ impl ProductCatalogReadRuntime {
         }
         let schema_service = Arc::new(schema_service);
         let mut runtime = Self::new(catalog.clone(), ProductCatalogReadProfile::EmbeddedNative);
+        runtime.flex_schema_selection = flex_schema;
         if search_projection_ready {
             runtime.search_projection_catalog = Some(catalog.clone());
         }
@@ -164,6 +187,21 @@ impl ProductCatalogReadRuntime {
                 crate::in_process_product_catalog_price_revision_port(),
             )
             .with_attached_values_read_port(catalog)
+    }
+
+    /// A precomposed Product runtime must not silently ignore a separately
+    /// supplied (possibly withdrawn) Flex schema authority.
+    pub fn matches_selected_flex_schema(
+        &self,
+        selected: &Option<Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>,
+    ) -> bool {
+        match (&self.flex_schema_selection, selected) {
+            (CatalogFlexSchemaRead::Selected(Some(bound)), Some(requested)) => {
+                Arc::ptr_eq(bound, requested)
+            }
+            (CatalogFlexSchemaRead::Selected(None), None) => true,
+            _ => false,
+        }
     }
 
     pub fn external(read_port: Arc<dyn ProductCatalogReadPort>) -> Self {

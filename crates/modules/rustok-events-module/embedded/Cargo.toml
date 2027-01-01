@@ -16,13 +16,13 @@ host-iggy-worker = []
 host-profile-control = []
 outbox-publisher = ["dep:rustok-outbox-storage"]
 iggy-publisher = ["dep:rustok-iggy"]
-iggy-consumer = ["iggy-publisher", "dep:rustok-outbox-storage", "dep:rustok-events", "dep:rustok-iggy-connector", "dep:rustok-runtime", "dep:rustok-telemetry", "dep:serde_json", "dep:tokio", "dep:tracing", "dep:uuid"]
+iggy-consumer = ["iggy-publisher", "dep:rustok-outbox-storage", "dep:rustok-events", "dep:rustok-iggy-connector-ports", "dep:rustok-runtime", "dep:rustok-telemetry", "dep:serde_json", "dep:tokio", "dep:tracing", "dep:uuid"]
 
 [dependencies]
 async-trait.workspace = true
 rustok-core.workspace = true
 rustok-events = { workspace = true, optional = true }
-rustok-iggy-connector = { workspace = true, optional = true, features = ["migrations"] }
+rustok-iggy-connector-ports = { workspace = true, optional = true }
 rustok-runtime = { workspace = true, optional = true }
 rustok-telemetry = { workspace = true, optional = true }
 serde.workspace = true
@@ -36,6 +36,7 @@ sea-orm.workspace = true
 sea-orm-migration.workspace = true
 
 [dev-dependencies]
+rustok-iggy-connector = { workspace = true, features = ["migrations"] }
 sea-orm = { workspace = true, features = ["sqlx-sqlite"] }
 tokio.workspace = true
 

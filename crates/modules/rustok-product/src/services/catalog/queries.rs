@@ -856,17 +856,31 @@ impl CatalogService {
         }) {
             return Ok(None);
         }
-        let mut product = match self
-            .get_product_in(
-                &self.db,
-                tenant_id,
-                product_id,
-                locale,
-                Some(fallback_locale),
-                Some(MAX_STOREFRONT_PRODUCT_VARIANTS),
-            )
-            .await
-        {
+        let projection = match context {
+            Some(context) => {
+                self.get_product_for_catalog_read(
+                    tenant_id,
+                    product_id,
+                    locale,
+                    Some(fallback_locale),
+                    Some(MAX_STOREFRONT_PRODUCT_VARIANTS),
+                    context,
+                )
+                .await
+            }
+            None => {
+                self.get_product_in(
+                    &self.db,
+                    tenant_id,
+                    product_id,
+                    locale,
+                    Some(fallback_locale),
+                    Some(MAX_STOREFRONT_PRODUCT_VARIANTS),
+                )
+                .await
+            }
+        };
+        let mut product = match projection {
             Ok(product) => product,
             Err(CommerceError::ProductNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),

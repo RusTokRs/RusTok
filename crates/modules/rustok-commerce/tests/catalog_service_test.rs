@@ -807,6 +807,68 @@ async fn test_product_locale_fallback_resolves_localized_flex_metadata_from_atta
         .unwrap_err();
     assert_eq!(error.kind, PortErrorKind::Unavailable);
 
+    let withdrawn = service.clone().with_selected_flex_schema_read_port(None);
+    let error = withdrawn
+        .read_product_projection(context.clone(), request.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::Unavailable);
+
+    // Hidden products stay hidden without consulting the Flex authority.
+    use rustok_product_ports::{
+        StorefrontProductProjectionRequest, StorefrontProductProjectionSubject,
+    };
+    let storefront_request = StorefrontProductProjectionRequest {
+        subject: StorefrontProductProjectionSubject::ProductId {
+            product_id: product.id,
+        },
+        locale: Some("fr".into()),
+        fallback_locale: Some("ru".into()),
+        public_channel_slug: None,
+    };
+    assert!(
+        withdrawn
+            .read_storefront_product_projection(context.clone(), storefront_request.clone(),)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    service
+        .publish_product(tenant_id, actor_id, product.id)
+        .await
+        .unwrap();
+    let error = withdrawn
+        .read_storefront_product_projection(context.clone(), storefront_request)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::Unavailable);
+
+    struct StalledSchemaProvider;
+    #[async_trait::async_trait]
+    impl FlexAttachedSchemaReadPort for StalledSchemaProvider {
+        async fn read_attached_schema(
+            &self,
+            _: PortContext,
+            _: &str,
+        ) -> Result<FlexAttachedSchema, PortError> {
+            std::future::pending().await
+        }
+    }
+    let stalled = service
+        .clone()
+        .with_flex_schema_read_port(Arc::new(StalledSchemaProvider));
+    let error = tokio::time::timeout(
+        Duration::from_secs(2),
+        stalled.read_product_projection(
+            context.clone().with_deadline(Duration::from_millis(10)),
+            request.clone(),
+        ),
+    )
+    .await
+    .expect("the selected Flex call must be bounded")
+    .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::Unavailable);
+
     let definitions = product_field_definitions_storage::Entity::find()
         .all(&db)
         .await

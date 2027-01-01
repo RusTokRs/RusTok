@@ -3,8 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventContractEnvelopeError};
-use rustok_events_embedded::{
-    ConsumerPoisonReceiptStore, ContractDecodeFailure, ContractEventDelivery, ContractPoison,
+use rustok_events_embedded::{ContractDecodeFailure, ContractEventDelivery, ContractPoison};
+use rustok_iggy_connector_ports::{
+    SharedConsumerPoisonClaimGuard, SharedConsumerPoisonSourceFencePort,
+    SharedNeutralGroupReceiptPort,
 };
 use rustok_index_ports::{
     IndexMutationProjectionFactory, IndexMutationProjectionPort, IndexProjectionFactoryError,
@@ -477,8 +479,9 @@ impl SocialGraphIndexConsumer {
     pub async fn bind_physical_source_route(
         db: DatabaseConnection,
         route: &str,
+        neutral_group: SharedNeutralGroupReceiptPort<DatabaseTransaction>,
     ) -> Result<i64, SocialGraphIndexConsumerError> {
-        Ok(SocialGraphIndexDlqReceiptStore::new(db)
+        Ok(SocialGraphIndexDlqReceiptStore::new(db, neutral_group)
             .bind_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, route)
             .await?)
     }
@@ -498,12 +501,16 @@ impl SocialGraphIndexConsumer {
     pub async fn prepare(
         db: DatabaseConnection,
         factory: SocialGraphIndexProjectionFactory,
+        source_fence: SharedConsumerPoisonSourceFencePort<DatabaseTransaction>,
+        neutral_group: SharedNeutralGroupReceiptPort<DatabaseTransaction>,
     ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {
         Self::prepare_with_source_retention(
             db,
             SourceRetention::Outbox,
             SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
             factory,
+            source_fence,
+            neutral_group,
         )
         .await
     }
@@ -515,12 +522,22 @@ impl SocialGraphIndexConsumer {
         db: DatabaseConnection,
         route: &str,
         factory: SocialGraphIndexProjectionFactory,
+        source_fence: SharedConsumerPoisonSourceFencePort<DatabaseTransaction>,
+        neutral_group: SharedNeutralGroupReceiptPort<DatabaseTransaction>,
     ) -> Result<(SocialGraphIndexConsumerPreparation, i64), SocialGraphIndexConsumerError> {
-        let (group, generation) = SocialGraphIndexDlqReceiptStore::new(db.clone())
-            .bind_selected_physical_route(route)
-            .await?;
-        let preparation =
-            Self::prepare_with_source_retention(db, SourceRetention::Iggy, &group, factory).await?;
+        let (group, generation) =
+            SocialGraphIndexDlqReceiptStore::new(db.clone(), neutral_group.clone())
+                .bind_selected_physical_route(route)
+                .await?;
+        let preparation = Self::prepare_with_source_retention(
+            db,
+            SourceRetention::Iggy,
+            &group,
+            factory,
+            source_fence,
+            neutral_group,
+        )
+        .await?;
         Ok((preparation, generation))
     }
 
@@ -529,12 +546,16 @@ impl SocialGraphIndexConsumer {
     pub async fn prepare_standalone(
         db: DatabaseConnection,
         factory: SocialGraphIndexProjectionFactory,
+        source_fence: SharedConsumerPoisonSourceFencePort<DatabaseTransaction>,
+        neutral_group: SharedNeutralGroupReceiptPort<DatabaseTransaction>,
     ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {
         Self::prepare_with_source_retention(
             db,
             SourceRetention::Iggy,
             SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
             factory,
+            source_fence,
+            neutral_group,
         )
         .await
     }
@@ -544,13 +565,16 @@ impl SocialGraphIndexConsumer {
         source_retention: SourceRetention,
         physical_group: &str,
         factory: SocialGraphIndexProjectionFactory,
+        source_fence: SharedConsumerPoisonSourceFencePort<DatabaseTransaction>,
+        neutral_group: SharedNeutralGroupReceiptPort<DatabaseTransaction>,
     ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {
         let projector = SocialGraphIndexProjector::with_source_retention(
             db.clone(),
             source_retention,
             factory,
         )?;
-        let dlq_receipts = SocialGraphIndexDlqReceiptStore::new(db.clone());
+        let dlq_receipts = SocialGraphIndexDlqReceiptStore::new(db.clone(), neutral_group)
+            .with_source_fence(source_fence);
         if source_retention == SourceRetention::Outbox {
             let event_types = [SOCIAL_GRAPH_INDEX_EVENT_TYPE.to_string()];
             let outbox = OutboxConsumer::new(db);
@@ -580,13 +604,12 @@ impl SocialGraphIndexConsumer {
         })
     }
 
-    /// Compose the neutral store with the owner read guard so the physical
-    /// choice check and reservation commit are one SQL transaction.
-    pub fn guard_neutral_poison_receipts(
+    /// Select this owner's read guard; the host composes the connector store.
+    /// The physical choice check and reservation commit share one transaction.
+    pub fn neutral_poison_claim_guard(
         &self,
-        store: ConsumerPoisonReceiptStore,
-    ) -> ConsumerPoisonReceiptStore {
-        store.with_claim_guard(Arc::new(self.dlq_receipts.clone()))
+    ) -> SharedConsumerPoisonClaimGuard<DatabaseTransaction> {
+        Arc::new(self.dlq_receipts.clone())
     }
 
     /// The host must open the Events cursor with this exact physical group.
@@ -641,8 +664,10 @@ impl SocialGraphIndexConsumer {
             .await
             .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
         let result = async {
-            if let Some(receipt) =
-                SocialGraphIndexDlqReceiptStore::admit_projection(&transaction, &identity).await?
+            if let Some(receipt) = self
+                .dlq_receipts
+                .admit_projection(&transaction, &identity)
+                .await?
             {
                 return match receipt.state {
                     SocialGraphIndexDlqReceiptState::Published
@@ -1556,7 +1581,12 @@ mod tests {
         .unwrap();
 
         let inserted = backfill_terminal_dlq_outbox_acknowledgements(
-            &SocialGraphIndexDlqReceiptStore::new(db.clone()),
+            &SocialGraphIndexDlqReceiptStore::new(
+                db.clone(),
+                std::sync::Arc::new(
+                    rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction,
+                ),
+            ),
             &OutboxConsumer::new(db.clone()),
             physical_group,
         )

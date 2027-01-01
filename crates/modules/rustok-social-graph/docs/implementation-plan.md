@@ -476,3 +476,55 @@ rustok-cli social_graph receipt-cleanup --tenant-id <uuid> --retention-days 30 -
 
 These commands remain maintainer-run and were not executed manually while publishing
 this slice.
+
+## Selected Iggy poison owner guard (2027-01-01)
+
+Social Graph implements the portable
+[ConsumerPoisonClaimGuard](../../rustok-iggy-connector/ports/src/poison_receipt.rs)
+over the caller's existing transaction. Both physical positive-result
+and owner receipt checks preserve the connector fence order and return
+the exact admitted group/stream/topic/partition/offset/bytes. The host
+composes the actual connector receipt store with that guard; Social Graph
+no longer accepts or builds a native connector store in the consumer API.
+The host count-only observer uses the selected Iggy inspection contract,
+including group-bound zero counts and bounded reads. Other native offline
+reconciliation and owner-choice operations are not yet migrated.
+The physical poison-choice PostgreSQL fixture compiled against the
+borrowed selected guard; the real server profile compiled. Native/portable
+regressions verify substituted guard admission leaves no receipt, and
+foreign empty-group observation cannot authorize metrics.
+
+## Selected reverse physical source fence (2027-01-01)
+
+Live Social Graph Index preparation requires the selected portable
+`ConsumerPoisonSourceFencePort`. The host publishes it only with validated
+Iggy Connector installation; absence prevents live admission. Both positive
+projection and owner poison reservation invoke one exact physical-coordinate
+check on the caller's original transaction before owner receipt/Index locks.
+The native connector owns the existing common advisory lock and neutral
+receipt check. The returned coordinate must match group/stream/topic/
+partition/offset before any owner effect. The offline-only receipt store
+does not reconstruct a missing live fence. Per-group offline reconciliation
+and its native receipt store import remain open.
+Physical choice and journal rebind PostgreSQL/Iggy fixtures, both raw
+poison fixtures and real server profile compiled. The selected reverse
+coordinate validation is covered by portable tests; no live broker
+acceptance is claimed.
+
+## Selected per-group receipt authority (2027-01-01)
+
+Social Graph's physical receipt store requires the selected Connector
+group binding. Live route admission, both offline settlement adapters,
+preflight, drain observations and successor admission/release consult
+exact group history, pending and boundary proofs on the same borrowed
+transaction; owner receipt locks and transaction order remain unchanged.
+The historical adapter and successor adapter select the authority
+separately from durable DTOs and retain exact SQL comparisons. The
+standalone operator source-route command is now composed in the existing
+`rustok-server` host package under the unchanged executable name
+`rustok-social-graph-source-route`, with `mod-social_graph` required;
+the module itself has no native connector runtime dependency.
+The physical poison-choice, journal rebind and both raw poison fixture
+targets, real server and relocated operator binary compiled. Dedicated
+source guards and all seven baseline comparisons passed without new
+errors. No integration broker execution claimed.

@@ -393,6 +393,51 @@ impl From<&IggyConfig> for ConnectorConfig {
     }
 }
 
+/// Config conversion at the native infrastructure boundary. This adapter
+/// neither reads storage nor constructs a connector; host selects the owner.
+pub struct IggySettingsAdapter {
+    owner: rustok_iggy_connector_ports::SharedIggyConnectorSettingsPort<ConnectorConfig>,
+}
+
+impl IggySettingsAdapter {
+    pub fn new(
+        owner: rustok_iggy_connector_ports::SharedIggyConnectorSettingsPort<ConnectorConfig>,
+    ) -> Self {
+        Self { owner }
+    }
+}
+
+#[async_trait::async_trait]
+impl rustok_iggy_connector_ports::IggyConnectorSettingsPort for IggySettingsAdapter {
+    type Config = IggyConfig;
+    async fn read(
+        &self,
+        context: rustok_api::PortContext,
+    ) -> Result<rustok_iggy_connector_ports::ConnectorSettingsReadProjection, rustok_api::PortError>
+    {
+        self.owner.read(context).await
+    }
+    async fn save(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_iggy_connector_ports::ConnectorSettingsWriteRequest,
+    ) -> Result<rustok_iggy_connector_ports::ConnectorSettingsWriteProjection, rustok_api::PortError>
+    {
+        self.owner.save(context, request).await
+    }
+    fn bundled_supported(&self) -> bool {
+        self.owner.bundled_supported()
+    }
+    fn validate_external(&self, config: &IggyConfig) -> Result<(), rustok_api::PortError> {
+        self.owner.validate_external(&ConnectorConfig::from(config))
+    }
+    async fn probe_external(&self, config: &IggyConfig) -> Result<(), rustok_api::PortError> {
+        self.owner
+            .probe_external(&ConnectorConfig::from(config))
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

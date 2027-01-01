@@ -334,9 +334,13 @@ fn require_settlement_routes(
 /// evidence. The old broker may already have been decommissioned.
 pub async fn verify_successor_host_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
     let (manifest, db) = load_manifest(path).await?;
-    let target =
-        OfflineContractDrainObserver::connect(&db, manifest.target_config, &manifest.target_route)
-            .await?;
+    let target = OfflineContractDrainObserver::connect(
+        &db,
+        manifest.target_config,
+        &manifest.target_route,
+        std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
+    )
+    .await?;
     let result = target
         .verify_successor_host_settlement(&db, &manifest.target_required_groups)
         .await;
@@ -371,11 +375,14 @@ async fn verify_successor_settlement_manifest(
     retirement: Option<(uuid::Uuid, uuid::Uuid)>,
 ) -> eyre::Result<serde_json::Value> {
     let (manifest, db) = load_manifest(path).await?;
-    let social = SocialGraphIndexDlqReceiptStore::new(db.clone())
-        .committed_successor_selection(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP)
-        .await
-        .map_err(|error| eyre::eyre!("Social Graph successor: {}", error.stable_code()))?
-        .ok_or_else(|| eyre::eyre!("No committed Social Graph successor"))?;
+    let social = SocialGraphIndexDlqReceiptStore::new(
+        db.clone(),
+        std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
+    )
+    .committed_successor_selection(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP)
+    .await
+    .map_err(|error| eyre::eyre!("Social Graph successor: {}", error.stable_code()))?
+    .ok_or_else(|| eyre::eyre!("No committed Social Graph successor"))?;
     if social.target_route != manifest.target_route {
         return Err(eyre::eyre!("Social Graph successor targets another route"));
     }
@@ -383,7 +390,10 @@ async fn verify_successor_settlement_manifest(
     let build = ModuleBuildOfflineRouteSettlement {
         max_rows: manifest.module_build_max_rows,
     };
-    let owners: [&dyn OfflineOwnerRouteSettlement; 3] = [&social, &forum, &build];
+    let social_settlement = social.settlement(std::sync::Arc::new(
+        rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction,
+    ));
+    let owners: [&dyn OfflineOwnerRouteSettlement; 3] = [&social_settlement, &forum, &build];
     require_manifest_inventory(&manifest.old_required_groups, &owners, false)?;
     require_manifest_inventory(&manifest.target_required_groups, &owners, true)?;
     let retirement = match retirement {
@@ -397,9 +407,13 @@ async fn verify_successor_settlement_manifest(
         None => None,
     };
     let committing = retirement.is_some();
-    let target =
-        OfflineContractDrainObserver::connect(&db, manifest.target_config, &manifest.target_route)
-            .await?;
+    let target = OfflineContractDrainObserver::connect(
+        &db,
+        manifest.target_config,
+        &manifest.target_route,
+        std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
+    )
+    .await?;
     let result = if let Some((observation_id, operator_id, relay_admission)) = retirement {
         target
             .retire_successor_to_outbox(
@@ -511,15 +525,22 @@ pub async fn adopt_historical_subscription_manifest(
         return Err(eyre::eyre!("Invalid adoption route"));
     }
     require_module_build_budget(manifest.module_build_max_rows)?;
-    let social = SocialGraphHistoricalSubscriptionSettlement;
+    let social = SocialGraphHistoricalSubscriptionSettlement::new(std::sync::Arc::new(
+        rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction,
+    ));
     let forum = ForumSearchOfflineRouteSettlement;
     let build = ModuleBuildOfflineRouteSettlement {
         max_rows: manifest.module_build_max_rows,
     };
     let owners: [&dyn OfflineSubscriptionSettlement; 3] = [&social, &forum, &build];
     let db = connect_writer_database().await?;
-    let observer =
-        OfflineContractDrainObserver::connect(&db, manifest.config, &manifest.route).await?;
+    let observer = OfflineContractDrainObserver::connect(
+        &db,
+        manifest.config,
+        &manifest.route,
+        std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
+    )
+    .await?;
     let result = observer
         .adopt_historical_subscriptions(&db, &manifest.required_groups, &owners, operator)
         .await;
@@ -575,7 +596,10 @@ async fn observe_loaded_manifest(
     inspect_closed: bool,
     release: Option<(uuid::Uuid, uuid::Uuid)>,
 ) -> eyre::Result<serde_json::Value> {
-    let social_store = SocialGraphIndexDlqReceiptStore::new(db.clone());
+    let social_store = SocialGraphIndexDlqReceiptStore::new(
+        db.clone(),
+        std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
+    );
     let social = if inspect_closed {
         social_store
             .committed_successor_selection(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP)
@@ -594,16 +618,25 @@ async fn observe_loaded_manifest(
     let build = ModuleBuildOfflineRouteSettlement {
         max_rows: manifest.module_build_max_rows,
     };
-    let owners: [&dyn OfflineOwnerRouteSettlement; 3] = [&social, &forum, &build];
+    let social_settlement = social.settlement(std::sync::Arc::new(
+        rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction,
+    ));
+    let owners: [&dyn OfflineOwnerRouteSettlement; 3] = [&social_settlement, &forum, &build];
     require_manifest_inventory(&manifest.old_required_groups, &owners, false)?;
     require_manifest_inventory(&manifest.target_required_groups, &owners, true)?;
 
-    let old = OfflineContractDrainObserver::connect(&db, manifest.old_config, &manifest.old_route)
-        .await?;
+    let old = OfflineContractDrainObserver::connect(
+        &db,
+        manifest.old_config,
+        &manifest.old_route,
+        std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
+    )
+    .await?;
     let target = match OfflineContractDrainObserver::connect(
         &db,
         manifest.target_config,
         &manifest.target_route,
+        std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
     )
     .await
     {

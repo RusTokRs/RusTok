@@ -4624,3 +4624,14 @@ graphs and the Cargo inventory remain unchanged: 67 public / 50 runtime,
 24/31 strict FBA. No gRPC publication method or external deployment proof
 is claimed; the selected external profile without this capability fails
 closed. Seller runtime dependency was subsequently removed through Seller ports.
+
+
+### Selected Flex attached-schema reader (2027-01-01)
+
+See the [Flex owner checkpoint](../../flex/docs/implementation-plan.md#selected-product-attached-schema-composition-2027-01-01).
+Both host bootstrap paths consume one selected public Flex schema authority.
+Contextual Product admin and public storefront detail use it rather than
+reconstructing the historical SQL reader on explicit withdrawal. The
+projection validates scope and is bounded by the selected caller budget;
+owner-local transaction writes and seeded projected mode are unchanged.
+The historical Flex migration link remains explicitly allowed under MP-05.

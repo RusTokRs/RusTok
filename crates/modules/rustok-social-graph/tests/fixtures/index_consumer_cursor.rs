@@ -29,8 +29,7 @@ pub async fn open_standalone_consumer(
         db,
         rustok_index_ports::IndexMutationProjectionFactory(
             rustok_index::in_process_index_mutation_projection,
-        ),
-    )
+        ), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction))
     .await?
     .into_consumer();
     // This fixture deliberately exercises the explicit legacy broker cursor;

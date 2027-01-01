@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use rustok_events_module::{
+use rustok_iggy_connector_ports::{
     IggyConnectorConfigurationSnapshot, IggyConnectorControl, IggyConnectorControlError,
     IggyConnectorSettingsInput, IggyConnectorUpdateOutcome,
 };

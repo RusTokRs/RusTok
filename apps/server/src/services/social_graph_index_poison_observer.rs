@@ -1,7 +1,9 @@
 use std::env;
 use std::time::Duration;
 
-use rustok_events_module::{ConsumerPoisonReceiptInspector, ConsumerPoisonReceiptSummary};
+use rustok_iggy_connector_ports::{
+    ConsumerPoisonReceiptError, ConsumerPoisonReceiptSummary, SharedConsumerPoisonInspectionPort,
+};
 use rustok_social_graph::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
 use rustok_telemetry::{consumer_poison_metrics, runtime_consumer_metrics};
 use tokio::task::JoinHandle;
@@ -19,6 +21,7 @@ use crate::services::stop_handle::{
 const POLL_ENV: &str = "RUSTOK_SOCIAL_GRAPH_INDEX_POISON_POLL_MS";
 const DEFAULT_POLL_MS: u64 = 5_000;
 const MAX_POLL_MS: u64 = 300_000;
+const INSPECTION_TIMEOUT: Duration = Duration::from_secs(10);
 const METRICS_CONSUMER: &str = "social_graph_index";
 const STAGE_POISON_SNAPSHOT: &str = "poison_receipt_snapshot";
 const CONFIGURATION_ERROR: &str = "iggy.connector.poison_inspection_configuration_invalid";
@@ -128,7 +131,20 @@ pub async fn start_social_graph_index_poison_observer_if_enabled(
         ));
     }
     let stop_rx = stop.subscribe();
-    let inspector = ConsumerPoisonReceiptInspector::new(ctx.db_clone());
+    let Some(inspector) = ctx.shared_get::<SharedConsumerPoisonInspectionPort>() else {
+        consumer_poison_metrics::record_unavailable(METRICS_CONSUMER);
+        runtime_consumer_metrics::record_failure(
+            METRICS_CONSUMER,
+            STAGE_POISON_SNAPSHOT,
+            CONFIGURATION_ERROR,
+        );
+        tracing::warn!(
+            worker = METRICS_CONSUMER,
+            error_code = CONFIGURATION_ERROR,
+            "Selected poison inspection unavailable; projection remains active"
+        );
+        return Ok(());
+    };
 
     tracing::info!(
         worker = METRICS_CONSUMER,
@@ -144,7 +160,7 @@ pub async fn start_social_graph_index_poison_observer_if_enabled(
 }
 
 async fn poison_observer_loop(
-    inspector: ConsumerPoisonReceiptInspector,
+    inspector: SharedConsumerPoisonInspectionPort,
     poll: Duration,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -154,7 +170,20 @@ async fn poison_observer_loop(
             return;
         }
 
-        let summary = inspector.summarize(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP).await;
+        let summary = match tokio::time::timeout(
+            INSPECTION_TIMEOUT,
+            inspector.summarize(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP),
+        )
+        .await
+        {
+            Ok(result) => result.and_then(|summary| {
+                summary.validate_for(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP)?;
+                Ok(summary)
+            }),
+            Err(_) => Err(ConsumerPoisonReceiptError::Storage(
+                "poison inspection deadline exceeded".into(),
+            )),
+        };
         if !may_admit_next_worker_operation(&stop_rx) {
             consumer_poison_metrics::record_unavailable(METRICS_CONSUMER);
             return;

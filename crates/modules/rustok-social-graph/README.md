@@ -220,7 +220,7 @@ controlled records. Run from the repository root, with the writer database URL
 in `RUSTOK_SOCIAL_GRAPH_ROUTE_DATABASE_URL` (not on the command line):
 
 ```sh
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- adopt <historical-route-fingerprint> <evidence-file> <operator-id> --attest-offline-history
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- adopt <historical-route-fingerprint> <evidence-file> <operator-id> --attest-offline-history
 ````
 
 The command hashes the nonempty evidence file, records the supplied operator
@@ -242,9 +242,9 @@ Each pause advances to an odd generation, each same-route resume to an even
 one. The existing owner CLI exposes status and CAS-guarded pause/resume:
 
 ```sh
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- status
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- pause <bound-route-fingerprint> <expected-generation> <operator-id>
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- resume <bound-route-fingerprint> <expected-generation> <operator-id>
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- status
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- pause <bound-route-fingerprint> <expected-generation> <operator-id>
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- resume <bound-route-fingerprint> <expected-generation> <operator-id>
 ```
 
 The same database URL environment variable and operator authority apply.
@@ -266,7 +266,7 @@ After stopping publication, pausing intake at the drained tail and stopping
 all old workers, use the existing CLI with the exact paused generation:
 
 ```sh
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- check-receipts <bound-route-fingerprint> <paused-generation> <outbox|iggy>
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- check-receipts <bound-route-fingerprint> <paused-generation> <outbox|iggy>
 ```
 
 Choose the historical source profile, not the desired future profile.
@@ -303,9 +303,9 @@ Resume and a subsequent pause make earlier evidence historical only.
 The existing CLI now supports recording, displaying and revalidating:
 
 ```sh
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- record-drain <bound-route> <paused-generation> <iggy-config.json> <operator-id> --attest-offline
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- show-drain
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- revalidate-drain <bound-route> <paused-generation> <iggy-config.json> --attest-offline
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- record-drain <bound-route> <paused-generation> <iggy-config.json> <operator-id> --attest-offline
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- show-drain
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- revalidate-drain <bound-route> <paused-generation> <iggy-config.json> --attest-offline
 ```
 
 Use the exact historical, resolved Iggy configuration JSON (the IggyConfig
@@ -348,8 +348,8 @@ and atomically activate the successor before any worker may open its cursor.
 The existing operator CLI exposes reservation and inspection:
 
 ```sh
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- select-successor <bound-route> <paused-generation> <old-iggy-config.json> <target-route> <operator-id> --attest-offline
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- show-successor
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- select-successor <bound-route> <paused-generation> <old-iggy-config.json> <target-route> <operator-id> --attest-offline
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- show-successor
 ```
 
 Use the historical broker configuration for the old-route revalidation, and
@@ -384,8 +384,8 @@ Use the operator CLI after selecting the successor and independently
 provisioning the exact reserved group on the intended existing target:
 
 ```sh
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- admit-target <bound-route> <paused-generation> <old-iggy-config.json> <target-iggy-config.json> <operator-id> --attest-offline
-cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- show-target
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- admit-target <bound-route> <paused-generation> <old-iggy-config.json> <target-iggy-config.json> <operator-id> --attest-offline
+cargo run -p rustok-server --no-default-features --features mod-social_graph --bin rustok-social-graph-source-route -- show-target
 ```
 
 Both configuration files contain the exact resolved IggyConfig object and

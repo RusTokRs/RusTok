@@ -2,58 +2,10 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, QueryResult, Statement, Value as SqlValue,
 };
 
-use super::consumer_poison_receipt::ConsumerPoisonReceiptError;
-
-const MAX_CONSUMER_GROUP_BYTES: usize = 191;
-
-/// Bounded aggregate view of neutral poison-result progress for one consumer group.
-///
-/// The snapshot intentionally excludes delivery identifiers, source coordinates, exact
-/// payloads, error classifications, publisher identities, and timestamps. Expired
-/// publication claims are a subset of `publishing` and are reported only as a count.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConsumerPoisonReceiptSummary {
-    total: u64,
-    reserved: u64,
-    publishing: u64,
-    expired_publishing: u64,
-    published: u64,
-    acknowledged: u64,
-}
-
-impl ConsumerPoisonReceiptSummary {
-    pub const fn total(&self) -> u64 {
-        self.total
-    }
-
-    pub const fn reserved(&self) -> u64 {
-        self.reserved
-    }
-
-    pub const fn publishing(&self) -> u64 {
-        self.publishing
-    }
-
-    pub const fn expired_publishing(&self) -> u64 {
-        self.expired_publishing
-    }
-
-    pub const fn published(&self) -> u64 {
-        self.published
-    }
-
-    pub const fn acknowledged(&self) -> u64 {
-        self.acknowledged
-    }
-
-    pub const fn has_recovery_work(&self) -> bool {
-        self.reserved > 0 || self.publishing > 0
-    }
-
-    pub const fn has_expired_claims(&self) -> bool {
-        self.expired_publishing > 0
-    }
-}
+use rustok_iggy_connector_ports::{
+    ConsumerPoisonInspectionPort, ConsumerPoisonReceiptError, ConsumerPoisonReceiptSummary,
+    validate_identity_part,
+};
 
 /// Read-only aggregate inspector for connector-owned neutral poison receipts.
 ///
@@ -73,7 +25,7 @@ impl ConsumerPoisonReceiptInspector {
         &self,
         consumer_group: &str,
     ) -> Result<ConsumerPoisonReceiptSummary, ConsumerPoisonReceiptError> {
-        validate_consumer_group(consumer_group)?;
+        validate_identity_part("consumer_group", consumer_group)?;
         let backend = self.db.get_database_backend();
         ensure_supported_backend(backend)?;
         let row = self
@@ -90,38 +42,33 @@ impl ConsumerPoisonReceiptInspector {
                     "consumer poison summary query returned no aggregate row".to_string(),
                 )
             })?;
-        decode_summary(&row)
+        decode_summary(&row, consumer_group)
+    }
+}
+
+#[async_trait::async_trait]
+impl ConsumerPoisonInspectionPort for ConsumerPoisonReceiptInspector {
+    async fn summarize(
+        &self,
+        consumer_group: &str,
+    ) -> Result<ConsumerPoisonReceiptSummary, ConsumerPoisonReceiptError> {
+        Self::summarize(self, consumer_group).await
     }
 }
 
 fn decode_summary(
     row: &QueryResult,
+    consumer_group: &str,
 ) -> Result<ConsumerPoisonReceiptSummary, ConsumerPoisonReceiptError> {
-    let summary = ConsumerPoisonReceiptSummary {
-        total: decode_count(row, "total")?,
-        reserved: decode_count(row, "reserved_count")?,
-        publishing: decode_count(row, "publishing_count")?,
-        expired_publishing: decode_count(row, "expired_publishing_count")?,
-        published: decode_count(row, "published_count")?,
-        acknowledged: decode_count(row, "acknowledged_count")?,
-    };
-    let recognized = summary
-        .reserved
-        .checked_add(summary.publishing)
-        .and_then(|value| value.checked_add(summary.published))
-        .and_then(|value| value.checked_add(summary.acknowledged))
-        .ok_or_else(|| invalid_summary("aggregate state count overflow"))?;
-    if recognized != summary.total {
-        return Err(ConsumerPoisonReceiptError::InvalidStoredState(
-            "aggregate state counts do not match the total receipt count".to_string(),
-        ));
-    }
-    if summary.expired_publishing > summary.publishing {
-        return Err(invalid_summary(
-            "expired publishing receipts exceed total publishing count",
-        ));
-    }
-    Ok(summary)
+    ConsumerPoisonReceiptSummary::new(
+        consumer_group,
+        decode_count(row, "total")?,
+        decode_count(row, "reserved_count")?,
+        decode_count(row, "publishing_count")?,
+        decode_count(row, "expired_publishing_count")?,
+        decode_count(row, "published_count")?,
+        decode_count(row, "acknowledged_count")?,
+    )
 }
 
 fn decode_count(row: &QueryResult, column: &str) -> Result<u64, ConsumerPoisonReceiptError> {
@@ -133,34 +80,6 @@ fn invalid_summary(reason: &'static str) -> ConsumerPoisonReceiptError {
     ConsumerPoisonReceiptError::Storage(format!(
         "invalid consumer poison receipt summary: {reason}"
     ))
-}
-
-fn validate_consumer_group(consumer_group: &str) -> Result<(), ConsumerPoisonReceiptError> {
-    if consumer_group.is_empty() {
-        return Err(ConsumerPoisonReceiptError::InvalidIdentity {
-            field: "consumer_group",
-            reason: "must not be empty",
-        });
-    }
-    if consumer_group.trim() != consumer_group {
-        return Err(ConsumerPoisonReceiptError::InvalidIdentity {
-            field: "consumer_group",
-            reason: "must not have surrounding whitespace",
-        });
-    }
-    if consumer_group.len() > MAX_CONSUMER_GROUP_BYTES {
-        return Err(ConsumerPoisonReceiptError::InvalidIdentity {
-            field: "consumer_group",
-            reason: "exceeds the durable receipt limit",
-        });
-    }
-    if consumer_group.chars().any(char::is_control) {
-        return Err(ConsumerPoisonReceiptError::InvalidIdentity {
-            field: "consumer_group",
-            reason: "must not contain control characters",
-        });
-    }
-    Ok(())
 }
 
 fn ensure_supported_backend(backend: DbBackend) -> Result<(), ConsumerPoisonReceiptError> {
@@ -273,7 +192,12 @@ mod tests {
             .await
             .unwrap();
 
-        let summary = inspector.summarize("group-a").await.unwrap();
+        let port: &dyn ConsumerPoisonInspectionPort = &inspector;
+        let summary = port.summarize("group-a").await.unwrap();
+        summary.validate_for("group-a").unwrap();
+        let empty = port.summarize("group-c").await.unwrap();
+        assert_eq!(empty.total(), 0);
+        assert!(empty.validate_for("group-b").is_err());
         assert_eq!(summary.total(), 5);
         assert_eq!(summary.reserved(), 1);
         assert_eq!(summary.publishing(), 2);

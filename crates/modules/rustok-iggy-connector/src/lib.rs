@@ -49,7 +49,6 @@ use tokio::{
     time::timeout,
 };
 
-mod control;
 mod cutover;
 #[cfg(feature = "iggy")]
 mod session;
@@ -62,19 +61,7 @@ pub mod migrations;
 #[cfg(feature = "migrations")]
 pub mod settings_store;
 
-pub use control::{
-    IggyConnectorConfigurationSnapshot, IggyConnectorControl, IggyConnectorControlError,
-    IggyConnectorSettingsInput, IggyConnectorUpdateOutcome, SharedIggyConnectorControl,
-};
 pub use cutover::ConsumerGroupBoundary;
-
-/// Stable broker message identity for a new neutral poison publication.
-/// The physical delivery ID remains unchanged; independent groups must not
-/// share the broker's duplicate-suppression identity.
-pub fn consumer_poison_publication_id(delivery_id: uuid::Uuid, consumer_group: &str) -> uuid::Uuid {
-    let name = format!("rustok.iggy.consumer_poison.dlq:{consumer_group}");
-    uuid::Uuid::new_v5(&delivery_id, name.as_bytes())
-}
 
 /// Whether this build can supervise the bundled Iggy artifact.
 pub const fn bundled_runtime_supported() -> bool {

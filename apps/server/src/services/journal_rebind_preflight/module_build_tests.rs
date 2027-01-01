@@ -344,8 +344,8 @@ async fn module_build_owner_rebind_preserves_terminal_results() -> TestResult<()
             .await?;
     }
 
-    let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route).await?;
-    let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route).await?;
+    let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
+    let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
     let listeners = EventBus::new();
     let host_effects = Arc::new(AtomicUsize::new(0));
     let worker_calls = Arc::new(AtomicUsize::new(0));

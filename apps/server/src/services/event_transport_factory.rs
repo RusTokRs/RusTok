@@ -186,6 +186,17 @@ fn event_runtime_shutdown_error() -> Error {
     Error::Message("server shutdown started during event runtime initialization".to_string())
 }
 
+/// Select the actual DLQ owner only alongside an admitted SQL writer.
+pub(crate) fn select_outbox_dlq(ctx: &ServerRuntimeContext, active: bool) {
+    type Selected = rustok_outbox_ports::SharedOutboxDlqPort<sea_orm::DatabaseTransaction>;
+    if active {
+        let selected: Selected = Arc::new(rustok_outbox::dlq::NativeOutboxDlq::new(ctx.db_clone()));
+        ctx.shared_insert(selected);
+    } else {
+        ctx.shared_remove::<Selected>();
+    }
+}
+
 pub(crate) fn outbox_relay_admission(
     settings: &RustokSettings,
 ) -> RelayAdmissionBinding<sea_orm::DatabaseTransaction> {
@@ -294,6 +305,7 @@ async fn prepare_event_runtime(
             relay_interval: Duration::from_millis(settings.events.relay_interval_ms),
             relay_admission: outbox_relay_admission(settings),
             outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
+            historical_factory: Some(Arc::new(rustok_outbox::NativeOutboxHistoricalFactory)),
             retention: &settings.events.outbox_retention,
             connector: crate::services::iggy_connector_settings_service::context(ctx),
             journal: settings.events.iggy_journal.as_ref(),

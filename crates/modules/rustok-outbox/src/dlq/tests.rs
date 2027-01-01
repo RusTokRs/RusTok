@@ -10,8 +10,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::{
-    DlqFilter, DlqReplayAuthority, DlqReplayRequest, list_failed_events, replay_dlq,
-    requeue_failed_event, sys_event_tenant_sql,
+    DlqFilter, DlqReplayAuthority, DlqReplayRequest, list_failed_events, requeue_failed_event,
+    sys_event_tenant_sql,
 };
 use rustok_api::{PortError, PortErrorKind};
 use sea_orm::DatabaseTransaction;
@@ -22,6 +22,7 @@ struct FixtureAuthority {
 
 #[async_trait::async_trait]
 impl DlqReplayAuthority for FixtureAuthority {
+    type Transaction = DatabaseTransaction;
     async fn prepare(&self, _: &DlqReplayRequest) -> Result<(), PortError> {
         Ok(())
     }
@@ -49,19 +50,30 @@ async fn replay_with_authority(
     generation: i64,
     authority: FixtureAuthority,
 ) -> Result<(), PortError> {
-    replay_dlq(
-        db,
-        DlqReplayRequest {
-            tenant_id,
-            actor_id,
-            client_id,
-            event_id: id,
-            idempotency_key: key,
-            generation,
-        },
+    let command = DlqReplayRequest {
+        tenant_id,
+        actor_id,
+        client_id,
+        event_id: id,
+        idempotency_key: key,
+        generation,
+    };
+    let context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::user(actor_id.to_string()),
+        "und",
+        Uuid::new_v4().to_string(),
+    )
+    .with_idempotency_key(key.to_string())
+    .with_deadline(std::time::Duration::from_secs(30));
+    let receipt = rustok_outbox_ports::OutboxDlqPort::replay_dlq(
+        &super::NativeOutboxDlq::new(db.clone()),
+        context,
+        command,
         &authority,
     )
-    .await
+    .await?;
+    receipt.validate(&command)
 }
 
 async fn replay_with_receipt(
@@ -443,17 +455,40 @@ async fn dlq_total_counts_matches_beyond_bounded_page() {
         .await;
     }
 
-    let page = list_failed_events(
-        &db,
+    let owner = super::NativeOutboxDlq::new(db.clone());
+    let context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::user(Uuid::new_v4().to_string()),
+        "und",
+        "dlq-list",
+    )
+    .with_deadline(std::time::Duration::from_secs(5));
+    let request = rustok_outbox_ports::DlqListRequest {
         tenant_id,
-        DlqFilter {
+        filter: DlqFilter {
             event_type: Some("  sample.failed  ".into()),
             created_after: None,
             limit: 2,
-        },
+        }
+        .normalized(),
+    };
+    let page = rustok_outbox_ports::OutboxDlqPort::list_failed_events(
+        &owner,
+        context.clone(),
+        request.clone(),
     )
     .await
-    .expect("owner page");
+    .expect("selected owner page");
+    page.validate(&request).unwrap();
+    let mut foreign_request = request;
+    foreign_request.tenant_id = Uuid::new_v4();
+    assert_eq!(
+        rustok_outbox_ports::OutboxDlqPort::list_failed_events(&owner, context, foreign_request)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
     assert_eq!(page.total, 3);
     assert_eq!(page.items.len(), 2);
     assert!(page.items.iter().all(|row| row.replay_generation == 0));

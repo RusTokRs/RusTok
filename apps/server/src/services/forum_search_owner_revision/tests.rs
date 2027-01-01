@@ -233,8 +233,8 @@ async fn forum_search_owner_rebind_requires_exact_settled_checkpoint() -> TestRe
             .shutdown()
             .await?;
     }
-    let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route).await?;
-    let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route).await?;
+    let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
+    let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
     let listeners = EventBus::new();
     let mut dispatcher = EventDispatcher::new(listeners.clone());
     dispatcher.register(HostListener);

@@ -95,6 +95,9 @@ impl IggyModuleDelivery {
         if let Err(error) = delivery.reconcile().await {
             if let Err(shutdown_error) = delivery.shutdown().await {
                 tracing::error!(%shutdown_error, "failed to leave Iggy group after reconciliation error");
+                return Err(Error::External(format!(
+                    "{error}; cursor cleanup failed: {shutdown_error}"
+                )));
             }
             return Err(error);
         }

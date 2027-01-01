@@ -1530,6 +1530,18 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "mod-product")]
     if !settings.runtime.is_registry_only() && registry.contains("product") {
+        use crate::services::field_definition_registry_bootstrap::{
+            SelectedProductFlexSchema, select_product_flex_schema,
+        };
+        let local_flex_schema = extensions
+            .get::<Option<SelectedProductFlexSchema>>()
+            .cloned()
+            .or_else(|| {
+                extensions
+                    .get::<SelectedProductFlexSchema>()
+                    .cloned()
+                    .map(Some)
+            });
         let product_catalog_read_runtime = match runtime_ctx
             .shared_get::<rustok_product::ProductCatalogReadRuntime>()
             .or_else(|| {
@@ -1537,7 +1549,26 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
                     .get::<rustok_product::ProductCatalogReadRuntime>()
                     .cloned()
             }) {
-            Some(runtime) => runtime,
+            Some(runtime) => {
+                let selection = local_flex_schema.or_else(|| {
+                    runtime_ctx
+                        .shared_get::<Option<SelectedProductFlexSchema>>()
+                        .or_else(|| {
+                            runtime_ctx
+                                .shared_get::<SelectedProductFlexSchema>()
+                                .map(Some)
+                        })
+                });
+                if selection
+                    .as_ref()
+                    .is_some_and(|selected| !runtime.matches_selected_flex_schema(selected))
+                {
+                    return Err(Error::Message(
+                        "Product runtime conflicts with selected Flex schema authority".into(),
+                    ));
+                }
+                runtime
+            }
             None => {
                 let event_bus =
                     crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
@@ -1595,16 +1626,13 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
                 runtime_ctx.shared_insert(product_taxonomy.clone());
                 extensions.insert(product_taxonomy.clone());
                 let product_taxonomy = Some(product_taxonomy);
-                let field_definitions =
-                    crate::services::field_definition_registry_bootstrap::build_selected_field_def_registry(
-                        &event_bus,
-                        registry,
-                    )?;
-                let flex_schema: Option<Arc<dyn flex::FlexAttachedSchemaReadPort>> =
-                    Some(Arc::new(flex::FlexAttachedFieldReadService::new(
-                        db.clone(),
-                        field_definitions,
-                    )));
+                let flex_schema = select_product_flex_schema(
+                    &runtime_ctx,
+                    &event_bus,
+                    Some(registry),
+                    local_flex_schema,
+                )?;
+                extensions.insert(flex_schema.clone());
 
                 rustok_product::ProductCatalogReadRuntime::in_process_with_flex_schema(
                     db.clone(),

@@ -298,7 +298,7 @@ async fn run_semantic_poison_proof(
             PUBLISH_LEASE,
         )
         .await?;
-    if first_claim != ConsumerPoisonPublishClaim::Claimed {
+    if first_claim.claim != ConsumerPoisonPublishClaim::Claimed {
         return Err(invalid_data(format!(
             "first semantic poison publication did not acquire the durable claim: {first_claim:?}"
         ))
@@ -391,7 +391,7 @@ async fn run_semantic_poison_proof(
                 PUBLISH_LEASE,
             )
             .await?;
-        if restart_claim != ConsumerPoisonPublishClaim::AlreadyPublished {
+        if restart_claim.claim != ConsumerPoisonPublishClaim::AlreadyPublished {
             return Err(invalid_data(format!(
                 "semantic poison redelivery did not reuse the published receipt: {restart_claim:?}"
             ))

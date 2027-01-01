@@ -9,9 +9,10 @@ use rustok_events_module::{
     NeutralPoisonError, NeutralPoisonPolicy, consumer_idle_poll, establish_neutral_poison_result,
     finish_iggy_consumer, lookup_neutral_poison_receipt,
 };
-use rustok_events_module::{
-    ConsumerPoisonIdentity, ConsumerPoisonReceipt, ConsumerPoisonReceiptState,
-    ConsumerPoisonReceiptStore,
+use rustok_iggy_connector::migrations::ConsumerPoisonReceiptStore;
+use rustok_iggy_connector_ports::{
+    ConsumerPoisonIdentity, ConsumerPoisonReceipt, ConsumerPoisonReceiptPort,
+    ConsumerPoisonReceiptState, SharedConsumerPoisonReceiptPort,
 };
 use rustok_search::{
     FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC, ForumSearchContractIngress,
@@ -199,7 +200,8 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !stop.is_stopping() {
             let stop_rx = stop.subscribe();
-            let poison_receipts = ConsumerPoisonReceiptStore::new(ctx.db_clone());
+            let poison_receipts: SharedConsumerPoisonReceiptPort =
+                Arc::new(ConsumerPoisonReceiptStore::new(ctx.db_clone()));
             let poison_publisher_id = Uuid::new_v4();
 
             let instance_id =
@@ -248,7 +250,7 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
 async fn forum_search_contract_consumer_loop(
     group: ContractConsumer,
     ingress: ForumSearchContractIngress,
-    poison_receipts: ConsumerPoisonReceiptStore,
+    poison_receipts: SharedConsumerPoisonReceiptPort,
     poison_publisher_id: Uuid,
     config: ForumSearchContractWorkerConfig,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
@@ -276,7 +278,7 @@ async fn forum_search_contract_consumer_loop(
                 process_contract_event(
                     &group,
                     &ingress,
-                    &poison_receipts,
+                    poison_receipts.as_ref(),
                     poison_publisher_id,
                     &config,
                     &mut stop_rx,
@@ -287,7 +289,7 @@ async fn forum_search_contract_consumer_loop(
             Ok(Some(ContractDelivery::DecodeFailure(failure))) => {
                 process_decode_failure(
                     &group,
-                    &poison_receipts,
+                    poison_receipts.as_ref(),
                     poison_publisher_id,
                     &config,
                     &mut stop_rx,
@@ -323,7 +325,7 @@ async fn forum_search_contract_consumer_loop(
 async fn process_contract_event(
     group: &ContractConsumer,
     ingress: &ForumSearchContractIngress,
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     poison_publisher_id: Uuid,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
@@ -434,7 +436,7 @@ async fn process_contract_event(
 #[allow(clippy::too_many_arguments)]
 async fn terminalize_semantic_poison(
     group: &ContractConsumer,
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     poison_publisher_id: Uuid,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
@@ -470,7 +472,7 @@ async fn terminalize_semantic_poison(
 #[allow(clippy::too_many_arguments)]
 async fn process_decode_failure(
     group: &ContractConsumer,
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     poison_publisher_id: Uuid,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
@@ -505,7 +507,7 @@ async fn process_decode_failure(
 #[allow(clippy::too_many_arguments)]
 async fn establish_poison_result(
     group: &ContractConsumer,
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     poison_publisher_id: Uuid,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
@@ -554,7 +556,7 @@ fn forum_poison_exit(error: NeutralPoisonError) -> ConsumerLoopExit {
 }
 
 async fn lookup_poison_receipt(
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     identity: &ConsumerPoisonIdentity,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
@@ -603,7 +605,7 @@ async fn acknowledge_event(
 
 async fn acknowledge_event_with_receipt(
     group: &ContractConsumer,
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: &ContractEventDelivery,
@@ -621,7 +623,7 @@ async fn acknowledge_event_with_receipt(
 
 async fn acknowledge_decode_failure_with_receipt(
     group: &ContractConsumer,
-    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_receipts: &dyn ConsumerPoisonReceiptPort,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     failure: &ContractDecodeFailure,

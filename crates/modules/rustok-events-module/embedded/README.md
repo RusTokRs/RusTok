@@ -16,8 +16,8 @@ Events module runtime. No public wire protocol or deployment profile changes.
 ## Native consumer and offline evidence
 
 The `iggy-consumer` feature exposes the same sealed delivery and poison types,
-retry policy, cursor admission/close checks, and native connector receipts used
-by Events host consumers. The `profile-read` feature exposes persisted profile
+retry policy, cursor admission/close checks, and the selected portable
+neutral receipt protocol used by Events host consumers. All connector receipt, inspection, reconciliation and owner guard dependencies use defining public ports; the native connector is a dev-only explicit fixture dependency. The `profile-read` feature exposes persisted profile
 reads. The read-only offline observer and owner settlement traits become
 available when both features are selected. The Events owner wraps this same
 observer for global journal transition, release and retirement authority;

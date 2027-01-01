@@ -79,8 +79,9 @@ fn every_runtime_transport_uses_the_canonical_listener_gate() {
         &[
             "prepare_effects(DeliveryEffectContext {",
             "historical_local_drain: legacy,",
-            "crate::legacy_iggy_relay(",
-            "move |downstream| decorate(downstream)",
+            "historical_factory.historical_route(",
+            "decorate.clone(),",
+            "selected.validate(&identity, &request.relay_admission.policy)?;",
             "let target =",
             "LocalEventDeliveryTransport::new(",
             "listener_bus.clone(),",

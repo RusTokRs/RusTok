@@ -6,9 +6,9 @@
 
 ## DLQ administration
 
-- `dlq::list_failed_events(db, tenant_id, DlqFilter)` returns a bounded `DlqPage` with total and generation-bearing rows. Tenant authority is supplied by the host, never by the filter.
-- `dlq::replay_dlq(db, DlqReplayRequest, &impl DlqReplayAuthority)` performs the audited, idempotent failed-to-pending transition. The host binds the command identity, acquires its live authority fences in the supplied transaction and revalidates the deadline before settlement. No unchecked requeue API is exported.
-- HTTP/OpenAPI and active-profile admission remain host concerns. The Events facade is `rustok_events_module::outbox_dlq` under `outbox-worker`.
+- `OutboxDlqPort::list_failed_events(context, request)` returns a bounded `DlqPage` with total and generation-bearing rows. Tenant authority is supplied by the host, never by the filter.
+- `OutboxDlqPort::replay_dlq(context, command, authority)` performs the audited, idempotent failed-to-pending transition. The host binds the command identity, acquires its live authority fences in the supplied transaction and revalidates the deadline before settlement. No unchecked requeue API is exported.
+- HTTP/OpenAPI and active-profile admission remain host concerns. The host explicitly selects `dlq::NativeOutboxDlq` for the active SQL writer. No Events facade or native root dependency remains.
 
 ## Primary Public Types and Signatures
 
@@ -344,3 +344,9 @@ is the native borrowed-transaction implementation; `RelayExecutionAdmission`
 is the native owner-only startup helper using the same SQL policy path.
 
 - `rustok_outbox_ports::OutboxRuntimeFactory` selects native local relay and retention composition. The combined `rustok_outbox_storage::drain::verify_local_resume_in_tx` retains queue and historical-route locks through caller-owned profile retirement.
+
+- `rustok_outbox_ports::OutboxHistoricalFactory` constructs one native relay
+  and module delivery route. `OutboxHistoricalRoutePort` selects and initializes
+  the durable group and opens an exact topic scope. `OutboxHistoricalCursorPort`
+  retains cooperative receive, reconciliation and shutdown; native Outbox
+  retains the cutover and durable settlement implementation.

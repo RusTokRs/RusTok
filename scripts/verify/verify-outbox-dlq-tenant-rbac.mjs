@@ -23,6 +23,9 @@ const ownerPath = 'crates/modules/rustok-outbox/src/dlq.rs';
 const owner = read(ownerPath);
 const ownerTests = read('crates/modules/rustok-outbox/src/dlq/tests.rs');
 const events = read('crates/modules/rustok-events-module/src/lib.rs');
+const contract = read('crates/modules/rustok-outbox/ports/src/dlq.rs');
+const host = read('apps/server/src/services/event_transport_factory.rs');
+const bootstrap = read('apps/server/src/services/app_runtime.rs');
 const native = read(nativePath);
 const counters = read('crates/libs/rustok-outbox-storage/src/observation.rs');
 
@@ -49,8 +52,9 @@ requireMarkers(controller, [
 requireMarkers(owner, [
   '.filter(entity::Column::Id.eq(id))',
   'sys_event_tenant_condition(',
-  "CASE WHEN payload->'tenant_id' IS NOT NULL THEN payload->>'tenant_id' ELSE payload->'event'->>'tenant_id' END) = $1",
-  "CASE WHEN json_type(payload, '$.tenant_id') IS NOT NULL THEN json_extract(payload, '$.tenant_id') ELSE json_extract(payload, '$.event.tenant_id') END) = ?",
+  "CASE WHEN payload->'tenant_id' IS NOT NULL THEN payload->>'tenant_id' ELSE payload->'event'->>'tenant_id' END",
+  "CASE WHEN json_type(payload, '$.tenant_id') IS NOT NULL THEN json_extract(payload, '$.tenant_id') ELSE json_extract(payload, '$.event.tenant_id') END",
+  'sys_event_payload_tenant_sql(db.get_database_backend())',
   'idempotency::lock_current(&txn, lease)',
   'idempotency::complete(&txn, lease, &response)',
   'replay_audit::append(',
@@ -69,7 +73,11 @@ requireMarkers(ownerTests, [
   'replay_authority_denial_at_commit_rolls_back_and_fences_retained_outcomes',
   'dlq_total_counts_matches_beyond_bounded_page',
 ], 'Outbox owner tests');
-requireMarkers(events, ['pub mod outbox_dlq', 'pub use rustok_outbox::dlq::'], 'Events facade');
+if (events.includes('pub mod outbox_dlq') || events.includes('pub use rustok_outbox::dlq::')) fail('Events still reexports native Outbox DLQ');
+requireMarkers(contract, ['pub trait OutboxDlqPort', 'pub trait DlqReplayAuthority', 'type Transaction: Sync', 'row.tenant_id != request.tenant_id', 'self.command != command'], 'portable DLQ');
+requireMarkers(host, ['fn select_outbox_dlq(', 'NativeOutboxDlq::new(ctx.db_clone())', 'ctx.shared_remove::<Selected>()'], 'host provider selection');
+requireMarkers(bootstrap, ['select_outbox_dlq(&runtime_ctx, outbox_active)'], 'startup selects owner with admitted writer');
+requireMarkers(controller, ['require_dlq_provider(ctx)?', '.list_failed_events(context, request.clone())', 'page.validate(&request)?', 'receipt.validate(&command)'], 'selected DLQ invocation and exact proof');
 const production = controller.split('#[cfg(test)]\nmod tests {')[0];
 if (/sys_events|entity::|idempotency::(?:admit|lock_current|complete)|replay_audit::/.test(production)) {
   fail('HTTP controller still owns Outbox persistence');

@@ -63,6 +63,15 @@ pub struct RuntimePreparation<'a> {
     pub outbox_factory: Option<
         rustok_outbox_ports::SharedOutboxRuntimeFactory<DatabaseConnection, dyn EventTransport>,
     >,
+    pub historical_factory: Option<
+        rustok_outbox_ports::SharedOutboxHistoricalFactory<
+            DatabaseConnection,
+            IggyTransportHandle,
+            rustok_core::events::EventBus,
+            dyn EventTransport,
+            watch::Receiver<bool>,
+        >,
+    >,
     pub retention: &'a OutboxRetentionSettings,
     pub connector: IggyConnectorSettingsContext<'a>,
     pub journal: Option<&'a IggyJournalSettings>,
@@ -240,6 +249,17 @@ async fn prepare_sql(
         .outbox_factory
         .as_ref()
         .ok_or_else(|| configuration("selected Outbox runtime factory unavailable"))?;
+    let legacy = request.profile == EventDeliveryProfile::OutboxIggy;
+    let historical_factory = if legacy {
+        Some(
+            request
+                .historical_factory
+                .as_ref()
+                .ok_or_else(|| configuration("selected historical Outbox factory unavailable"))?,
+        )
+    } else {
+        None
+    };
     let transport = cancellable(stop, crate::outbox_database_transport(request.db)).await??;
     let retention =
         crate::resolve_outbox_retention(request.db, request.retention, factory.as_ref())?;
@@ -260,7 +280,6 @@ async fn prepare_sql(
     }
     txn.commit().await.map_err(configuration)?;
     check_stop(stop)?;
-    let legacy = request.profile == EventDeliveryProfile::OutboxIggy;
     let decorate = prepare_effects(DeliveryEffectContext {
         transactional_writer: None,
         historical_local_drain: legacy,
@@ -268,23 +287,45 @@ async fn prepare_sql(
     })?;
     let listener_bus = MemoryTransport::with_capacity(request.channel_capacity).event_bus();
     let mut resources: Vec<RuntimeResource> = Vec::new();
-    let (relay, iggy_mode, iggy_consumer_runtime) = if legacy {
+    let (relay, iggy_mode, iggy_consumer_runtime) = if let Some(historical_factory) =
+        historical_factory
+    {
         let broker = open_connector(request, stop).await?;
+        let selected = (|| {
+            let identity = rustok_outbox_ports::HistoricalRouteIdentity::for_fingerprint(
+                broker.admitted_route_fingerprint(),
+            )?;
+            let selected = historical_factory.historical_route(
+                request.db,
+                broker.clone(),
+                listener_bus.clone(),
+                decorate.clone(),
+                &request.relay_admission.policy,
+            )?;
+            selected.validate(&identity, &request.relay_admission.policy)?;
+            Ok::<_, rustok_api::PortError>(selected)
+        })();
+        let selected = match selected {
+            Ok(selected) => selected,
+            Err(error) => {
+                return Err(
+                    compensate(configuration(error), crate::close_iggy_transport(&broker)).await,
+                );
+            }
+        };
         let iggy_mode = Some(broker.config().mode.clone());
-        let consumer = IggyConsumerRuntime::new(broker.clone());
-        let (relay, module_delivery) = crate::legacy_iggy_relay(
-            request.db,
-            broker,
-            listener_bus.clone(),
-            move |downstream| decorate(downstream),
-        );
+        let consumer = IggyConsumerRuntime::new(broker);
+        let module_delivery = crate::iggy_module_delivery_worker::IggyModuleDeliveryConfig {
+            db: request.db.clone(),
+            route: crate::iggy_module_delivery_worker::IggyModuleDeliveryRoute::Outbox {
+                identity: selected.identity,
+                delivery: selected.delivery,
+            },
+            listeners: listener_bus.clone(),
+            decorate,
+        };
         resources.push(Arc::new(module_delivery));
-        (
-            Arc::new(relay.with_config(request.relay_admission.policy.clone()))
-                as rustok_outbox_ports::SharedOutboxRelayRuntimePort,
-            iggy_mode,
-            Some(consumer),
-        )
+        (selected.relay, iggy_mode, Some(consumer))
     } else {
         if request.background_workers {
             cancellable(stop, crate::verify_local_outbox_resume(request.db))
@@ -423,6 +464,7 @@ mod tests {
                 relay_interval: Duration::from_secs(1),
                 relay_admission: RelayAdmissionBinding::new(RelayConfig::default(), None),
                 outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
+                historical_factory: None,
                 retention: &retention,
                 connector: IggyConnectorSettingsContext {
                     db: &db,
@@ -430,6 +472,7 @@ mod tests {
                     selection: selection.clone(),
                     active_runtime: None,
                     secrets: None,
+                    settings_provider: None,
                 },
                 journal: None,
             },
@@ -440,6 +483,48 @@ mod tests {
         .await;
         assert!(
             matches!(result, Err(RuntimePreparationError::Configuration(message)) if message.contains("outbox.relay_admission_unavailable"))
+        );
+    }
+
+    #[tokio::test]
+    async fn withdrawn_historical_factory_rejects_before_database_or_effects() {
+        let db = DatabaseConnection::default();
+        let deployment = crate::IggyConfig::default();
+        let retention = OutboxRetentionSettings::default();
+        let selection = EventModuleSelection::from_slugs(["iggy_connector"]);
+        let (_sender, stop) = watch::channel(false);
+        let result = prepare_event_graph(
+            RuntimePreparation {
+                db: &db,
+                profile: EventDeliveryProfile::OutboxIggy,
+                selection: &selection,
+                channel_capacity: 8,
+                background_workers: true,
+                relay_interval: Duration::from_secs(1),
+                relay_admission: RelayAdmissionBinding::new(
+                    RelayConfig::default(),
+                    Some(Arc::new(rustok_outbox::OutboxRelayAdmission)),
+                ),
+                outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
+                historical_factory: None,
+                retention: &retention,
+                connector: IggyConnectorSettingsContext {
+                    db: &db,
+                    deployment: &deployment,
+                    selection: selection.clone(),
+                    active_runtime: None,
+                    secrets: None,
+                    settings_provider: None,
+                },
+                journal: None,
+            },
+            &stop,
+            |_| panic!("withdrawn historical factory cannot prepare effects"),
+            |_| panic!("local profile cannot invoke Iggy groups"),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(RuntimePreparationError::Configuration(message)) if message.contains("selected historical Outbox factory unavailable"))
         );
     }
 
@@ -461,6 +546,7 @@ mod tests {
                     relay_interval: Duration::from_secs(1),
                     relay_admission: RelayAdmissionBinding::new(RelayConfig::default(), None),
                     outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
+                    historical_factory: None,
                     retention: &retention,
                     connector: IggyConnectorSettingsContext {
                         db: &db,
@@ -468,6 +554,7 @@ mod tests {
                         selection: selection.clone(),
                         active_runtime: None,
                         secrets: None,
+                        settings_provider: None,
                     },
                     journal: None,
                 },
@@ -504,6 +591,7 @@ mod tests {
                         relay_interval: Duration::from_secs(1),
                         relay_admission: RelayAdmissionBinding::new(RelayConfig::default(), None),
                         outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
+                        historical_factory: None,
                         retention: &retention,
                         connector: IggyConnectorSettingsContext {
                             db: &db,
@@ -511,6 +599,7 @@ mod tests {
                             selection: EventModuleSelection::default(),
                             active_runtime: None,
                             secrets: None,
+                            settings_provider: None,
                         },
                         journal: None,
                     },
@@ -575,6 +664,7 @@ mod tests {
                     Some(Arc::new(SubstitutedAdmission)),
                 ),
                 outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
+                historical_factory: None,
                 retention: &retention,
                 connector: IggyConnectorSettingsContext {
                     db: &db,
@@ -582,6 +672,7 @@ mod tests {
                     selection: selection.clone(),
                     active_runtime: None,
                     secrets: None,
+                    settings_provider: None,
                 },
                 journal: None,
             },
@@ -677,6 +768,7 @@ mod tests {
                                 dyn EventTransport,
                             >
                     }),
+                    historical_factory: None,
                     retention: &retention,
                     connector: IggyConnectorSettingsContext {
                         db: &db,
@@ -684,6 +776,7 @@ mod tests {
                         selection: selection.clone(),
                         active_runtime: None,
                         secrets: None,
+                        settings_provider: None,
                     },
                     journal: None,
                 },
@@ -733,6 +826,7 @@ mod tests {
                     Some(Arc::new(rustok_outbox::OutboxRelayAdmission)),
                 ),
                 outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
+                historical_factory: None,
                 retention: &retention,
                 connector: IggyConnectorSettingsContext {
                     db: &db,
@@ -740,6 +834,7 @@ mod tests {
                     selection: EventModuleSelection::default(),
                     active_runtime: None,
                     secrets: None,
+                    settings_provider: None,
                 },
                 journal: None,
             },

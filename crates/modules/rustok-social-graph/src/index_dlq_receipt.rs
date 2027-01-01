@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use rustok_events::ContractEventEnvelope;
-use rustok_events_embedded::{
+use rustok_iggy_connector_ports::{
     ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonReceiptError,
-    ConsumerPoisonReceiptStore, fence_owner_poison_claim,
+    NeutralGroupReceiptBinding, NeutralSourceCoordinate, SharedConsumerPoisonSourceFencePort,
+    SharedNeutralGroupReceiptPort,
 };
 use rustok_outbox_storage::OutboxConsumer;
 use sea_orm::{
@@ -250,10 +251,45 @@ pub struct PhysicalSuccessorSelection {
     pub operator_id: String,
 }
 
+type GroupReceipts = NeutralGroupReceiptBinding<DatabaseTransaction>;
+
+pub struct SelectedPhysicalSuccessorSettlement {
+    selection: PhysicalSuccessorSelection,
+    neutral: GroupReceipts,
+}
+
+impl std::ops::Deref for SelectedPhysicalSuccessorSettlement {
+    type Target = PhysicalSuccessorSelection;
+    fn deref(&self) -> &Self::Target {
+        &self.selection
+    }
+}
+
+impl PhysicalSuccessorSelection {
+    pub fn settlement(
+        &self,
+        selected: SharedNeutralGroupReceiptPort<DatabaseTransaction>,
+    ) -> SelectedPhysicalSuccessorSettlement {
+        SelectedPhysicalSuccessorSettlement {
+            selection: self.clone(),
+            neutral: GroupReceipts::new(selected),
+        }
+    }
+}
+
 /// Historical enrollment retains the existing canonical namespace; it
 /// does not require or allocate a successor. The existing paused drain
 /// observation must already identify the exact physical broker boundary.
-pub struct SocialGraphHistoricalSubscriptionSettlement;
+pub struct SocialGraphHistoricalSubscriptionSettlement {
+    neutral: GroupReceipts,
+}
+impl SocialGraphHistoricalSubscriptionSettlement {
+    pub fn new(selected: SharedNeutralGroupReceiptPort<DatabaseTransaction>) -> Self {
+        Self {
+            neutral: GroupReceipts::new(selected),
+        }
+    }
+}
 
 #[async_trait::async_trait]
 impl rustok_events_embedded::OfflineSubscriptionSettlement
@@ -285,6 +321,7 @@ impl rustok_events_embedded::OfflineSubscriptionSettlement
                     .await?
                     .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
             SocialGraphIndexDlqReceiptStore::verify_paused_receipt_drain_on(
+                &self.neutral,
                 txn,
                 group,
                 boundary.route_fingerprint(),
@@ -333,7 +370,7 @@ impl rustok_events_embedded::OfflineSubscriptionSettlement
 /// reservation. Its public fields are not authority: every field and both
 /// observed boundaries are checked against SQL under the caller's locks.
 #[async_trait::async_trait]
-impl rustok_events_embedded::OfflineOwnerRouteSettlement for PhysicalSuccessorSelection {
+impl rustok_events_embedded::OfflineOwnerRouteSettlement for SelectedPhysicalSuccessorSettlement {
     fn topic(&self) -> &str {
         crate::index_consumer::SOCIAL_GRAPH_INDEX_TOPIC
     }
@@ -366,7 +403,7 @@ impl rustok_events_embedded::OfflineOwnerRouteSettlement for PhysicalSuccessorSe
                 return Err(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict);
             }
             SocialGraphIndexDlqReceiptStore::verify_paused_receipt_drain_on(
-                txn, group, predecessor.route_fingerprint(), self.predecessor_generation,
+                &self.neutral, txn, group, predecessor.route_fingerprint(), self.predecessor_generation,
             ).await?;
             SocialGraphIndexDlqReceiptStore::verify_owner_receipts_within_boundary_on(
                 txn, group, predecessor.stream(), predecessor.topic(), predecessor.offsets(),
@@ -387,9 +424,9 @@ impl rustok_events_embedded::OfflineOwnerRouteSettlement for PhysicalSuccessorSe
                 vec![group.to_owned().into(), self.predecessor_generation.into(), old.into(), new.into()],
             )).await.map_err(storage_error)?
                 .ok_or(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict)?;
-            if &SocialGraphIndexDlqReceiptStore::decode_successor(&row)? != self
+            if &SocialGraphIndexDlqReceiptStore::decode_successor(&row)? != &self.selection
                 || SocialGraphIndexDlqReceiptStore::physical_route_admission_on(txn, &self.successor_group).await?.is_some()
-                || SocialGraphIndexDlqReceiptStore::has_physical_history_on(txn, &self.successor_group).await?
+                || SocialGraphIndexDlqReceiptStore::has_physical_history_on(&self.neutral, txn, &self.successor_group).await?
             {
                 return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
             }
@@ -475,15 +512,15 @@ impl rustok_events_embedded::OfflineOwnerRouteSettlement for PhysicalSuccessorSe
                 serde_json::json!({"broker": old, "source": source}),
             ).await?;
             SocialGraphIndexDlqReceiptStore::commit_closed_transition_on(
-                txn, &self.predecessor_group, self.predecessor_generation,
-                self, new, &operator,
+                &self.neutral, txn, &self.predecessor_group, self.predecessor_generation,
+                &self.selection, new, &operator,
             ).await
         }.await;
         result.map_err(|error| rustok_core::Error::Validation(error.stable_code().into()))
     }
 }
 
-impl PhysicalSuccessorSelection {
+impl SelectedPhysicalSuccessorSettlement {
     async fn verify_committed_owner_on(
         &self,
         txn: &DatabaseTransaction,
@@ -511,7 +548,7 @@ impl PhysicalSuccessorSelection {
             txn.execute_unprepared(
                 "LOCK TABLE social_graph_index_source_admission_changes, social_graph_index_source_transitions, social_graph_index_source_successors, social_graph_index_source_target_admissions, social_graph_index_source_drain_observations IN SHARE MODE NOWAIT",
             ).await.map_err(storage_error)?;
-            ConsumerPoisonReceiptStore::lock_receipts_for_offline_reconciliation_on(txn).await.map_err(storage_error)?;
+            self.neutral.lock_on(txn).await.map_err(storage_error)?;
             let old = SocialGraphIndexDlqReceiptStore::physical_route_admission_on(txn, &self.predecessor_group).await?
                 .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
             let new = SocialGraphIndexDlqReceiptStore::physical_route_admission_on(txn, &self.successor_group).await?
@@ -526,7 +563,7 @@ impl PhysicalSuccessorSelection {
             }
             match current {
                 None if new.generation == 1 && !new.is_open()
-                    && !SocialGraphIndexDlqReceiptStore::has_physical_history_on(txn, &self.successor_group).await? => {}
+                    && !SocialGraphIndexDlqReceiptStore::has_physical_history_on(&self.neutral, txn, &self.successor_group).await? => {}
                 Some(current) if new.generation == 2 && new.is_open()
                     && successor.same_incarnation(current) => {
                     SocialGraphIndexDlqReceiptStore::check_released_successor_on(
@@ -551,7 +588,7 @@ impl PhysicalSuccessorSelection {
                 vec![self.predecessor_group.clone().into(), self.predecessor_generation.into(),
                     operator.to_string().into(), serde_json::to_value(successor).map_err(storage_error)?.into()],
             )).await.map_err(storage_error)?.ok_or(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict)?;
-            if &SocialGraphIndexDlqReceiptStore::decode_successor(&row)? != self {
+            if &SocialGraphIndexDlqReceiptStore::decode_successor(&row)? != &self.selection {
                 return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
             }
             SocialGraphIndexDlqReceiptStore::require_drain_observation_on(
@@ -596,11 +633,60 @@ enum DrainOperation<'a> {
 #[derive(Clone)]
 pub struct SocialGraphIndexDlqReceiptStore {
     db: DatabaseConnection,
+    neutral: GroupReceipts,
+    source_fence: Option<SharedConsumerPoisonSourceFencePort<DatabaseTransaction>>,
 }
 
 impl SocialGraphIndexDlqReceiptStore {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub fn new(
+        db: DatabaseConnection,
+        selected: SharedNeutralGroupReceiptPort<DatabaseTransaction>,
+    ) -> Self {
+        Self {
+            db,
+            neutral: GroupReceipts::new(selected),
+            source_fence: None,
+        }
+    }
+
+    /// Selected live authority. Offline observations alone cannot perform a
+    /// positive projection or reserve a competing owner poison result.
+    pub fn with_source_fence(
+        mut self,
+        source_fence: SharedConsumerPoisonSourceFencePort<DatabaseTransaction>,
+    ) -> Self {
+        self.source_fence = Some(source_fence);
+        self
+    }
+
+    async fn fence_owner_choice_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        identity: &SocialGraphIndexDlqIdentity,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        let fence = self.source_fence.as_ref().ok_or_else(|| {
+            SocialGraphIndexDlqReceiptError::Storage(
+                "Selected connector source fence is unavailable".into(),
+            )
+        })?;
+        let source = NeutralSourceCoordinate {
+            consumer_group: identity.consumer_group.clone(),
+            stream: identity.source_stream.clone(),
+            topic: identity.source_topic.clone(),
+            partition: identity.source_partition,
+            offset: identity.source_offset,
+        };
+        source.validate().map_err(storage_error)?;
+        fence
+            .fence_owner_choice_on(transaction, &source)
+            .await
+            .and_then(|proof| proof.validate_for(&source))
+            .map_err(|error| match error {
+                ConsumerPoisonReceiptError::IdentityConflict => {
+                    SocialGraphIndexDlqReceiptError::IdentityConflict
+                }
+                other => storage_error(other),
+            })
     }
 
     /// Pin a fresh physical receipt namespace to the Events-observed route.
@@ -650,7 +736,7 @@ impl SocialGraphIndexDlqReceiptStore {
                 vec![group.to_owned().into(), route.to_owned().into()],
             )).await.map_err(storage_error)?.rows_affected();
             if inserted == 1
-                && Self::has_physical_history_on(&transaction, group).await?
+                && Self::has_physical_history_on(&self.neutral, &transaction, group).await?
             {
                 return Err(SocialGraphIndexDlqReceiptError::UnboundPhysicalHistory);
             }
@@ -925,6 +1011,7 @@ impl SocialGraphIndexDlqReceiptStore {
     /// administration, verify the strict broker drain separately, and keep
     /// those constraints in place. No broker I/O or network callbacks here.
     pub async fn verify_paused_receipt_drain_on(
+        neutral: &GroupReceipts,
         transaction: &DatabaseTransaction,
         group: &str,
         route: &str,
@@ -972,9 +1059,7 @@ impl SocialGraphIndexDlqReceiptStore {
             )
             .await
             .map_err(storage_error)?;
-        ConsumerPoisonReceiptStore::lock_receipts_for_offline_reconciliation_on(transaction)
-            .await
-            .map_err(storage_error)?;
+        neutral.lock_on(transaction).await.map_err(storage_error)?;
         if Self::namespace_retired_on(transaction, group).await? {
             return Err(SocialGraphIndexDlqReceiptError::NamespaceRetired);
         }
@@ -994,7 +1079,8 @@ impl SocialGraphIndexDlqReceiptStore {
         )).await.map_err(storage_error)?.is_some() {
             return Err(SocialGraphIndexDlqReceiptError::OwnerDrainIncomplete);
         }
-        if ConsumerPoisonReceiptStore::has_unacknowledged_receipts_for_group_on(transaction, group)
+        if neutral
+            .has_pending_on(transaction, group)
             .await
             .map_err(storage_error)?
         {
@@ -1020,7 +1106,7 @@ impl SocialGraphIndexDlqReceiptStore {
                 transaction.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
                     .await.map_err(storage_error)?;
             }
-            Self::verify_paused_receipt_drain_on(&transaction, group, route, generation).await?;
+            Self::verify_paused_receipt_drain_on(&self.neutral, &transaction, group, route, generation).await?;
             if include_outbox {
                 rustok_outbox_storage::drain::verify_standalone_drain_in_tx(&transaction)
                     .await.map_err(|error| {
@@ -1250,7 +1336,8 @@ impl SocialGraphIndexDlqReceiptStore {
             if !durable {
                 return Err(SocialGraphIndexDlqReceiptError::CoordinatedDrainIncomplete);
             }
-            Self::verify_paused_receipt_drain_on(&txn, group, route, generation).await?;
+            Self::verify_paused_receipt_drain_on(&self.neutral, &txn, group, route, generation)
+                .await?;
             Self::verify_owner_receipts_within_boundary_on(
                 &txn,
                 group,
@@ -1259,20 +1346,21 @@ impl SocialGraphIndexDlqReceiptStore {
                 boundary.offsets(),
             )
             .await?;
-            ConsumerPoisonReceiptStore::verify_receipts_within_boundary_on(
-                &txn,
-                group,
-                boundary.stream(),
-                boundary.topic(),
-                boundary.offsets(),
-            )
-            .await
-            .map_err(|error| match error {
-                ConsumerPoisonReceiptError::IdentityConflict => {
-                    SocialGraphIndexDlqReceiptError::DrainBoundaryConflict
-                }
-                other => storage_error(other),
-            })?;
+            self.neutral
+                .verify_boundary_on(
+                    &txn,
+                    group,
+                    boundary.stream(),
+                    boundary.topic(),
+                    boundary.offsets(),
+                )
+                .await
+                .map_err(|error| match error {
+                    ConsumerPoisonReceiptError::IdentityConflict => {
+                        SocialGraphIndexDlqReceiptError::DrainBoundaryConflict
+                    }
+                    other => storage_error(other),
+                })?;
             let source = runtime
                 .verify_offline_contract_source_drain_on(&txn, route)
                 .await
@@ -1296,9 +1384,16 @@ impl SocialGraphIndexDlqReceiptStore {
                     operator,
                 } => {
                     Self::require_drain_observation_on(&txn, group, generation, evidence).await?;
-                    Self::select_successor_on(&txn, group, generation, target_route, operator)
-                        .await
-                        .map(Some)
+                    Self::select_successor_on(
+                        &self.neutral,
+                        &txn,
+                        group,
+                        generation,
+                        target_route,
+                        operator,
+                    )
+                    .await
+                    .map(Some)
                 }
                 DrainOperation::AdmitTarget {
                     selection,
@@ -1307,7 +1402,13 @@ impl SocialGraphIndexDlqReceiptStore {
                 } => {
                     Self::require_drain_observation_on(&txn, group, generation, evidence).await?;
                     Self::admit_successor_target_on(
-                        &txn, group, generation, &selection, boundary, operator,
+                        &self.neutral,
+                        &txn,
+                        group,
+                        generation,
+                        &selection,
+                        boundary,
+                        operator,
                     )
                     .await?;
                     Ok(Some(selection))
@@ -1319,7 +1420,13 @@ impl SocialGraphIndexDlqReceiptStore {
                 } => {
                     Self::require_drain_observation_on(&txn, group, generation, evidence).await?;
                     Self::commit_closed_transition_on(
-                        &txn, group, generation, &selection, boundary, operator,
+                        &self.neutral,
+                        &txn,
+                        group,
+                        generation,
+                        &selection,
+                        boundary,
+                        operator,
                     )
                     .await?;
                     Ok(Some(selection))
@@ -1342,6 +1449,7 @@ impl SocialGraphIndexDlqReceiptStore {
     // Only called after exact drain revalidation under receipt/admission
     // write exclusion. The old pause serializes competing selection attempts.
     async fn select_successor_on(
+        neutral: &GroupReceipts,
         txn: &DatabaseTransaction,
         group: &str,
         generation: i64,
@@ -1374,7 +1482,7 @@ impl SocialGraphIndexDlqReceiptStore {
         if Self::physical_route_admission_on(txn, &selection.successor_group)
             .await?
             .is_some()
-            || Self::has_physical_history_on(txn, &selection.successor_group).await?
+            || Self::has_physical_history_on(neutral, txn, &selection.successor_group).await?
         {
             return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
         }
@@ -1400,6 +1508,7 @@ impl SocialGraphIndexDlqReceiptStore {
     // No public method accepts serialized target evidence. The caller has
     // verified the live boundary and locked the old receipt/admission tables.
     async fn admit_successor_target_on(
+        neutral: &GroupReceipts,
         txn: &DatabaseTransaction,
         group: &str,
         generation: i64,
@@ -1422,7 +1531,7 @@ impl SocialGraphIndexDlqReceiptStore {
             || Self::physical_route_admission_on(txn, &selection.successor_group)
                 .await?
                 .is_some()
-            || Self::has_physical_history_on(txn, &selection.successor_group).await?
+            || Self::has_physical_history_on(neutral, txn, &selection.successor_group).await?
         {
             return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
         }
@@ -1447,6 +1556,7 @@ impl SocialGraphIndexDlqReceiptStore {
     // operation requires a previously recorded exact target boundary; it
     // cannot implicitly insert or repair admission evidence.
     async fn commit_closed_transition_on(
+        neutral: &GroupReceipts,
         txn: &DatabaseTransaction,
         group: &str,
         generation: i64,
@@ -1468,7 +1578,7 @@ impl SocialGraphIndexDlqReceiptStore {
             || Self::physical_route_admission_on(txn, &selection.successor_group)
                 .await?
                 .is_some()
-            || Self::has_physical_history_on(txn, &selection.successor_group).await?
+            || Self::has_physical_history_on(neutral, txn, &selection.successor_group).await?
         {
             return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
         }
@@ -1690,6 +1800,7 @@ impl SocialGraphIndexDlqReceiptStore {
     }
 
     async fn has_physical_history_on(
+        neutral: &GroupReceipts,
         transaction: &DatabaseTransaction,
         group: &str,
     ) -> Result<bool, SocialGraphIndexDlqReceiptError> {
@@ -1702,7 +1813,8 @@ impl SocialGraphIndexDlqReceiptStore {
             vec![group.to_owned().into()],
         )).await.map_err(storage_error)?.is_some();
         Ok(owner_history
-            || ConsumerPoisonReceiptStore::has_receipts_for_group_on(transaction, group)
+            || neutral
+                .has_history_on(transaction, group)
                 .await
                 .map_err(storage_error)?)
     }
@@ -1742,7 +1854,7 @@ impl SocialGraphIndexDlqReceiptStore {
             transaction.execute_unprepared(
                 "LOCK TABLE social_graph_index_source_routes, social_graph_index_dlq_receipts, social_graph_index_source_completions IN SHARE ROW EXCLUSIVE MODE NOWAIT",
             ).await.map_err(storage_error)?;
-            ConsumerPoisonReceiptStore::lock_receipts_for_offline_reconciliation_on(&transaction)
+            self.neutral.lock_on(&transaction)
                 .await.map_err(storage_error)?;
             let binding = transaction.query_one_raw(Statement::from_sql_and_values(
                 backend,
@@ -1767,7 +1879,7 @@ impl SocialGraphIndexDlqReceiptStore {
                 }
                 return Ok(());
             }
-            if !Self::has_physical_history_on(&transaction, group).await? {
+            if !Self::has_physical_history_on(&self.neutral, &transaction, group).await? {
                 return Err(SocialGraphIndexDlqReceiptError::RouteAdoptionConflict);
             }
             transaction.execute_raw(Statement::from_sql_and_values(
@@ -1973,24 +2085,11 @@ impl SocialGraphIndexDlqReceiptStore {
     /// This method performs no broker I/O. The caller commits the projection,
     /// Outbox ACK and physical completion together on this transaction.
     pub(crate) async fn admit_projection(
+        &self,
         transaction: &DatabaseTransaction,
         identity: &SocialGraphIndexDlqIdentity,
     ) -> Result<Option<SocialGraphIndexDlqReceipt>, SocialGraphIndexDlqReceiptError> {
-        fence_owner_poison_claim(
-            transaction,
-            &identity.consumer_group,
-            &identity.source_stream,
-            &identity.source_topic,
-            identity.source_partition,
-            identity.source_offset,
-        )
-        .await
-        .map_err(|error| match error {
-            ConsumerPoisonReceiptError::IdentityConflict => {
-                SocialGraphIndexDlqReceiptError::IdentityConflict
-            }
-            other => storage_error(other),
-        })?;
+        self.fence_owner_choice_on(transaction, identity).await?;
         if let Some(existing) = Self::find_by_physical_source_on(
             transaction,
             &identity.consumer_group,
@@ -2169,21 +2268,7 @@ impl SocialGraphIndexDlqReceiptStore {
         // Production reservations share Events' physical source fence with the
         // neutral store. SQLite unit fixtures do not install connector tables.
         if backend == DbBackend::Postgres {
-            fence_owner_poison_claim(
-                transaction,
-                &identity.consumer_group,
-                &identity.source_stream,
-                &identity.source_topic,
-                identity.source_partition,
-                identity.source_offset,
-            )
-            .await
-            .map_err(|error| match error {
-                ConsumerPoisonReceiptError::IdentityConflict => {
-                    SocialGraphIndexDlqReceiptError::IdentityConflict
-                }
-                other => storage_error(other),
-            })?;
+            self.fence_owner_choice_on(transaction, identity).await?;
             if projection_completion_row(
                 transaction,
                 &identity.consumer_group,
@@ -2460,12 +2545,12 @@ impl SocialGraphIndexDlqReceiptStore {
 }
 
 #[async_trait::async_trait]
-impl ConsumerPoisonClaimGuard for SocialGraphIndexDlqReceiptStore {
+impl ConsumerPoisonClaimGuard<DatabaseTransaction> for SocialGraphIndexDlqReceiptStore {
     async fn check(
         &self,
         transaction: &DatabaseTransaction,
         identity: &ConsumerPoisonIdentity,
-    ) -> Result<(), ConsumerPoisonReceiptError> {
+    ) -> Result<ConsumerPoisonIdentity, ConsumerPoisonReceiptError> {
         // Use the caller's transaction, never a second connection or a lock
         // acquired after the connector has already reserved its own receipt.
         // A committed physical Index result excludes a new neutral choice.
@@ -2495,7 +2580,7 @@ impl ConsumerPoisonClaimGuard for SocialGraphIndexDlqReceiptStore {
         )
         .await
         {
-            Ok(None) => Ok(()),
+            Ok(None) => Ok(identity.clone()),
             Ok(Some(_)) => Err(ConsumerPoisonReceiptError::IdentityConflict),
             Err(error) if error.is_retryable() => {
                 Err(ConsumerPoisonReceiptError::Storage(error.to_string()))
@@ -2885,7 +2970,15 @@ mod tests {
         )
         .await
         .unwrap();
-        (db.clone(), SocialGraphIndexDlqReceiptStore::new(db))
+        (
+            db.clone(),
+            SocialGraphIndexDlqReceiptStore::new(
+                db,
+                std::sync::Arc::new(
+                    rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction,
+                ),
+            ),
+        )
     }
 
     #[tokio::test]
@@ -3266,7 +3359,10 @@ mod tests {
             Err(SocialGraphIndexDlqReceiptError::ClaimLost)
         ));
         store.mark_published(&identity, publisher_id).await.unwrap();
-        let restarted = SocialGraphIndexDlqReceiptStore::new(db.clone());
+        let restarted = SocialGraphIndexDlqReceiptStore::new(
+            db.clone(),
+            std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
+        );
         assert_eq!(
             restarted.find(&identity).await.unwrap().unwrap().state,
             SocialGraphIndexDlqReceiptState::Published

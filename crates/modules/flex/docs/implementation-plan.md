@@ -197,7 +197,7 @@ remain excluded. No donor is marked conformant solely because Cargo is green.
 | Donor / shared capability | Implemented | Remaining to certify |
 | --- | --- | --- |
 | User / Auth | Historical definition adapter and canonical command DTO; migration-only root. Selected scoped User localized participant; owner merge/readback/clear, ordinary and Flex-admitted commands, GraphQL snapshot. | SQLite and real PostgreSQL selected-scope, readback and rollback scenarios passed; locked production Forum/Flex server check passed. Selected schema-definition authority and Tenant locale as appropriate. Account deactivation retains values; no mounted hard-delete path found. |
-| Product | Product-owned selected value ports; historical definition adapter. | Select one schema authority for native and projected profiles; verify timeouts, freshness and lifecycle; no local reader fallback. |
+| Product | Product-owned selected value ports; historical definition adapter; [selected public schema composition](#selected-product-attached-schema-composition-2027-01-01) for contextual native reads. | Separate seeded versioned projection, freshness, lifecycle and remote acceptance remain open; preserve native transaction authority. |
 | Order | Selected native ordinary/admin storage; historical definition adapter. | Schema authority/fence, selected tenant locale, uniform provider/error and deletion evidence. |
 | Forum Topic | Selected native ordinary/admin/import/detail/batch path; historical definition adapter. | Selected schema authority and race verification; do not redo value cutover. |
 | Taxonomy Category | Generic definitions; selected generic Flex storage and selected Taxonomy native identity/revision ports; same cleanup for Product leaf, Blog module and global Category, including disabled Flex data. Direct generic Category deletion refused. Translation uses selected Taxonomy revision/inventory. | SQLite and real PostgreSQL scoped value, rollback, global/module/leaf delete and tombstone scenarios passed; Product/Blog/Taxonomy/Flex server profile compiled; 31 Category hierarchy and presentation/Media regression tests passed. Specialized Flex Translation operations remain owner-composed; shared definition authority and selected Tenant locale are follow-up. |
@@ -659,3 +659,32 @@ review before merge and must not claim runtime evidence that was not executed.
    documentation with a capability contract change.
 9. Before completion, remove superseded names/paths and verify that no deprecated or parallel
    internal contract remains in the touched scope.
+
+## Selected Product attached-schema composition (2027-01-01)
+
+The CodeGraph callers and impact of `FlexAttachedFieldReadService` exposed two
+separate host construction paths. They now use the same selected
+`FlexAttachedSchemaReadPort` via `select_product_flex_schema` in the host
+field-definition registry bootstrap. Explicit local selection or withdrawal
+is consulted before a shared slot/default; an unselected Product donor is
+refused. The default owner still reads the historical definitions under the
+selected donor registry even when optional Flex administration is not enabled.
+Already-composed runtimes reject a contradictory explicit schema selection
+rather than silently rebuilding or ignoring it.
+
+A public contextual Product detail (including storefront ID/handle/SKU
+resolution) now uses that selected reader with the caller budget, validates
+the exact tenant and donor response, and fails closed on withdrawal or
+provider failure. Hidden storefront products are checked first; the
+existing storefront variant bound remains intact. Native owner-local
+transaction projections still use the actual co-located generation-fenced
+schema, and standalone projected mode still requires seeded versioned state.
+These are distinct supported consistency profiles, not alternate live
+providers. No stored schema, migration SQL or IDs changed. MP-05 requires
+the historical four DDL-only direct root dependencies; they remain in the
+locked FBA table (71 / 48 / 102 / 4).
+
+Verification: scoped test and production compile packet in progress. The
+locked inventory, strict Flex/Product layout, Flex multilingual/standalone
+source verifiers, Product runtime smoke and 31 selected Product/Pricing
+source regressions passed; no live PostgreSQL or remote evidence claimed.

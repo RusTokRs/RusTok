@@ -2,7 +2,7 @@
 
 use std::{env, fs::File, io::Read, process::ExitCode, time::Duration};
 
-use rustok_events_embedded::{OfflineContractDrainObserver, OfflineIggyConfig};
+use rustok_events_module::{OfflineContractDrainObserver, OfflineIggyConfig};
 use rustok_social_graph::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
 use rustok_social_graph::index_dlq_receipt::SocialGraphIndexDlqReceiptStore;
 use sea_orm::{ConnectOptions, Database};
@@ -217,7 +217,10 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
     let db = Database::connect(options)
         .await
         .map_err(|_| format!("Could not connect to PostgreSQL using {DATABASE_URL_ENV}."))?;
-    let store = SocialGraphIndexDlqReceiptStore::new(db.clone());
+    let store = SocialGraphIndexDlqReceiptStore::new(
+        db.clone(),
+        std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
+    );
     let group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
     let result = match command {
         Command::Adopt { route, operator, digest } => store
@@ -276,11 +279,11 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
                 None
             };
             let config = read_iggy_config(config)?;
-            let observer = OfflineContractDrainObserver::connect(&db, config, route).await
+            let observer = OfflineContractDrainObserver::connect(&db, config, route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await
                 .map_err(|_| "Could not admit the existing broker and persisted Events profile.".to_owned())?;
             // Close the predecessor observer even if target admission fails.
             let target_observer = match target_spec {
-                Some((config, target_route)) => match OfflineContractDrainObserver::connect(&db, config, &target_route).await {
+                Some((config, target_route)) => match OfflineContractDrainObserver::connect(&db, config, &target_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await {
                     Ok(target) => Some(target),
                     Err(_) => {
                         observer.shutdown().await.map_err(|_| "Could not close predecessor observer.")?;

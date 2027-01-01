@@ -2,14 +2,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use rustok_api::{PortActor, PortContext, PortError};
 use rustok_iggy::config::{IggyConfig, IggyMode};
-use rustok_iggy_connector::settings_store::{
-    ConnectorSettingsUpdate, ExternalConnectorSettings, StoredConnectorSettings,
-    read_connector_settings, save_validated_connector_settings,
-};
-use rustok_iggy_connector::{
-    ConnectorConfig, ExternalConnector, IggyConnector, IggyConnectorConfigurationSnapshot,
-    IggyConnectorSettingsInput,
+use rustok_iggy_connector_ports::{
+    ConnectorSettingsUpdate, ConnectorSettingsWriteRequest, ExternalConnectorSettings,
+    IggyConnectorConfigurationSnapshot, IggyConnectorSettingsInput, IggyConnectorSettingsPort,
+    SharedIggyConnectorSettingsPort, StoredConnectorSettings,
 };
 use rustok_secrets::{
     EnvResolver, MountedFileResolver, SecretAccessPolicy, SecretRef, SecretResolverRegistry,
@@ -26,11 +24,11 @@ pub struct IggyConnectorSettingsContext<'a> {
     pub selection: EventModuleSelection,
     pub active_runtime: Option<Arc<EventRuntime>>,
     pub secrets: Option<SecretResolverRegistry>,
+    pub settings_provider: Option<SharedIggyConnectorSettingsPort<IggyConfig>>,
 }
 const ENV_RESOLVER: &str = "env";
 const MOUNTED_FILE_RESOLVER: &str = "mounted_file";
 const SECRET_MOUNT_ROOT_ENV: &str = "RUSTOK_IGGY_SECRET_MOUNT_ROOT";
-const CONNECTION_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum IggyConnectorSettingsError {
@@ -38,8 +36,8 @@ pub enum IggyConnectorSettingsError {
     InvalidMode,
     #[error("{0}")]
     InvalidConfiguration(String),
-    #[error("Iggy connector settings database error: {0}")]
-    Database(#[from] sea_orm::DbErr),
+    #[error("Iggy connector settings owner error: {0}")]
+    Owner(#[from] PortError),
 }
 
 pub struct IggyConnectorSettingsService;
@@ -69,7 +67,8 @@ impl IggyConnectorSettingsService {
                 restart_required: false,
             });
         }
-        let stored = read_connector_settings(ctx.db).await?;
+        let provider = require_provider(ctx)?;
+        let stored = read_selected(provider.as_ref()).await?;
         let runtime = &ctx.active_runtime;
         let active_mode = runtime
             .as_ref()
@@ -78,7 +77,7 @@ impl IggyConnectorSettingsService {
             Some(settings) => parse_mode(&settings.mode)?,
             None => ctx.deployment.mode.clone(),
         };
-        let bundled_supported = rustok_iggy_connector::bundled_runtime_supported();
+        let bundled_supported = provider.bundled_supported();
         let bundled_available =
             bundled_supported && executable_exists(&ctx.deployment.bundled.executable);
         let (addresses, username, resolver, key, tls_enabled, tls_domain) =
@@ -123,6 +122,7 @@ impl IggyConnectorSettingsService {
         actor_tenant_id: Uuid,
     ) -> Result<(), IggyConnectorSettingsError> {
         require_installed(ctx)?;
+        let provider = require_provider(ctx)?;
         let mode = parse_mode(&input.mode)?;
         let update = if mode == IggyMode::External {
             let addresses = normalize_addresses(input.external_addresses)?;
@@ -138,17 +138,6 @@ impl IggyConnectorSettingsService {
                 input.tls_enabled,
                 tls_domain.as_deref(),
             )?;
-            let password = resolve_password(ctx, actor_tenant_id, &resolver, &key).await?;
-            let mut config = (*ctx.deployment).clone();
-            config.mode = IggyMode::External;
-            config.external.addresses.clone_from(&addresses);
-            config.external.protocol = "tcp".to_string();
-            config.external.username = username.clone();
-            config.external.password = password;
-            config.external.tls_enabled = input.tls_enabled;
-            config.external.tls_domain = tls_domain.clone();
-            validate_external_connection(&config)?;
-            check_external_connection(&config).await?;
             ConnectorSettingsUpdate::External(ExternalConnectorSettings {
                 addresses,
                 username,
@@ -159,10 +148,51 @@ impl IggyConnectorSettingsService {
                 tls_domain,
             })
         } else {
-            validate_bundled(ctx.deployment)?;
             ConnectorSettingsUpdate::Bundled
         };
-        save_validated_connector_settings(ctx.db, update, actor_id).await?;
+        let request = ConnectorSettingsWriteRequest {
+            actor_id,
+            actor_tenant_id,
+            update,
+        };
+        let context = PortContext::new(
+            actor_tenant_id.to_string(),
+            PortActor::user(actor_id.to_string()),
+            "und",
+            Uuid::new_v4().to_string(),
+        )
+        .with_idempotency_key(Uuid::new_v4().to_string())
+        .with_deadline(Duration::from_secs(30));
+        // Authenticate the exact scope before touching a secret or probe.
+        request.validate(&context)?;
+        match &request.update {
+            ConnectorSettingsUpdate::External(external) => {
+                let password = resolve_password(
+                    ctx,
+                    external.secret_tenant_id,
+                    &external.password_resolver,
+                    &external.password_key,
+                )
+                .await?;
+                let mut config = (*ctx.deployment).clone();
+                config.mode = IggyMode::External;
+                config.external.addresses.clone_from(&external.addresses);
+                config.external.protocol = "tcp".to_string();
+                config.external.username.clone_from(&external.username);
+                config.external.password = password;
+                config.external.tls_enabled = external.tls_enabled;
+                config.external.tls_domain.clone_from(&external.tls_domain);
+                validate_external_connection(provider.as_ref(), &config)?;
+                provider.probe_external(&config).await.map_err(|error| {
+                    IggyConnectorSettingsError::InvalidConfiguration(error.message)
+                })?;
+            }
+            ConnectorSettingsUpdate::Bundled => {
+                validate_bundled(provider.as_ref(), ctx.deployment)?
+            }
+        }
+        let projection = provider.save(context, request.clone()).await?;
+        projection.validate(&request)?;
         Ok(())
     }
 
@@ -170,7 +200,8 @@ impl IggyConnectorSettingsService {
         ctx: &IggyConnectorSettingsContext<'_>,
     ) -> Result<IggyConfig, IggyConnectorSettingsError> {
         require_installed(ctx)?;
-        let stored = read_connector_settings(ctx.db).await?;
+        let provider = require_provider(ctx)?;
+        let stored = read_selected(provider.as_ref()).await?;
         resolve_config(ctx, stored.as_ref()).await
     }
 
@@ -178,7 +209,11 @@ impl IggyConnectorSettingsService {
         if let Err(error) = require_installed(ctx) {
             return Some(error.to_string());
         }
-        let stored = match read_connector_settings(ctx.db).await {
+        let provider = match require_provider(ctx) {
+            Ok(provider) => provider,
+            Err(error) => return Some(error.to_string()),
+        };
+        let stored = match read_selected(provider.as_ref()).await {
             Ok(stored) => stored,
             Err(error) => return Some(format!("cannot read connector settings: {error}")),
         };
@@ -197,13 +232,38 @@ fn require_installed(
         .map_err(|error| IggyConnectorSettingsError::InvalidConfiguration(error.to_string()))
 }
 
+fn require_provider(
+    ctx: &IggyConnectorSettingsContext<'_>,
+) -> Result<SharedIggyConnectorSettingsPort<IggyConfig>, IggyConnectorSettingsError> {
+    ctx.settings_provider.clone().ok_or_else(|| {
+        PortError::unavailable(
+            "iggy.settings_provider_unavailable",
+            "selected Iggy connector settings owner unavailable",
+        )
+        .into()
+    })
+}
+
+async fn read_selected(
+    provider: &dyn IggyConnectorSettingsPort<Config = IggyConfig>,
+) -> Result<Option<StoredConnectorSettings>, IggyConnectorSettingsError> {
+    let context = PortContext::new(
+        "platform",
+        PortActor::service("rustok-events.connector-settings"),
+        "und",
+        Uuid::new_v4().to_string(),
+    )
+    .with_deadline(Duration::from_secs(30));
+    Ok(provider.read(context).await?.into_selected()?)
+}
+
 async fn resolve_config(
     ctx: &IggyConnectorSettingsContext<'_>,
     stored: Option<&StoredConnectorSettings>,
 ) -> Result<IggyConfig, IggyConnectorSettingsError> {
     match stored {
         Some(settings) => resolved_stored_config(ctx, settings).await,
-        None => resolved_deployment_config(ctx.deployment),
+        None => resolved_deployment_config(require_provider(ctx)?.as_ref(), ctx.deployment),
     }
 }
 
@@ -211,10 +271,11 @@ async fn resolved_stored_config(
     ctx: &IggyConnectorSettingsContext<'_>,
     stored: &StoredConnectorSettings,
 ) -> Result<IggyConfig, IggyConnectorSettingsError> {
+    let provider = require_provider(ctx)?;
     let mut config = (*ctx.deployment).clone();
     config.mode = parse_mode(&stored.mode)?;
     match config.mode {
-        IggyMode::Bundled => validate_bundled(&config)?,
+        IggyMode::Bundled => validate_bundled(provider.as_ref(), &config)?,
         IggyMode::External => {
             let addresses = addresses_from_model(stored)?;
             let resolver = stored.password_resolver.as_deref().unwrap_or_default();
@@ -239,18 +300,19 @@ async fn resolved_stored_config(
             config.external.password = password;
             config.external.tls_enabled = stored.tls_enabled;
             config.external.tls_domain = stored.tls_domain.clone();
-            validate_external_connection(&config)?;
+            validate_external_connection(provider.as_ref(), &config)?;
         }
     }
     Ok(config)
 }
 
 fn resolved_deployment_config(
+    provider: &dyn IggyConnectorSettingsPort<Config = IggyConfig>,
     config: &IggyConfig,
 ) -> Result<IggyConfig, IggyConnectorSettingsError> {
     let mut config = config.clone();
     match config.mode {
-        IggyMode::Bundled => validate_bundled(&config)?,
+        IggyMode::Bundled => validate_bundled(provider, &config)?,
         IggyMode::External => {
             config.external.addresses = normalize_addresses(config.external.addresses)?;
             validate_external_fields(
@@ -261,47 +323,26 @@ fn resolved_deployment_config(
                 config.external.tls_enabled,
                 config.external.tls_domain.as_deref(),
             )?;
-            validate_external_connection(&config)?;
+            validate_external_connection(provider, &config)?;
         }
     }
     Ok(config)
 }
 
-fn validate_external_connection(config: &IggyConfig) -> Result<(), IggyConnectorSettingsError> {
-    if config.external.password.is_empty() {
-        return Err(IggyConnectorSettingsError::InvalidConfiguration(
-            "external password is not configured".to_string(),
-        ));
-    }
-    rustok_iggy_connector::ConnectorConfig::from(config)
-        .external
-        .validate_connection_settings()
-        .map_err(|error| IggyConnectorSettingsError::InvalidConfiguration(error.to_string()))
+fn validate_external_connection(
+    provider: &dyn IggyConnectorSettingsPort<Config = IggyConfig>,
+    config: &IggyConfig,
+) -> Result<(), IggyConnectorSettingsError> {
+    provider
+        .validate_external(config)
+        .map_err(|error| IggyConnectorSettingsError::InvalidConfiguration(error.message))
 }
 
-async fn check_external_connection(config: &IggyConfig) -> Result<(), IggyConnectorSettingsError> {
-    // The configuration form checks SDK authentication without creating broker topology.
-    let connector = ExternalConnector::new();
-    let config = ConnectorConfig::from(config);
-    let result = tokio::time::timeout(CONNECTION_CHECK_TIMEOUT, connector.connect(&config)).await;
-    let cleanup = tokio::time::timeout(CONNECTION_CHECK_TIMEOUT, connector.shutdown()).await;
-    match result {
-        Ok(Ok(())) if matches!(cleanup, Ok(Ok(()))) => Ok(()),
-        Ok(Ok(())) => Err(IggyConnectorSettingsError::InvalidConfiguration(
-            "External Iggy connection check could not close the probe connection.".to_string(),
-        )),
-        Ok(Err(_)) => Err(IggyConnectorSettingsError::InvalidConfiguration(
-            "Unable to connect to external Iggy. Check the addresses, credentials and TLS settings."
-                .to_string(),
-        )),
-        Err(_) => Err(IggyConnectorSettingsError::InvalidConfiguration(
-            "External Iggy connection check timed out.".to_string(),
-        )),
-    }
-}
-
-fn validate_bundled(config: &IggyConfig) -> Result<(), IggyConnectorSettingsError> {
-    if !rustok_iggy_connector::bundled_runtime_supported() {
+fn validate_bundled(
+    provider: &dyn IggyConnectorSettingsPort<Config = IggyConfig>,
+    config: &IggyConfig,
+) -> Result<(), IggyConnectorSettingsError> {
+    if !provider.bundled_supported() {
         return Err(IggyConnectorSettingsError::InvalidConfiguration(
             "bundled Iggy is unavailable in this build or operating system; select external mode"
                 .to_string(),
@@ -554,6 +595,130 @@ fn normalize_optional(value: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn selected(db: &DatabaseConnection) -> SharedIggyConnectorSettingsPort<IggyConfig> {
+        Arc::new(rustok_iggy::config::IggySettingsAdapter::new(Arc::new(
+            rustok_iggy_connector::settings_store::NativeIggyConnectorSettings::new(db.clone()),
+        )))
+    }
+
+    struct ForeignSettings;
+    #[async_trait::async_trait]
+    impl IggyConnectorSettingsPort for ForeignSettings {
+        type Config = IggyConfig;
+        async fn read(
+            &self,
+            _: PortContext,
+        ) -> Result<rustok_iggy_connector_ports::ConnectorSettingsReadProjection, PortError>
+        {
+            Ok(
+                rustok_iggy_connector_ports::ConnectorSettingsReadProjection {
+                    singleton_id: 2,
+                    stored: None,
+                },
+            )
+        }
+        async fn save(
+            &self,
+            _: PortContext,
+            request: ConnectorSettingsWriteRequest,
+        ) -> Result<rustok_iggy_connector_ports::ConnectorSettingsWriteProjection, PortError>
+        {
+            Ok(
+                rustok_iggy_connector_ports::ConnectorSettingsWriteProjection {
+                    singleton_id: rustok_iggy_connector_ports::CONNECTOR_SETTINGS_SINGLETON_ID,
+                    request,
+                    before: None,
+                    stored: StoredConnectorSettings {
+                        mode: "bundled".into(),
+                        external_addresses: serde_json::json!([]),
+                        external_username: String::new(),
+                        password_resolver: None,
+                        password_key: None,
+                        secret_tenant_id: None,
+                        tls_enabled: false,
+                        tls_domain: None,
+                        updated_by: Some(Uuid::new_v4()),
+                    },
+                },
+            )
+        }
+        fn bundled_supported(&self) -> bool {
+            true
+        }
+        fn validate_external(&self, _: &IggyConfig) -> Result<(), PortError> {
+            panic!("must not validate external")
+        }
+        async fn probe_external(&self, _: &IggyConfig) -> Result<(), PortError> {
+            panic!("must not probe external")
+        }
+    }
+
+    #[tokio::test]
+    async fn installed_connector_withdrawal_and_foreign_singleton_never_fall_back() {
+        let db = DatabaseConnection::default();
+        let config = IggyConfig::default();
+        for provider in [
+            None,
+            Some(Arc::new(ForeignSettings) as SharedIggyConnectorSettingsPort<IggyConfig>),
+        ] {
+            let expected = if provider.is_none() {
+                "iggy.settings_provider_unavailable"
+            } else {
+                "iggy.settings_scope_mismatch"
+            };
+            let ctx = IggyConnectorSettingsContext {
+                db: &db,
+                deployment: &config,
+                selection: EventModuleSelection::from_slugs(["iggy_connector"]),
+                active_runtime: None,
+                secrets: None,
+                settings_provider: provider,
+            };
+            for error in [
+                IggyConnectorSettingsService::configuration(&ctx)
+                    .await
+                    .unwrap_err(),
+                IggyConnectorSettingsService::resolved_config(&ctx)
+                    .await
+                    .unwrap_err(),
+            ] {
+                assert!(
+                    matches!(error, IggyConnectorSettingsError::Owner(error) if error.code == expected)
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn foreign_bundled_write_readback_is_refused() {
+        let db = DatabaseConnection::default();
+        let mut config = IggyConfig::default();
+        config.bundled.executable = "/bin/sh".into();
+        let ctx = IggyConnectorSettingsContext {
+            db: &db,
+            deployment: &config,
+            selection: EventModuleSelection::from_slugs(["iggy_connector"]),
+            active_runtime: None,
+            secrets: None,
+            settings_provider: Some(Arc::new(ForeignSettings)),
+        };
+        let input = IggyConnectorSettingsInput {
+            mode: "bundled".into(),
+            external_addresses: vec![],
+            external_username: String::new(),
+            password_resolver: String::new(),
+            password_key: String::new(),
+            tls_enabled: false,
+            tls_domain: None,
+        };
+        let error = IggyConnectorSettingsService::save(&ctx, input, Uuid::new_v4(), Uuid::new_v4())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, IggyConnectorSettingsError::Owner(error) if error.code == "iggy.settings_write_mismatch")
+        );
+    }
 
     #[tokio::test]
     async fn uninstalled_connector_is_inactive_and_rejects_probe_and_secret_access() {
@@ -568,6 +733,7 @@ mod tests {
             selection: EventModuleSelection::default(),
             active_runtime: None,
             secrets: None,
+            settings_provider: None,
         };
         let snapshot = IggyConnectorSettingsService::configuration(&ctx)
             .await
@@ -628,12 +794,14 @@ mod tests {
             selection: EventModuleSelection::from_slugs(["iggy_connector"]),
             active_runtime: None,
             secrets: None,
+            settings_provider: Some(selected(&db)),
         };
         let owner = Uuid::new_v4();
         let actor = Uuid::new_v4();
-        save_validated_connector_settings(
-            &db,
-            ConnectorSettingsUpdate::External(ExternalConnectorSettings {
+        let request = ConnectorSettingsWriteRequest {
+            actor_id: actor,
+            actor_tenant_id: owner,
+            update: ConnectorSettingsUpdate::External(ExternalConnectorSettings {
                 addresses: vec!["broker.example:8090".into()],
                 username: "operator".into(),
                 password_resolver: "env".into(),
@@ -642,10 +810,16 @@ mod tests {
                 tls_enabled: true,
                 tls_domain: Some("broker.example".into()),
             }),
-            actor,
+        };
+        let context = PortContext::new(
+            owner.to_string(),
+            PortActor::user(actor.to_string()),
+            "und",
+            "fixture",
         )
-        .await
-        .unwrap();
+        .with_idempotency_key("fixture")
+        .with_deadline(Duration::from_secs(5));
+        selected(&db).save(context, request).await.unwrap();
 
         IggyConnectorSettingsService::save(
             &ctx,
@@ -664,7 +838,10 @@ mod tests {
         .await
         .unwrap();
 
-        let current = read_connector_settings(ctx.db).await.unwrap().unwrap();
+        let current = read_selected(ctx.settings_provider.as_ref().unwrap().as_ref())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(current.mode, "bundled");
         assert_eq!(current.updated_by, Some(actor));
         assert_eq!(current.secret_tenant_id, Some(owner));
@@ -674,6 +851,35 @@ mod tests {
             serde_json::json!(["broker.example:8090"])
         );
         assert!(current.tls_enabled);
+        use sea_orm::ConnectionTrait;
+        db.execute_unprepared("CREATE TRIGGER refuse_iggy_settings_update BEFORE UPDATE ON iggy_connector_settings BEGIN SELECT RAISE(IGNORE); END")
+            .await.unwrap();
+        let next_actor = Uuid::new_v4();
+        let error = IggyConnectorSettingsService::save(
+            &ctx,
+            IggyConnectorSettingsInput {
+                mode: "bundled".into(),
+                external_addresses: vec![],
+                external_username: String::new(),
+                password_resolver: String::new(),
+                password_key: String::new(),
+                tls_enabled: false,
+                tls_domain: None,
+            },
+            next_actor,
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(error, IggyConnectorSettingsError::Owner(error) if error.code == "iggy.settings_write_mismatch")
+        );
+        assert_eq!(
+            read_selected(ctx.settings_provider.as_ref().unwrap().as_ref())
+                .await
+                .unwrap(),
+            Some(current)
+        );
     }
 
     #[test]
@@ -709,7 +915,9 @@ mod tests {
             "z.example:8090".to_string(),
             " ".to_string(),
         ];
-        let resolved = resolved_deployment_config(&config).expect("valid deployment");
+        let resolved =
+            resolved_deployment_config(selected(&DatabaseConnection::default()).as_ref(), &config)
+                .expect("valid deployment");
         assert_eq!(
             resolved.external.addresses,
             vec!["z.example:8090", "a.example:8090"]
@@ -724,19 +932,30 @@ mod tests {
             ..IggyConfig::default()
         };
         config.external.protocol = "http".to_string();
-        assert!(resolved_deployment_config(&config).is_err());
+        assert!(
+            resolved_deployment_config(selected(&DatabaseConnection::default()).as_ref(), &config)
+                .is_err()
+        );
 
         config.external.protocol = "tcp".to_string();
         config.external.password = "secret@delimiter".to_string();
-        let error = resolved_deployment_config(&config).expect_err("invalid password");
+        let error =
+            resolved_deployment_config(selected(&DatabaseConnection::default()).as_ref(), &config)
+                .expect_err("invalid password");
         assert!(!error.to_string().contains("secret@delimiter"));
 
         config.external.password.clear();
-        assert!(resolved_deployment_config(&config).is_err());
+        assert!(
+            resolved_deployment_config(selected(&DatabaseConnection::default()).as_ref(), &config)
+                .is_err()
+        );
 
         config.external.password = "valid".to_string();
         config.external.tls_domain = Some("invalid&domain".to_string());
-        assert!(resolved_deployment_config(&config).is_err());
+        assert!(
+            resolved_deployment_config(selected(&DatabaseConnection::default()).as_ref(), &config)
+                .is_err()
+        );
     }
 
     #[test]

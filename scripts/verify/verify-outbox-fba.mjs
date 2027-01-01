@@ -20,6 +20,22 @@ const pkg = json('package.json');
 const lib = read('crates/modules/rustok-outbox/src/lib.rs');
 const ports = read(registry.in_process_provider_impl.declaration_source);
 const implementation = read(registry.in_process_provider_impl.source);
+const historicalContract = read('crates/modules/rustok-outbox/ports/src/historical_route.rs');
+const historicalNative = read('crates/modules/rustok-outbox/src/historical_route.rs');
+const historicalWorker = read('crates/modules/rustok-events-module/src/iggy_module_delivery_worker.rs');
+const historicalPreparation = read('crates/modules/rustok-events-module/src/runtime_preparation.rs');
+for (const marker of ['pub trait OutboxHistoricalFactory', 'pub trait OutboxHistoricalRoutePort', 'pub trait OutboxHistoricalCursorPort', 'server-iggy-fanout:', 'server-iggy-broker:']) {
+  if (!historicalContract.includes(marker)) fail('historical route contract missing ' + marker);
+}
+for (const marker of ['OutboxRelay::new_broker_only(db.clone(), target.clone())', 'IggyCutover::new(&self.db, &self.identity.source, &self.target, group)', 'IggyModuleDelivery::open_with_delivery(']) {
+  if (!historicalNative.includes(marker)) fail('historical owner missing ' + marker);
+}
+for (const marker of ['selected.scope != scope', 'selected.cursor.shutdown().await', 'delivery.open(&scope).await']) {
+  if (!historicalWorker.includes(marker)) fail('selected historical cursor missing ' + marker);
+}
+for (const marker of ['historical_factory.historical_route(', 'selected.validate(&identity, &request.relay_admission.policy)?;', 'compensate(configuration(error), crate::close_iggy_transport(&broker))']) {
+  if (!historicalPreparation.includes(marker)) fail('selected historical preparation missing ' + marker);
+}
 const relayAdmission = read('crates/modules/rustok-outbox/ports/src/relay_admission.rs');
 const runtimeFactory = read('crates/modules/rustok-outbox/ports/src/runtime_factory.rs');
 const drainStorage = read('crates/libs/rustok-outbox-storage/src/drain.rs');
@@ -33,6 +49,7 @@ if (!relayAdmission.includes('pub trait OutboxRelayAdmissionPort') || !relayAdmi
 if (!implementation.includes('impl rustok_outbox_ports::OutboxRelayAdmissionPort for OutboxRelayAdmission') || !implementation.includes('policy.verify_execution_admission_in_tx(txn)')) fail('relay admission owner implementation missing');
 if (!/request\s*\.relay_admission\s*\.admit_in_tx\(&txn, &relay_admission_context\(\)\)/.test(preparation) || !preparation.includes('txn.rollback().await') || !preparation.includes('txn.commit().await')) fail('startup owns selected transaction and settlement');
 if (!profileControl.includes('.admit_in_tx(&txn, &crate::runtime_preparation::relay_admission_context())') || !eventRuntime.includes('.admit_in_tx(txn, &crate::runtime_preparation::relay_admission_context())')) fail('profile and offline retirement must borrow the selected admission');
+if (!hostFactory.includes('historical_factory: Some(Arc::new(rustok_outbox::NativeOutboxHistoricalFactory))')) fail('host must select actual historical owner');
 if (!hostFactory.includes('outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory))')) fail('host must select the actual Outbox runtime factory');
 if (!implementation.includes('impl rustok_outbox_ports::OutboxRuntimeFactory for NativeOutboxRuntimeFactory')) fail('native factory missing');
 if (!hostFactory.includes('Some(Arc::new(rustok_outbox::OutboxRelayAdmission))')) fail('host must select the actual native admission owner');

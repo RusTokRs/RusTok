@@ -22,6 +22,7 @@ rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-events-embedded = { workspace = true, optional = true, features = ["iggy-consumer", "profile-read"] }
 rustok-index-ports = { workspace = true, optional = true }
+rustok-iggy-connector-ports = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
@@ -52,7 +53,7 @@ server = [
 ]
 graphql = ["server", "dep:async-graphql", "rustok-api/server"]
 index = ["server", "dep:rustok-index-ports"]
-index-consumer = ["index", "dep:rustok-events-embedded", "dep:rustok-outbox-storage"]
+index-consumer = ["index", "dep:rustok-events-embedded", "dep:rustok-outbox-storage", "dep:rustok-iggy-connector-ports"]
 
 [dev-dependencies]
 # Index native implementation is used only by selected-host contract fixtures.
@@ -64,10 +65,6 @@ rustok-iggy.workspace = true
 rustok-iggy-connector = { workspace = true, features = ["migrations"] }
 rustok-outbox.workspace = true
 
-[[bin]]
-name = "rustok-social-graph-source-route"
-path = "src/bin/source_route.rs"
-required-features = ["index-consumer"]
 
 [lints]
 workspace = true

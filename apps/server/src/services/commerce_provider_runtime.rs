@@ -1428,15 +1428,50 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(feature = "mod-product")]
     let host = {
+        use super::field_definition_registry_bootstrap::{
+            SelectedProductFlexSchema, select_product_flex_schema,
+        };
+        let local_flex_schema = host
+            .shared_get::<Option<SelectedProductFlexSchema>>()
+            .or_else(|| host.shared_get::<SelectedProductFlexSchema>().map(Some));
         let runtime = match existing_product_catalog {
-            Some(runtime) => Some(runtime),
+            Some(runtime) => {
+                let selection = local_flex_schema.or_else(|| {
+                    // A full explicit host runtime has its own composition.
+                    // For the cached server runtime, check its authoritative slot.
+                    if host
+                        .shared_get::<rustok_product::ProductCatalogReadRuntime>()
+                        .is_some()
+                    {
+                        None
+                    } else {
+                        server
+                            .shared_get::<Option<SelectedProductFlexSchema>>()
+                            .or_else(|| server.shared_get::<SelectedProductFlexSchema>().map(Some))
+                    }
+                });
+                if selection
+                    .as_ref()
+                    .is_some_and(|selected| !runtime.matches_selected_flex_schema(selected))
+                {
+                    return Err(crate::error::Error::Message(
+                        "Product runtime conflicts with selected Flex schema authority".into(),
+                    ));
+                }
+                Some(runtime)
+            }
             None => match server.shared_get::<rustok_core::events::TransactionalEventBus>() {
                 None => None,
                 Some(event_bus) => {
-                    let field_definitions = match server.shared_get::<rustok_core::ModuleRegistry>() {
-                            Some(registry) => super::field_definition_registry_bootstrap::build_selected_field_def_registry(&event_bus, &registry)?,
-                            None => super::field_definition_registry_bootstrap::build_field_def_registry(&event_bus)?,
-                        };
+                    let registry = host
+                        .shared_get::<rustok_core::ModuleRegistry>()
+                        .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>());
+                    let flex_schema = select_product_flex_schema(
+                        server,
+                        &event_bus,
+                        registry.as_ref(),
+                        local_flex_schema,
+                    )?;
                     let runtime =
                         rustok_product::ProductCatalogReadRuntime::in_process_with_flex_schema(
                             server.db_clone(),
@@ -1444,10 +1479,7 @@ pub fn attach_commerce_provider_registries(
                             product_pricing.clone(),
                             product_inventory.clone(),
                             product_taxonomy.clone(),
-                            Some(Arc::new(flex::FlexAttachedFieldReadService::new(
-                                server.db_clone(),
-                                field_definitions,
-                            ))),
+                            flex_schema,
                         );
                     Some(match product_transaction_reference.clone() {
                         Some(reference) => {

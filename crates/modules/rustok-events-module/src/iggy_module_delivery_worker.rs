@@ -14,7 +14,10 @@ use rustok_iggy::postgres_journal::{
 };
 use rustok_iggy::producer::event_topic;
 #[cfg(feature = "profile-control")]
-use rustok_outbox::{IggyBrokerDelivery, IggyCutover, IggyModuleDelivery};
+use rustok_outbox_ports::{
+    BoxedHistoricalCursor, HistoricalRouteIdentity, HistoricalTopicScope,
+    OutboxHistoricalCursorPort, SharedHistoricalRoute, validate_historical_group,
+};
 use sea_orm::DatabaseConnection;
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
@@ -32,8 +35,8 @@ type DeliveryDecorator = dyn Fn(Arc<dyn EventTransport>) -> Arc<dyn EventTranspo
 pub enum IggyModuleDeliveryRoute {
     #[cfg(feature = "profile-control")]
     Outbox {
-        target: Arc<IggyBrokerDelivery>,
-        legacy_route: String,
+        identity: HistoricalRouteIdentity,
+        delivery: SharedHistoricalRoute<watch::Receiver<bool>>,
     },
     Journal {
         broker: Arc<IggyTransport>,
@@ -43,7 +46,7 @@ pub enum IggyModuleDeliveryRoute {
 
 enum TopicDelivery {
     #[cfg(feature = "profile-control")]
-    Outbox(IggyModuleDelivery),
+    Outbox(BoxedHistoricalCursor<watch::Receiver<bool>>),
     Journal(IggyModuleConsumer),
 }
 
@@ -51,7 +54,7 @@ impl TopicDelivery {
     async fn shutdown(&self) -> rustok_core::Result<()> {
         match self {
             #[cfg(feature = "profile-control")]
-            Self::Outbox(delivery) => delivery.shutdown().await,
+            Self::Outbox(delivery) => delivery.shutdown().await.map_err(historical_error),
             Self::Journal(delivery) => delivery.shutdown().await,
         }
     }
@@ -228,8 +231,10 @@ impl IggyModuleDeliveryConfig {
     async fn group(&self) -> rustok_core::Result<Arc<str>> {
         match &self.route {
             #[cfg(feature = "profile-control")]
-            IggyModuleDeliveryRoute::Outbox { target, .. } => {
-                Ok(IggyCutover::module_group(&self.db, target).await?.into())
+            IggyModuleDeliveryRoute::Outbox { delivery, .. } => {
+                let group = delivery.group().await.map_err(historical_error)?;
+                validate_historical_group(&group).map_err(historical_error)?;
+                Ok(group.into())
             }
             IggyModuleDeliveryRoute::Journal { group, .. } => Ok(group.clone()),
         }
@@ -238,13 +243,9 @@ impl IggyModuleDeliveryConfig {
     async fn initialize_route(&self, group: &str) -> rustok_core::Result<()> {
         match &self.route {
             #[cfg(feature = "profile-control")]
-            IggyModuleDeliveryRoute::Outbox {
-                target,
-                legacy_route,
-            } => {
-                IggyCutover::new(&self.db, legacy_route, target, group)?
-                    .ensure_initialized()
-                    .await?;
+            IggyModuleDeliveryRoute::Outbox { delivery, .. } => {
+                validate_historical_group(group).map_err(historical_error)?;
+                delivery.initialize(group).await.map_err(historical_error)?;
             }
             IggyModuleDeliveryRoute::Journal { .. } => {
                 // Journal admission is owned by the publisher.
@@ -264,18 +265,26 @@ impl IggyModuleDeliveryConfig {
         let _ = event_types;
         match &self.route {
             #[cfg(feature = "profile-control")]
-            IggyModuleDeliveryRoute::Outbox { target, .. } => Ok(TopicDelivery::Outbox(
-                IggyModuleDelivery::open_with_delivery(
-                    self.db.clone(),
-                    target,
-                    topic,
-                    group,
-                    event_types,
-                    self.listeners.clone(),
-                    |target| (self.decorate)(target),
-                )
-                .await?,
-            )),
+            IggyModuleDeliveryRoute::Outbox { identity, delivery } => {
+                let scope = HistoricalTopicScope {
+                    route: identity.clone(),
+                    group: group.into(),
+                    topic: topic.into(),
+                    event_types: event_types.to_vec(),
+                };
+                scope.validate().map_err(historical_error)?;
+                let selected = delivery.open(&scope).await.map_err(historical_error)?;
+                if selected.scope != scope {
+                    // Opening joined a broker cursor; never discard it on mismatched proof.
+                    let cleanup = selected.cursor.shutdown().await;
+                    let message = "Outbox historical cursor returned a different group, topic, route or event inventory";
+                    return Err(Error::External(match cleanup {
+                        Ok(()) => message.into(),
+                        Err(error) => format!("{message}; cursor cleanup failed: {error}"),
+                    }));
+                }
+                Ok(TopicDelivery::Outbox(selected.cursor))
+            }
             IggyModuleDeliveryRoute::Journal { broker, .. } => Ok(TopicDelivery::Journal(
                 IggyModuleConsumer::open(
                     self.db.clone(),
@@ -301,6 +310,9 @@ impl IggyModuleDeliveryConfig {
             .ensure_local_listeners_running()
             .map_err(start_error)?;
         let group = self.group().await.map_err(start_error)?;
+        if !may_admit_next_worker_operation(&stop) {
+            return Err(start_error("server shutdown requested"));
+        }
         self.initialize_route(&group).await.map_err(start_error)?;
 
         let mut topics = BTreeMap::<_, Vec<_>>::new();
@@ -386,6 +398,11 @@ async fn observe_topic_tasks(mut tasks: JoinSet<rustok_core::Result<()>>, failed
     }
 }
 
+#[cfg(feature = "profile-control")]
+fn historical_error(error: rustok_api::PortError) -> Error {
+    Error::External(error.to_string())
+}
+
 fn start_error(error: impl std::fmt::Display) -> Error {
     Error::External(format!("Iggy module delivery startup failed: {error}"))
 }
@@ -443,7 +460,7 @@ async fn run_topic(
         let result = match &mut delivery {
             #[cfg(feature = "profile-control")]
             TopicDelivery::Outbox(delivery) => {
-                consume_outbox_topic(delivery, &ready, &mut stop).await
+                consume_outbox_topic(delivery.as_mut(), &ready, &mut stop).await
             }
             TopicDelivery::Journal(delivery) => {
                 ready.store(true, Ordering::Release);
@@ -530,20 +547,23 @@ async fn reopen_topic(
 
 #[cfg(feature = "profile-control")]
 async fn consume_outbox_topic(
-    delivery: &mut IggyModuleDelivery,
+    delivery: &mut dyn OutboxHistoricalCursorPort<Stop = watch::Receiver<bool>>,
     ready: &AtomicBool,
     stop: &mut watch::Receiver<bool>,
 ) -> rustok_core::Result<()> {
     let mut reconcile = tokio::time::Instant::now() + RECONCILE_INTERVAL;
     while may_admit_next_worker_operation(stop) {
         if tokio::time::Instant::now() >= reconcile {
-            delivery.reconcile().await?;
+            delivery.reconcile().await.map_err(historical_error)?;
             reconcile = tokio::time::Instant::now() + RECONCILE_INTERVAL;
         }
         if !may_admit_next_worker_operation(stop) {
             break;
         }
-        let processed = delivery.poll_next_until_stop(POLL_TIMEOUT, stop).await?;
+        let processed = delivery
+            .poll_next_until_stop(POLL_TIMEOUT, stop)
+            .await
+            .map_err(historical_error)?;
         ready.store(true, Ordering::Release);
         if !processed && wait_for_worker_retry_or_stop(Duration::from_millis(100), stop).await {
             break;
@@ -555,6 +575,114 @@ async fn consume_outbox_topic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "profile-control")]
+    struct TestHistoricalRoute {
+        substitute: bool,
+        fail_close: bool,
+        closed: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[cfg(feature = "profile-control")]
+    struct TestHistoricalCursor {
+        fail_close: bool,
+        closed: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[cfg(feature = "profile-control")]
+    #[async_trait::async_trait]
+    impl OutboxHistoricalCursorPort for TestHistoricalCursor {
+        type Stop = watch::Receiver<bool>;
+        async fn poll_next_until_stop(
+            &mut self,
+            _: Duration,
+            _: &mut Self::Stop,
+        ) -> std::result::Result<bool, rustok_api::PortError> {
+            panic!("cursor must not be polled by open")
+        }
+        async fn reconcile(&self) -> std::result::Result<(), rustok_api::PortError> {
+            Ok(())
+        }
+        async fn shutdown(&self) -> std::result::Result<(), rustok_api::PortError> {
+            self.closed.fetch_add(1, Ordering::SeqCst);
+            if self.fail_close {
+                Err(rustok_api::PortError::unavailable(
+                    "test.close_failed",
+                    "close failed",
+                ))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[cfg(feature = "profile-control")]
+    #[async_trait::async_trait]
+    impl rustok_outbox_ports::OutboxHistoricalRoutePort for TestHistoricalRoute {
+        type Stop = watch::Receiver<bool>;
+        async fn group(&self) -> std::result::Result<String, rustok_api::PortError> {
+            Ok("selected".into())
+        }
+        async fn initialize(&self, _: &str) -> std::result::Result<(), rustok_api::PortError> {
+            Ok(())
+        }
+        async fn open(
+            &self,
+            scope: &HistoricalTopicScope,
+        ) -> std::result::Result<
+            rustok_outbox_ports::HistoricalCursorRuntime<Self::Stop>,
+            rustok_api::PortError,
+        > {
+            let mut scope = scope.clone();
+            if self.substitute {
+                scope.group = "foreign".into();
+            }
+            Ok(rustok_outbox_ports::HistoricalCursorRuntime {
+                scope,
+                cursor: Box::new(TestHistoricalCursor {
+                    fail_close: self.fail_close,
+                    closed: self.closed.clone(),
+                }),
+            })
+        }
+    }
+
+    #[cfg(feature = "profile-control")]
+    #[tokio::test]
+    async fn substituted_historical_cursor_is_closed_before_rejection() {
+        for (substitute, fail_close) in [(false, false), (true, false), (true, true)] {
+            let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let config = IggyModuleDeliveryConfig {
+                db: DatabaseConnection::default(),
+                route: IggyModuleDeliveryRoute::Outbox {
+                    identity: HistoricalRouteIdentity::for_fingerprint("test").unwrap(),
+                    delivery: Arc::new(TestHistoricalRoute {
+                        substitute,
+                        fail_close,
+                        closed: closed.clone(),
+                    }),
+                },
+                listeners: rustok_core::events::MemoryTransport::with_capacity(8).event_bus(),
+                decorate: Arc::new(|target| target),
+            };
+            let group = config.group().await.unwrap();
+            let result = config.open(&group, "domain", &["Event".into()]).await;
+            if substitute {
+                let Err(error) = result else {
+                    panic!("substituted cursor admitted")
+                };
+                assert!(error.to_string().contains("different group"));
+                assert_eq!(
+                    error.to_string().contains("cursor cleanup failed"),
+                    fail_close
+                );
+            } else {
+                assert_eq!(closed.load(Ordering::SeqCst), 0);
+                result.unwrap().shutdown().await.unwrap();
+            }
+            assert_eq!(closed.load(Ordering::SeqCst), 1);
+        }
+    }
 
     #[tokio::test]
     async fn failed_topic_marks_worker_unready_without_aborting_healthy_topics() {

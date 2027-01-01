@@ -3,7 +3,11 @@
 //! failed-to-pending edge, receipt settlement and durable replay audit.
 
 use chrono::{DateTime, Utc};
-use rustok_api::{PortError, PortErrorKind};
+use rustok_api::{PortContext, PortError, PortErrorKind};
+use rustok_outbox_ports::{
+    DlqEvent, DlqFilter, DlqListRequest, DlqPage, DlqReplayAuthority, DlqReplayReceipt,
+    DlqReplayRequest, OutboxDlqPort,
+};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
     EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
@@ -17,32 +21,45 @@ use crate::{
     replay_audit,
 };
 
-/// Tenant scope comes from the authenticated host, not the filter.
-#[derive(Debug, Clone)]
-pub struct DlqFilter {
-    pub event_type: Option<String>,
-    pub created_after: Option<DateTime<Utc>>,
-    pub limit: u64,
+#[derive(Debug, sea_orm::FromQueryResult)]
+struct DlqEventRow {
+    tenant_id: Option<Uuid>,
+    payload_tenant: Option<String>,
+    id: Uuid,
+    event_type: String,
+    schema_version: i16,
+    retry_count: i32,
+    replay_generation: i64,
+    last_error: Option<String>,
+    created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, sea_orm::FromQueryResult)]
-pub struct DlqEvent {
-    pub id: Uuid,
-    pub event_type: String,
-    pub schema_version: i16,
-    pub retry_count: i32,
-    pub replay_generation: i64,
-    pub last_error: Option<String>,
-    pub created_at: DateTime<Utc>,
+impl DlqEventRow {
+    fn into_event(self) -> Result<DlqEvent, sea_orm::DbErr> {
+        let tenant_id = self
+            .tenant_id
+            .or_else(|| {
+                self.payload_tenant
+                    .as_deref()
+                    .and_then(|value| value.parse().ok())
+            })
+            .ok_or_else(|| {
+                sea_orm::DbErr::Custom("DLQ row lacks effective tenant evidence".into())
+            })?;
+        Ok(DlqEvent {
+            tenant_id,
+            id: self.id,
+            event_type: self.event_type,
+            schema_version: self.schema_version,
+            retry_count: self.retry_count,
+            replay_generation: self.replay_generation,
+            last_error: self.last_error,
+            created_at: self.created_at,
+        })
+    }
 }
 
-#[derive(Debug)]
-pub struct DlqPage {
-    pub total: usize,
-    pub items: Vec<DlqEvent>,
-}
-
-pub async fn list_failed_events(
+async fn list_failed_events(
     db: &impl ConnectionTrait,
     tenant_id: Uuid,
     filter: DlqFilter,
@@ -57,7 +74,8 @@ pub async fn list_failed_events(
             "invalid DLQ tenant scope or database backend".into(),
         ));
     }
-    let limit = filter.limit.clamp(1, 200);
+    let filter = filter.normalized();
+    let limit = filter.limit;
     let mut db_query = entity::Entity::find()
         .filter(entity::Column::Status.eq(SysEventStatus::Failed))
         .filter(sys_event_tenant_condition(
@@ -88,6 +106,7 @@ pub async fn list_failed_events(
         .select_only()
         .columns([
             entity::Column::Id,
+            entity::Column::TenantId,
             entity::Column::EventType,
             entity::Column::SchemaVersion,
             entity::Column::RetryCount,
@@ -95,14 +114,177 @@ pub async fn list_failed_events(
             entity::Column::CreatedAt,
         ])
         .column_as(Expr::cust("replay_generation"), "replay_generation")
+        .column_as(
+            Expr::cust(format!(
+                "CASE WHEN tenant_id IS NULL THEN {} END",
+                sys_event_payload_tenant_sql(db.get_database_backend())
+            )),
+            "payload_tenant",
+        )
         .limit(limit)
-        .into_model::<DlqEvent>()
+        .into_model::<DlqEventRow>()
         .all(db)
         .await?;
     Ok(DlqPage {
+        request: DlqListRequest { tenant_id, filter },
         total: usize::try_from(total).unwrap_or(usize::MAX),
-        items,
+        items: items
+            .into_iter()
+            .map(DlqEventRow::into_event)
+            .collect::<Result<_, _>>()?,
     })
+}
+
+/// One host-selected owner bound to its admitted database. Read count and
+/// rows use one snapshot, replay uses the existing durable receipt protocol.
+pub struct NativeOutboxDlq {
+    db: DatabaseConnection,
+}
+
+impl NativeOutboxDlq {
+    pub fn new(db: DatabaseConnection) -> Self {
+        Self { db }
+    }
+}
+
+fn dlq_read_error(_: sea_orm::DbErr) -> PortError {
+    PortError::unavailable(
+        "outbox.dlq_read_unavailable",
+        "DLQ listing is temporarily unavailable",
+    )
+}
+
+fn deadline(context: &PortContext) -> Result<tokio::time::Instant, PortError> {
+    tokio::time::Instant::now()
+        .checked_add(std::time::Duration::from_millis(
+            context.deadline_ms.unwrap_or_default(),
+        ))
+        .ok_or_else(|| {
+            PortError::validation(
+                "outbox.dlq_deadline_invalid",
+                "DLQ deadline is outside supported range",
+            )
+        })
+}
+
+fn elapsed() -> PortError {
+    PortError::timeout("outbox.dlq_deadline_exceeded", "DLQ deadline exceeded")
+}
+
+#[async_trait::async_trait]
+impl OutboxDlqPort for NativeOutboxDlq {
+    type Transaction = DatabaseTransaction;
+    async fn list_failed_events(
+        &self,
+        context: PortContext,
+        request: DlqListRequest,
+    ) -> Result<DlqPage, PortError> {
+        request.validate(&context)?;
+        let deadline = deadline(&context)?;
+        let read = async {
+            let txn = match self.db.get_database_backend() {
+                DbBackend::Postgres => {
+                    self.db
+                        .begin_with_config(
+                            Some(sea_orm::IsolationLevel::RepeatableRead),
+                            Some(sea_orm::AccessMode::ReadOnly),
+                        )
+                        .await
+                }
+                DbBackend::Sqlite => self.db.begin().await,
+                _ => {
+                    return Err(PortError::validation(
+                        "outbox.dlq_backend_invalid",
+                        "unsupported DLQ database",
+                    ));
+                }
+            }
+            .map_err(dlq_read_error)?;
+            let result = list_failed_events(&txn, request.tenant_id, request.filter.clone())
+                .await
+                .map_err(dlq_read_error)
+                .and_then(|page| {
+                    page.validate(&request)?;
+                    Ok(page)
+                });
+            match result {
+                Ok(page) => {
+                    txn.commit().await.map_err(dlq_read_error)?;
+                    Ok(page)
+                }
+                Err(error) => {
+                    txn.rollback().await.map_err(dlq_read_error)?;
+                    Err(error)
+                }
+            }
+        };
+        tokio::time::timeout_at(deadline, read)
+            .await
+            .map_err(|_| elapsed())?
+    }
+    async fn replay_dlq(
+        &self,
+        context: PortContext,
+        command: DlqReplayRequest,
+        authority: &dyn DlqReplayAuthority<Transaction = DatabaseTransaction>,
+    ) -> Result<DlqReplayReceipt, PortError> {
+        command.validate(&context)?;
+        let authority = DeadlineAuthority {
+            authority,
+            deadline: deadline(&context)?,
+        };
+        // Do not cancel an admitted mutation/settlement. Deadline checks
+        // participate in the existing rollback and release protocol.
+        replay_dlq(&self.db, command, &authority).await?;
+        let receipt = DlqReplayReceipt {
+            command,
+            requeued_generation: command
+                .generation
+                .checked_add(1)
+                .ok_or_else(generation_conflict)?,
+        };
+        receipt.validate(&command)?;
+        Ok(receipt)
+    }
+}
+
+struct DeadlineAuthority<'a> {
+    authority: &'a dyn DlqReplayAuthority<Transaction = DatabaseTransaction>,
+    deadline: tokio::time::Instant,
+}
+
+impl DeadlineAuthority<'_> {
+    fn require_live(&self) -> Result<(), PortError> {
+        if tokio::time::Instant::now() >= self.deadline {
+            return Err(elapsed());
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl DlqReplayAuthority for DeadlineAuthority<'_> {
+    type Transaction = DatabaseTransaction;
+    async fn prepare(&self, command: &DlqReplayRequest) -> Result<(), PortError> {
+        self.require_live()?;
+        self.authority.prepare(command).await?;
+        self.require_live()
+    }
+    async fn lock(&self, txn: &DatabaseTransaction) -> Result<DateTime<Utc>, PortError> {
+        self.require_live()?;
+        let deadline = self.authority.lock(txn).await?;
+        self.require_live()?;
+        Ok(deadline)
+    }
+    async fn check(
+        &self,
+        txn: &DatabaseTransaction,
+        deadline: DateTime<Utc>,
+    ) -> Result<(), PortError> {
+        self.require_live()?;
+        self.authority.check(txn, deadline).await?;
+        self.require_live()
+    }
 }
 
 fn unavailable() -> PortError {
@@ -131,37 +313,11 @@ struct ReplayGeneration {
     replay_generation: i64,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct DlqReplayRequest {
-    pub tenant_id: Uuid,
-    pub actor_id: Uuid,
-    pub client_id: Option<Uuid>,
-    pub event_id: Uuid,
-    pub idempotency_key: Uuid,
-    pub generation: i64,
-}
-
-/// Trusted host authority seam, not a user-provided authorization decision.
-/// Prepare binds the exact command identity to a live credential.
-/// Lock the host's credential/role fences before the receipt/source locks;
-/// check revalidates the admitted deadline before every terminal settlement,
-/// including retained success or refusal. Neither callback may commit.
-#[async_trait::async_trait]
-pub trait DlqReplayAuthority: Send + Sync {
-    async fn prepare(&self, command: &DlqReplayRequest) -> Result<(), PortError>;
-    async fn lock(&self, txn: &DatabaseTransaction) -> Result<DateTime<Utc>, PortError>;
-    async fn check(
-        &self,
-        txn: &DatabaseTransaction,
-        deadline: DateTime<Utc>,
-    ) -> Result<(), PortError>;
-}
-
 // Credential/role fences precede receipt and event locks.
-pub async fn replay_dlq(
+async fn replay_dlq(
     db: &DatabaseConnection,
     command: DlqReplayRequest,
-    authority: &impl DlqReplayAuthority,
+    authority: &dyn DlqReplayAuthority<Transaction = DatabaseTransaction>,
 ) -> Result<(), PortError> {
     let DlqReplayRequest {
         tenant_id,
@@ -171,23 +327,6 @@ pub async fn replay_dlq(
         idempotency_key: key,
         generation,
     } = command;
-    if generation < 0 {
-        return Err(PortError::validation(
-            "outbox.dlq_replay_generation_invalid",
-            "Replay generation must be nonnegative",
-        ));
-    }
-    if tenant_id.is_nil()
-        || actor_id.is_nil()
-        || id.is_nil()
-        || key.is_nil()
-        || client_id.is_some_and(|id| id.is_nil())
-    {
-        return Err(PortError::validation(
-            "outbox.dlq_replay_identity_invalid",
-            "DLQ replay identities must not be nil",
-        ));
-    }
     let receipt_key = idempotency::scoped_caller_idempotency_key(
         "outbox",
         tenant_id,
@@ -541,16 +680,25 @@ fn sys_event_tenant_condition(backend: DbBackend, tenant_id: Uuid) -> Condition 
         )
 }
 
-fn sys_event_tenant_sql(backend: DbBackend) -> &'static str {
-    // The indexed tenant column is authoritative. For an unbackfilled row
-    // prefer the canonical JSON tenant, even if its value is null or invalid.
-    // Only a missing canonical key permits the nested legacy fallback.
+fn sys_event_tenant_sql(backend: DbBackend) -> String {
+    let parameter = if backend == DbBackend::Sqlite {
+        "?"
+    } else {
+        "$1"
+    };
+    format!("({}) = {parameter}", sys_event_payload_tenant_sql(backend))
+}
+
+fn sys_event_payload_tenant_sql(backend: DbBackend) -> &'static str {
+    // Prefer the canonical JSON tenant even if its value is null or invalid.
+    // Only a missing canonical key permits the nested fallback. The indexed
+    // tenant column remains authoritative; the same expression proves rows.
     match backend {
         DbBackend::Sqlite => {
-            "(CASE WHEN json_type(payload, '$.tenant_id') IS NOT NULL THEN json_extract(payload, '$.tenant_id') ELSE json_extract(payload, '$.event.tenant_id') END) = ?"
+            "CASE WHEN json_type(payload, '$.tenant_id') IS NOT NULL THEN json_extract(payload, '$.tenant_id') ELSE json_extract(payload, '$.event.tenant_id') END"
         }
         _ => {
-            "(CASE WHEN payload->'tenant_id' IS NOT NULL THEN payload->>'tenant_id' ELSE payload->'event'->>'tenant_id' END) = $1"
+            "CASE WHEN payload->'tenant_id' IS NOT NULL THEN payload->>'tenant_id' ELSE payload->'event'->>'tenant_id' END"
         }
     }
 }

@@ -677,6 +677,7 @@ where
     ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs([
         "iggy_connector",
     ]));
+    crate::services::iggy_connector_settings_service::select_connector_settings(&ctx);
     crate::services::cache_runtime::ensure_cache_service(ctx);
     let run = async {
         let runtime = build_event_runtime(ctx).await?;

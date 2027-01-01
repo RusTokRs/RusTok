@@ -168,6 +168,42 @@ pub(super) async fn bootstrap_app_runtime_inner(
     runtime_ctx.shared_insert(rustok_events_module::EventModuleSelection::from_slugs(
         manifest.modules.keys().cloned(),
     ));
+    super::iggy_connector_settings_service::select_connector_settings(&runtime_ctx);
+    #[cfg(feature = "mod-social_graph")]
+    {
+        use rustok_iggy_connector_ports::{
+            SharedConsumerPoisonInspectionPort, SharedConsumerPoisonSourceFencePort,
+            SharedNeutralGroupReceiptPort,
+        };
+        if super::event_transport_factory::event_module_selection(&runtime_ctx)
+            .contains("iggy_connector")
+        {
+            let inspector: SharedConsumerPoisonInspectionPort = std::sync::Arc::new(
+                rustok_iggy_connector::migrations::ConsumerPoisonReceiptInspector::new(
+                    runtime_ctx.db_clone(),
+                ),
+            );
+            runtime_ctx.shared_insert(inspector);
+            let fence: SharedConsumerPoisonSourceFencePort<sea_orm::DatabaseTransaction> =
+                std::sync::Arc::new(
+                    rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction,
+                );
+            runtime_ctx.shared_insert(fence);
+            let group: SharedNeutralGroupReceiptPort<sea_orm::DatabaseTransaction> =
+                std::sync::Arc::new(
+                    rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction,
+                );
+            runtime_ctx.shared_insert(group);
+        } else {
+            runtime_ctx
+                .shared_remove::<SharedNeutralGroupReceiptPort<sea_orm::DatabaseTransaction>>();
+            runtime_ctx.shared_remove::<SharedConsumerPoisonInspectionPort>();
+            runtime_ctx
+                .shared_remove::<SharedConsumerPoisonSourceFencePort<sea_orm::DatabaseTransaction>>(
+                );
+        }
+    }
+
     // Both public application entrypoints must honor the same deployment
     // selections before any provider-dependent host snapshot is constructed.
     let Some(product_catalog_result) =
@@ -231,7 +267,10 @@ pub(super) async fn bootstrap_app_runtime_inner(
         }
         events.transport
     };
+    let outbox_active =
+        event_transport.reliability_level() == rustok_core::events::ReliabilityLevel::Outbox;
     runtime_ctx.shared_insert(TransactionalEventBus::new_strict(event_transport));
+    super::event_transport_factory::select_outbox_dlq(&runtime_ctx, outbox_active);
 
     if stop.is_stopping() {
         return Err(Error::Message(

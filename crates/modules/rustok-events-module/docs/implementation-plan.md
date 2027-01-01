@@ -646,3 +646,227 @@ Standalone Outbox service and server library with `mod-forum,mod-social_graph`
 plus `event_bus_runtime_guard`, `tenant_cache_architecture_guard` and
 `tenant_generation_delivery_gate_guard` test targets compile (not executed).
 No live PostgreSQL/Iggy or deployed acceptance claimed.
+
+## Selected historical broker drain (2027-01-01)
+
+The host selects `OutboxHistoricalFactory` alongside the local factory.
+Events supplies the already-admitted broker, listener bus, effect decorator
+and exact admitted relay policy; no second connector is opened. The native
+owner constructs a broker-only relay and selected route authority from one
+target. Source and target retain the persisted `server-iggy-fanout:<fingerprint>`
+and `server-iggy-broker:<fingerprint>` identities. Withdrawal refuses before
+storage/effects; mismatch after broker opening triggers the existing bounded
+connector cleanup path and preserves failure evidence. The persisted historical
+profile remains read-only for draining, not a selectable delivery mode.
+
+Events no longer constructs or imports the native broker delivery, cutover
+or module cursor. Group selection, initialization, opening, bounded idle
+receive, reconciliation and shutdown use the selected in-process contracts.
+Native owner code retains the existing initialization SQL, receipt registration,
+source verification, acknowledged effects, broker acknowledgement and
+reconciliation sequence. The cursor request/evidence binds the route pair,
+group, topic and complete event-type inventory. Mismatched opened cursor
+is closed before refusing admission, with cleanup failure kept visible.
+Stop remains cooperative: once admitted, effects and cursor commit finish
+before closing; reconnect reuses the same selected route and scope. No RPC
+or whole-operation timeout cancels an admitted effect.
+
+The last Events -> Outbox production root reference is the DLQ administration
+facade; that contract requires its own selected owner cut before updating root
+counts. Iggy Connector remains a separate owner boundary.
+
+Verification: 195 passing scoped Rust cases (103 Events, 81 Outbox, 11
+portable), eight ignored. Actual graph preparation refused withdrawn historical
+factory before database/effects; selected cursor scope substitution closed the
+opened cursor and retained a close error. Strict Outbox FBA, locked owner
+table, portable normal/build purity, retention/metrics, runtime-order mutation
+fixture, cache (34 invariants), Translation prerequisite and Pages source
+guards passed. The broader Inventory source guard retains exactly the 13
+failures reproduced from HEAD (Search and persistence pins), no new failure.
+Standalone Outbox and server `mod-forum,mod-social_graph` library plus
+`event_bus_runtime_guard` and `tenant_generation_delivery_gate_guard` test
+targets compiled; no live PostgreSQL/Iggy broker execution or deployed
+acceptance claimed.
+
+## Selected DLQ administration and Outbox root removal (2027-01-01)
+
+DLQ read and replay use the defining storage-free `OutboxDlqPort`. The host
+binds the actual native owner to its admitted SQL writer, and withdrawal
+removes that selection. HTTP still admits the current Outbox writer and
+logs:read / logs:manage credentials; there is no native fallback in the
+controller or Events. The normalized filter, effective tenant per row,
+exact request, bounded count and sort order are checked before return.
+Owner SQL retains the canonical tenant column precedence and existing
+payload fallback; the proof uses the same SQL projection. Count and
+page remain in one read snapshot, now owned by Outbox.
+
+Replay validates the exact context and UUID idempotency key. The selected
+native owner retains the sole generation/CAS, credential/role lock order,
+receipt and append-only audit protocol. A native authority callback borrows
+the real transaction; deadline expiry is checked at existing admission/
+settlement fences without cancelling an admitted mutation. A returned
+receipt proves the original command and requeued generation, not current
+event state. Exact replay and live credential revocation remain mandatory.
+
+Events removes the former DLQ facade and native Outbox normal/build
+dependency. The owner is a dev-only fixture; serving host selects native
+Outbox and explicitly enables its Iggy implementation. Locked architecture
+inventory: 71 owners, 47 ports, 62 requirements, 100 public edges, five
+owner-root pairs. Four are historical Flex DDL requirements; Events -> Iggy
+Connector remains the next real runtime boundary.
+
+Verified: 196 passing scoped Rust cases (103 Events, 81 Outbox, 12 portable),
+eight ignored. Native receipt tests now execute through the selected port,
+including retained success/refusal, credential denial and rollback; selected
+list verifies the filtered total and rejects a foreign request. Portable test
+rejects foreign row/empty-page evidence, a substituted receipt and conflicting
+caller key/actor. Strict FBA, locked owner table, both Events normal/build
+profiles without native Outbox, portable purity, DLQ/relay/retention guards,
+runtime-order mutation fixture, cache (34 invariants) and Pages guards passed.
+Standalone Outbox and server `mod-forum,mod-social_graph` library plus
+`event_bus_runtime_guard` and `tenant_generation_delivery_gate_guard` targets
+compile. No live PostgreSQL/Iggy or deployed acceptance claimed.
+
+The additional filtered server lib test invocation
+`controllers::admin_events::tests` was stopped during dependency codegen to
+preserve the local filesystem's remaining 20 GiB; it did not reach test
+execution. The server production and test-target checks above are verified,
+but the actual server-lib credential/withdrawal tests are still unexecuted.
+
+## Selected Iggy connector settings (2027-01-01)
+
+The defining `rustok-iggy-connector-ports` package publishes existing control
+DTOs, operator interface and a portable singleton settings port. Events
+retains platform/profile selection, secret resolution scoped to the owner
+tenant, normalized form validation, and active-versus-desired comparison.
+The serving host chooses the real native provider after manifest admission;
+installed but withdrawn settings authority fails closed. Core-only hosts
+never read connector settings or resolve credentials.
+
+The native owner performs read and serialized update/readback, preserving
+the external secret reference and owner across bundled-mode saves. The provider
+validates exact actor, tenant, singleton and admitted update; a suppressed
+write cannot return success. Read and write deadlines are bounded, but
+started mutation settlement is not cancelled. These are transaction-local
+update proofs, not durable command replay. The owner owns SDK validation
+and bounded connect/close probe, with no topology mutation. The selected
+in-process adapter converts the existing IggyConfig using the canonical
+ConnectorConfig conversion; resolved passwords never enter stored DTOs.
+GraphQL and Leptos control adapters consume the defining portable DTOs.
+
+Events still imports native Iggy Connector for neutral poison receipts and
+offline reconciliation. No root removal is claimed in this slice. The
+locked inventory is 71 owners, 48 portable packages, 62 manifest requirements,
+101 public edges and five owner-root pairs.
+
+Verification: 163 scoped Rust cases passed (105 Events profile-control,
+57 native Connector, one portable), four ignored. Installed withdrawal and
+foreign singleton fail before storage/probe; foreign readback actor refuses
+a bundled save. The actual SQLite owner preserves the previous external secret
+owner and reference; a suppressed SQL update is refused and leaves the
+original settings unchanged. The portable projection also rejects a changed
+retained reference, exact foreign secret-owner admission and singleton
+substitution. Strict Connector FBA layout, locked table, portable purity,
+SSR dependency graph without native Connector/SDK, Events host-storage,
+Connector source, Outbox FBA, runtime-order and cache source guards pass.
+The host-global authority guard retains exactly two baseline HEAD markers
+for Events delivery configuration read; the broader poison receipt guard
+retains exactly six baseline markers for the existing migrations feature and
+Social Graph calls. No regression introduced; next poison-receipt cut must
+reconcile its in-scope markers. No live broker or deployed acceptance.
+
+Locked offline compilation also passed for the isolated `rustok-iggy-connector-admin`
+SSR library and `rustok-server --no-default-features --features mod-forum,mod-social_graph`
+library plus `event_bus_runtime_guard` test target (compiled, not executed).
+
+## Selected neutral poison receipt runtime (2027-01-01)
+
+Forum Search and Social Graph host workers carry the selected
+`SharedConsumerPoisonReceiptPort`; Events' sealed consumer protocol accepts
+only the portable authority, not a concrete native store. Social Graph's
+owner decision guard is still installed during host composition, preserving
+the shared physical-source fence. Exact lookup evidence gates new typed
+projection or acknowledgement, and the claim projection gates external
+publication. First retained diagnostics and publication identity come from
+the actual claim transaction; a rejected proof cannot authorize an ACK or
+send. Confirmed broker publication still settles the same receipt, with
+owner preparation and physical acknowledgement in the original order.
+The native Connector dependency remains for offline reconciliation,
+owner-specific poison fences and inspection; no root-pair removal claimed.
+
+Scoped tests: 183 passed, four ignored across Events embedded/runtime,
+Iggy Connector and its public port. Strict owner FBA and the canonical
+locked Cargo summary pass: 71 owners / 48 ports / 101 public edges /
+5 runtime owner pairs. Dedicated neutral poison, retained evidence and
+Events host-storage guards pass. No new errors in the six wider historical
+source/evidence guards compared with HEAD.
+The real `mod-forum,mod-social_graph` server profile, event runtime guard,
+both Forum poison fixture targets, and Connector/Social Graph PostgreSQL/Iggy
+fixtures compiled with locked offline Cargo. Runtime execution of those
+PostgreSQL/Iggy integration fixtures remains pending.
+
+## Selected poison inspection and owner claim guard (2027-01-01)
+
+The Events facade no longer exports the native inspection/guard types.
+Social Graph's host observer consumes the selected count-only Iggy port and
+rejects substituted group evidence (including zero counts); installation
+withdrawal does not construct a fallback. The Social Graph owner exports
+its borrowed transaction claim guard directly through the defining Iggy
+port; the host composes the one native receipt store. A mismatched guard
+admission is rejected before any reservation. The original source fence,
+owner result checks and receipt persistence remain atomic. Offline
+reconciliation and reverse owner-choice fencing remain native.
+
+The locked table is now 71 owners / 48 ports / 102 public edges /
+5 owner-root pairs; Social Graph gained the defining Iggy port import.
+186 scoped Rust cases passed, four ignored; dedicated observer, inspection,
+receipt, host-storage and strict FBA checks passed.
+Connector and Social Graph PostgreSQL fixture targets and the real
+Forum/Social Graph server profile including the event runtime guard
+compiled. No live PostgreSQL or broker runtime acceptance is claimed.
+
+## Selected global reconciliation and reverse source fence (2027-01-01)
+
+All four global neutral reconciliation call sites (closed inspection,
+closed rebind, released global verification/retirement and historical
+adoption) now use the host-selected `NeutralReceiptReconciliationPort`
+on the same borrowed transaction. One canonical tail collector rejects
+zero/duplicate coordinates even for pristine partitions. The complete
+phase, historical/current tails and every target/current group are bound
+to the returned proof before continuing. The native owner acquires the
+original receipt-table lock and checks complete visibility and terminal
+state for both phases. No Events-owned native global settlement calls
+remain; per-group Social Graph offline checks still use the native receipt
+store facade. The reverse fence is no longer re-exported by Events.
+
+188 scoped Rust cases passed, four ignored; source and locked FBA guards
+passed. The table remains 71 owners / 48 ports / 102 public edges /
+5 owner-root pairs because per-group Social Graph offline queries still
+require the native Connector facade.
+All affected Connector/Social Graph PostgreSQL-Iggy fixture targets and
+real server profile including event runtime guard compiled. Group-specific
+offline reconciliation remains the final native receipt-store facade.
+
+## Selected per-group reconciliation and Iggy Connector root removal (2027-01-01)
+
+Social Graph's remaining history, pending, write-exclusion and exact-tail
+checks use the selected defining `NeutralGroupReceiptPort`; the host
+composes its actual native implementation, with immutable group/phase
+projections checked before admission or offline settlement. Both Events
+root and embedded support removed their native connector facade and
+normal/build declaration (dev-only fixtures remain). The locked graph
+records only **P iggy_connector, outbox** for Events. Genuine lower-level
+Iggy transport still uses Connector at host infrastructure, not a
+cross-module native service call. Counts 71 / 48 / 102 / 4; the remaining
+four direct owner-root pairs are Auth, Commerce, Forum and Product's
+historical Flex schema prerequisites. Independent deployment/broker and
+PostgreSQL acceptance remains separate.
+
+189 scoped Rust cases passed, four ignored; locked FBA table and direct
+source guards passed. The native connector root is dev-only in both
+Events manifests; the four remaining declared foreign owner roots are
+Auth, Commerce, Forum and Product → Flex (historical DDL only).
+The affected Social Graph PostgreSQL/Iggy fixture targets, the real
+Forum/Social Graph server profile, event runtime guard and host operator
+binary compiled with locked offline Cargo. No live PostgreSQL/Iggy run
+or deployed acceptance is claimed.

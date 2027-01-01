@@ -5,11 +5,13 @@ use axum::{
     http::HeaderMap,
 };
 use chrono::{DateTime, Utc};
-use rustok_api::{Action, Permission, PortError, Resource, has_effective_permission};
+use rustok_api::{
+    Action, Permission, PortActor, PortContext, PortError, Resource, has_effective_permission,
+};
 use rustok_core::events::{ReliabilityLevel, TransactionalEventBus};
-use rustok_events_module::outbox_dlq::{
-    DlqEvent, DlqFilter, DlqPage, DlqReplayAuthority, DlqReplayRequest, list_failed_events,
-    replay_dlq,
+use rustok_outbox_ports::{
+    DlqEvent, DlqFilter, DlqListRequest, DlqPage, DlqReplayAuthority, DlqReplayRequest,
+    MAX_DLQ_PAGE_SIZE, SharedOutboxDlqPort,
 };
 use rustok_telemetry::metrics;
 use serde::{Deserialize, Serialize};
@@ -21,11 +23,10 @@ use crate::extractors::{auth::CurrentUser, rbac::RequireLogsRead, tenant::Curren
 use crate::services::{
     auth_admin_mutation_provider::ServerAuthAdminMutationProvider,
     rbac_request_scope::{bind_admin_context, credential_for_admin},
-    read_snapshot::begin_read_snapshot,
     server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext},
 };
 use rustok_auth::{AuthAdminMutationContext, AuthAdminMutationError};
-use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
+use sea_orm::DatabaseTransaction;
 
 #[derive(Debug, Deserialize)]
 pub struct DlqQuery {
@@ -105,12 +106,13 @@ pub async fn list_dlq(
     require_outbox_delivery(&ctx)?;
 
     let requested_limit = Some(query.limit);
-    let limit = query.limit.clamp(1, 200);
+    let limit = query.limit.clamp(1, MAX_DLQ_PAGE_SIZE);
 
     let query_started_at = Instant::now();
     let page = load_dlq_page(
-        ctx.db(),
+        &ctx,
         tenant.id,
+        _user.0.user.id,
         DlqFilter {
             event_type: query.event_type,
             created_after: query.created_after,
@@ -118,7 +120,7 @@ pub async fn list_dlq(
         },
     )
     .await
-    .map_err(Error::Database)?;
+    .map_err(|error| http_error(rustok_web::port_error_to_http_error(error)))?;
     let total = page.total;
     let items = page
         .items
@@ -144,15 +146,58 @@ pub async fn list_dlq(
     Ok(Json(DlqListResponse { total, items }))
 }
 
+type SelectedDlq = SharedOutboxDlqPort<DatabaseTransaction>;
+
+fn require_dlq_provider(ctx: &ServerRuntimeContext) -> std::result::Result<SelectedDlq, PortError> {
+    ctx.shared_get::<SelectedDlq>().ok_or_else(|| {
+        PortError::unavailable(
+            "outbox.dlq_provider_unavailable",
+            "DLQ owner is not selected",
+        )
+    })
+}
+
+fn dlq_context(tenant: Uuid, actor: Uuid) -> PortContext {
+    PortContext::new(
+        tenant.to_string(),
+        PortActor::user(actor.to_string()),
+        "und",
+        Uuid::new_v4().to_string(),
+    )
+    .with_deadline(std::time::Duration::from_secs(30))
+}
+
 async fn load_dlq_page(
-    db: &DatabaseConnection,
+    ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
+    actor_id: Uuid,
     filter: DlqFilter,
-) -> std::result::Result<DlqPage, DbErr> {
-    let tx = begin_read_snapshot(db).await?;
-    let page = list_failed_events(&tx, tenant_id, filter).await?;
-    tx.commit().await?;
+) -> std::result::Result<DlqPage, PortError> {
+    let request = DlqListRequest {
+        tenant_id,
+        filter: filter.normalized(),
+    };
+    let context = dlq_context(tenant_id, actor_id);
+    request.validate(&context)?;
+    let selected = require_dlq_provider(ctx)?;
+    let page = selected
+        .list_failed_events(context, request.clone())
+        .await?;
+    page.validate(&request)?;
     Ok(page)
+}
+
+async fn replay_dlq(
+    ctx: &ServerRuntimeContext,
+    command: DlqReplayRequest,
+    authority: &dyn DlqReplayAuthority<Transaction = DatabaseTransaction>,
+) -> std::result::Result<(), PortError> {
+    let context = dlq_context(command.tenant_id, command.actor_id)
+        .with_idempotency_key(command.idempotency_key.to_string());
+    command.validate(&context)?;
+    let selected = require_dlq_provider(ctx)?;
+    let receipt = selected.replay_dlq(context, command, authority).await?;
+    receipt.validate(&command)
 }
 
 #[derive(Debug, Deserialize)]
@@ -220,7 +265,7 @@ pub async fn replay_dlq_event(
         context: &context,
     };
     replay_dlq(
-        ctx.db(),
+        ctx,
         DlqReplayRequest {
             tenant_id: tenant.id,
             actor_id: user.user.id,
@@ -262,6 +307,7 @@ struct LiveReplayAuthority<'a> {
 
 #[async_trait::async_trait]
 impl DlqReplayAuthority for LiveReplayAuthority<'_> {
+    type Transaction = DatabaseTransaction;
     async fn prepare(&self, command: &DlqReplayRequest) -> std::result::Result<(), PortError> {
         if command.tenant_id != self.context.tenant_id || command.actor_id != self.context.actor_id
         {
@@ -457,9 +503,12 @@ mod tests {
             .await;
         }
 
+        let ctx = super::ServerRuntimeContext::new(db.clone(), Default::default());
+        crate::services::event_transport_factory::select_outbox_dlq(&ctx, true);
         let result = super::load_dlq_page(
-            &db,
+            &ctx,
             tenant_id,
+            Uuid::new_v4(),
             super::DlqFilter {
                 event_type: Some("fixture.failed".into()),
                 created_after: None,
@@ -472,6 +521,108 @@ mod tests {
         assert_eq!(result.items.len(), 1);
         assert_eq!(result.items[0].event_type, "fixture.failed");
         assert_eq!(result.items[0].replay_generation, 0);
+    }
+
+    struct ForeignDlq;
+    #[async_trait::async_trait]
+    impl rustok_outbox_ports::OutboxDlqPort for ForeignDlq {
+        type Transaction = sea_orm::DatabaseTransaction;
+        async fn list_failed_events(
+            &self,
+            _: super::PortContext,
+            mut request: super::DlqListRequest,
+        ) -> std::result::Result<super::DlqPage, super::PortError> {
+            request.tenant_id = Uuid::new_v4();
+            Ok(super::DlqPage {
+                request,
+                total: 0,
+                items: Vec::new(),
+            })
+        }
+        async fn replay_dlq(
+            &self,
+            _: super::PortContext,
+            mut command: super::DlqReplayRequest,
+            _: &dyn super::DlqReplayAuthority<Transaction = Self::Transaction>,
+        ) -> std::result::Result<rustok_outbox_ports::DlqReplayReceipt, super::PortError> {
+            command.event_id = Uuid::new_v4();
+            Ok(rustok_outbox_ports::DlqReplayReceipt {
+                command,
+                requeued_generation: command.generation + 1,
+            })
+        }
+    }
+
+    struct NeverAuthority;
+    #[async_trait::async_trait]
+    impl super::DlqReplayAuthority for NeverAuthority {
+        type Transaction = sea_orm::DatabaseTransaction;
+        async fn prepare(
+            &self,
+            _: &super::DlqReplayRequest,
+        ) -> std::result::Result<(), super::PortError> {
+            panic!("no native fallback")
+        }
+        async fn lock(
+            &self,
+            _: &Self::Transaction,
+        ) -> std::result::Result<chrono::DateTime<Utc>, super::PortError> {
+            panic!("no native fallback")
+        }
+        async fn check(
+            &self,
+            _: &Self::Transaction,
+            _: chrono::DateTime<Utc>,
+        ) -> std::result::Result<(), super::PortError> {
+            panic!("no native fallback")
+        }
+    }
+
+    #[tokio::test]
+    async fn dlq_withdrawal_and_substituted_empty_page_never_fall_back() {
+        let ctx =
+            super::ServerRuntimeContext::new(DatabaseConnection::default(), Default::default());
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let filter = super::DlqFilter {
+            event_type: None,
+            created_after: None,
+            limit: 25,
+        };
+        let error = super::load_dlq_page(&ctx, tenant, actor, filter.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "outbox.dlq_provider_unavailable");
+        let selected: super::SelectedDlq = Arc::new(ForeignDlq);
+        ctx.shared_insert(selected);
+        let error = super::load_dlq_page(&ctx, tenant, actor, filter.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "outbox.dlq_page_mismatch");
+        let command = super::DlqReplayRequest {
+            tenant_id: tenant,
+            actor_id: actor,
+            client_id: None,
+            event_id: Uuid::new_v4(),
+            idempotency_key: Uuid::new_v4(),
+            generation: 0,
+        };
+        assert_eq!(
+            super::replay_dlq(&ctx, command, &NeverAuthority)
+                .await
+                .unwrap_err()
+                .code,
+            "outbox.dlq_replay_receipt_mismatch"
+        );
+
+        crate::services::event_transport_factory::select_outbox_dlq(&ctx, false);
+        assert_eq!(
+            super::load_dlq_page(&ctx, tenant, actor, filter)
+                .await
+                .unwrap_err()
+                .code,
+            "outbox.dlq_provider_unavailable"
+        );
     }
 
     #[test]
@@ -548,6 +699,7 @@ mod tests {
             module_policy_authority: None,
         };
         let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
+        crate::services::event_transport_factory::select_outbox_dlq(&runtime, true);
         let provider = ServerAuthAdminMutationProvider::new(
             &runtime,
             crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
@@ -566,7 +718,7 @@ mod tests {
                 bind_admin_context(tenant.id, actor.id, AuthPrincipalKind::DirectUser, None)
                     .unwrap();
             super::replay_dlq(
-                &db,
+                &runtime,
                 super::DlqReplayRequest {
                     tenant_id: tenant.id,
                     actor_id: actor.id,
@@ -597,7 +749,7 @@ mod tests {
                 bind_admin_context(tenant.id, actor.id, AuthPrincipalKind::DirectUser, None)
                     .unwrap();
             let error = super::replay_dlq(
-                &db,
+                &runtime,
                 super::DlqReplayRequest {
                     tenant_id: tenant.id,
                     actor_id: actor.id,

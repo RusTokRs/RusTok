@@ -6,9 +6,9 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustok_iggy_connector::migrations::{
+use rustok_iggy_connector_ports::{
     ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceipt,
-    ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore,
+    ConsumerPoisonReceiptPort, ConsumerPoisonReceiptState, consumer_poison_publication_id,
 };
 use rustok_runtime::wait_for_worker_retry_or_stop;
 use rustok_telemetry::runtime_consumer_metrics;
@@ -205,9 +205,9 @@ impl ContractPoison {
         if let Some(event_id) = self.event_id {
             entry.event_id = event_id;
         }
-        let publication_id = self.broker_message_id.unwrap_or_else(|| {
-            rustok_iggy::consumer_poison_publication_id(self.delivery_id(), consumer_group)
-        });
+        let publication_id = self
+            .broker_message_id
+            .unwrap_or_else(|| consumer_poison_publication_id(self.delivery_id(), consumer_group));
         entry = entry.with_broker_message_id(publication_id);
         entry
     }
@@ -404,7 +404,7 @@ impl ContractConsumer {
     /// Recover a neutral terminal result, never a new owner effect.
     pub async fn acknowledge_neutral_event(
         &self,
-        store: &ConsumerPoisonReceiptStore,
+        store: &dyn ConsumerPoisonReceiptPort,
         policy: NeutralPoisonPolicy,
         stop: &mut watch::Receiver<bool>,
         delivery: &ContractEventDelivery,
@@ -425,7 +425,7 @@ impl ContractConsumer {
     /// owner preparation and the physical ACK.
     pub async fn acknowledge_neutral_event_with_preparation<Prepare, Fut>(
         &self,
-        store: &ConsumerPoisonReceiptStore,
+        store: &dyn ConsumerPoisonReceiptPort,
         policy: NeutralPoisonPolicy,
         stop: &mut watch::Receiver<bool>,
         delivery: &ContractEventDelivery,
@@ -453,7 +453,7 @@ impl ContractConsumer {
     /// repeats only preparation and ACK, not projection or DLQ publication.
     pub async fn acknowledge_neutral_decode_failure<Prepare, Fut>(
         &self,
-        store: &ConsumerPoisonReceiptStore,
+        store: &dyn ConsumerPoisonReceiptPort,
         policy: NeutralPoisonPolicy,
         stop: &mut watch::Receiver<bool>,
         failure: &ContractDecodeFailure,
@@ -556,7 +556,7 @@ impl NeutralPoisonPolicy {
 
 /// Read an exact receipt before a new owner effect or terminalization.
 pub async fn lookup_neutral_poison_receipt(
-    store: &ConsumerPoisonReceiptStore,
+    store: &dyn ConsumerPoisonReceiptPort,
     identity: &ConsumerPoisonIdentity,
     policy: NeutralPoisonPolicy,
     stop: &mut watch::Receiver<bool>,
@@ -564,7 +564,12 @@ pub async fn lookup_neutral_poison_receipt(
     let mut attempt = 1;
     loop {
         match store.find(identity).await {
-            Ok(receipt) => return Ok(receipt),
+            Ok(projection) => {
+                return projection.into_selected(identity).map_err(|error| {
+                    policy.failure("poison_receipt", error.stable_code());
+                    NeutralPoisonError::Lookup
+                });
+            }
             Err(error) => {
                 policy.failure("poison_receipt", error.stable_code());
                 if !error.is_retryable() || !policy.retry.can_retry(attempt) {
@@ -601,7 +606,7 @@ fn neutral_identity_from_source(
 }
 
 async fn acknowledge_neutral_result<Ack, Fut>(
-    store: &ConsumerPoisonReceiptStore,
+    store: &dyn ConsumerPoisonReceiptPort,
     identity: &ConsumerPoisonIdentity,
     policy: NeutralPoisonPolicy,
     stop: &mut watch::Receiver<bool>,
@@ -700,7 +705,7 @@ fn neutral_identity_matches(
 /// own retention and terminal-result obligations.
 pub async fn establish_neutral_poison_result(
     group: &ContractConsumer,
-    store: &ConsumerPoisonReceiptStore,
+    store: &dyn ConsumerPoisonReceiptPort,
     publisher: Uuid,
     policy: NeutralPoisonPolicy,
     stop: &mut watch::Receiver<bool>,
@@ -729,7 +734,7 @@ pub async fn establish_neutral_poison_result(
     }
     let mut attempt = 1;
     loop {
-        let code = match store
+        let result = store
             .reserve_and_claim(
                 identity,
                 &poison.stable_error_code,
@@ -737,33 +742,42 @@ pub async fn establish_neutral_poison_result(
                 publisher,
                 Duration::from_secs(30),
             )
-            .await
-        {
-            Ok(
-                ConsumerPoisonPublishClaim::AlreadyPublished
-                | ConsumerPoisonPublishClaim::AlreadyAcknowledged,
-            ) => {
-                policy.dlq("already_published");
-                return Ok(true);
-            }
-            Ok(ConsumerPoisonPublishClaim::Claimed) => {
-                if group.publish_poison(&poison).await.is_err() {
-                    // The broker may have accepted the send. Never release or
-                    // replay this claim based on an ambiguous response.
-                    policy.dlq("uncertain");
-                    tracing::error!(
-                        "Neutral poison publication outcome uncertain; reconciliation required"
-                    );
-                    return Err(NeutralPoisonError::PublicationAmbiguous);
+            .await;
+        let code = match result {
+            Ok(proof) => {
+                proof.validate(identity, publisher).map_err(|error| {
+                    policy.failure("poison_receipt", error.stable_code());
+                    NeutralPoisonError::Claim
+                })?;
+                match proof.claim {
+                    ConsumerPoisonPublishClaim::AlreadyPublished
+                    | ConsumerPoisonPublishClaim::AlreadyAcknowledged => {
+                        policy.dlq("already_published");
+                        return Ok(true);
+                    }
+                    ConsumerPoisonPublishClaim::Claimed => {
+                        poison.stable_error_code = proof.receipt.stable_error_code;
+                        poison.attempts = proof.receipt.first_delivery_attempt_count;
+                        if group.publish_poison(&poison).await.is_err() {
+                            // The broker may have accepted the send. Never release or
+                            // replay this claim based on an ambiguous response.
+                            policy.dlq("uncertain");
+                            tracing::error!(
+                                "Neutral poison publication outcome uncertain; reconciliation required"
+                            );
+                            return Err(NeutralPoisonError::PublicationAmbiguous);
+                        }
+                        policy.dlq("published");
+                        settle_neutral_poison_publication(store, identity, publisher, policy, stop)
+                            .await?;
+                        return Ok(false);
+                    }
+                    ConsumerPoisonPublishClaim::ReconciliationRequired => {
+                        return Err(NeutralPoisonError::ReconciliationRequired);
+                    }
+                    ConsumerPoisonPublishClaim::Busy => "iggy.connector.poison_claim_busy",
                 }
-                policy.dlq("published");
-                settle_neutral_poison_publication(store, identity, publisher, policy, stop).await?;
-                return Ok(false);
             }
-            Ok(ConsumerPoisonPublishClaim::ReconciliationRequired) => {
-                return Err(NeutralPoisonError::ReconciliationRequired);
-            }
-            Ok(ConsumerPoisonPublishClaim::Busy) => "iggy.connector.poison_claim_busy",
             Err(error) => {
                 if !error.is_retryable() {
                     policy.failure("poison_receipt", error.stable_code());
@@ -788,7 +802,7 @@ pub async fn establish_neutral_poison_result(
 // After a confirmed external send, retry persistence only. Shutdown or a
 // permanent receipt error leaves the source offset uncommitted.
 async fn settle_neutral_poison_publication(
-    store: &ConsumerPoisonReceiptStore,
+    store: &dyn ConsumerPoisonReceiptPort,
     identity: &ConsumerPoisonIdentity,
     publisher: Uuid,
     policy: NeutralPoisonPolicy,
@@ -822,12 +836,112 @@ mod tests {
     use super::*;
     use rustok_events::ProductIndexRefreshEvent;
 
+    struct ForeignReceipt(rustok_iggy_connector_ports::ConsumerPoisonReceipt);
+
+    #[async_trait::async_trait]
+    impl ConsumerPoisonReceiptPort for ForeignReceipt {
+        async fn find(
+            &self,
+            _: &ConsumerPoisonIdentity,
+        ) -> std::result::Result<
+            rustok_iggy_connector_ports::ConsumerPoisonLookupProjection,
+            rustok_iggy_connector_ports::ConsumerPoisonReceiptError,
+        > {
+            Ok(
+                rustok_iggy_connector_ports::ConsumerPoisonLookupProjection {
+                    identity: self.0.identity.clone(),
+                    receipt: Some(self.0.clone()),
+                },
+            )
+        }
+        async fn reserve_and_claim(
+            &self,
+            _: &ConsumerPoisonIdentity,
+            _: &str,
+            _: u32,
+            _: Uuid,
+            _: Duration,
+        ) -> std::result::Result<
+            rustok_iggy_connector_ports::ConsumerPoisonClaimProjection,
+            rustok_iggy_connector_ports::ConsumerPoisonReceiptError,
+        > {
+            panic!("foreign receipt must not claim")
+        }
+        async fn mark_published(
+            &self,
+            _: &ConsumerPoisonIdentity,
+            _: Uuid,
+        ) -> std::result::Result<(), rustok_iggy_connector_ports::ConsumerPoisonReceiptError>
+        {
+            panic!("foreign receipt must not publish")
+        }
+        async fn mark_acknowledged(
+            &self,
+            _: &ConsumerPoisonIdentity,
+        ) -> std::result::Result<(), rustok_iggy_connector_ports::ConsumerPoisonReceiptError>
+        {
+            panic!("foreign receipt must not settle")
+        }
+    }
+
+    #[tokio::test]
+    async fn substituted_terminal_receipt_cannot_authorize_source_ack() {
+        let identity = ConsumerPoisonIdentity::new(
+            Uuid::from_u128(7),
+            "group",
+            "stream",
+            "topic",
+            1,
+            42,
+            vec![7],
+        )
+        .unwrap();
+        let foreign = ConsumerPoisonIdentity::new(
+            identity.delivery_id(),
+            "other-group",
+            "stream",
+            "topic",
+            1,
+            42,
+            vec![7],
+        )
+        .unwrap();
+        let provider = ForeignReceipt(ConsumerPoisonReceipt {
+            publication_id: foreign.publication_id(),
+            identity: foreign,
+            state: ConsumerPoisonReceiptState::Published,
+            stable_error_code: "fixture.decode".into(),
+            first_delivery_attempt_count: 1,
+        });
+        let policy = NeutralPoisonPolicy {
+            retry: ConsumerRetryPolicy::new(
+                &crate::RelayRetryPolicy {
+                    max_attempts: 2,
+                    base_backoff_ms: 100,
+                    max_backoff_ms: 100,
+                },
+                None,
+            )
+            .unwrap(),
+            dlq_enabled: true,
+            metrics_consumer: None,
+        };
+        let (_stop_tx, mut stop) = watch::channel(false);
+        let result = acknowledge_neutral_result(&provider, &identity, policy, &mut stop, || {
+            panic!("foreign receipt must not ACK");
+            #[allow(unreachable_code)]
+            std::future::ready(Ok(()))
+        })
+        .await;
+        assert_eq!(result, Err(NeutralPoisonError::Lookup));
+    }
+
     #[tokio::test]
     async fn shutdown_during_neutral_poison_settlement_retry_is_cooperative() {
         // The connector rejects this unsupported production backend as a
         // retryable storage failure; no broker or database effect is attempted.
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let store = ConsumerPoisonReceiptStore::new(db);
+        let store = rustok_iggy_connector::migrations::ConsumerPoisonReceiptStore::new(db);
         let identity = ConsumerPoisonIdentity::new(
             Uuid::from_u128(1),
             "fixture-group",
@@ -1027,7 +1141,7 @@ mod tests {
             assert_eq!(entry.payload.as_slice(), &[0xff, 0x00, 0x7f]);
             assert_eq!(
                 entry.broker_message_id(),
-                Some(rustok_iggy::consumer_poison_publication_id(
+                Some(consumer_poison_publication_id(
                     poison.delivery_id(),
                     "fixture-group"
                 ))
