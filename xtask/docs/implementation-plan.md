@@ -729,6 +729,19 @@ control. Fixture effective policy and direct delivery of durable envelopes
 are explicit boundaries: broker acknowledgement/retry, full host middleware,
 remote projection readers and FBA actual-provider composition remain separate.
 
+**Selected native projection Channel locale increment.** Extend the real
+PostgreSQL Index/Search consumer with a separately published English copy
+alongside the existing French records. A narrowed, fixture-local Channel
+projection admits only English while both transports still request French:
+browse and ranked search must return the exact English result, and must
+return no results for missing, unbound or foreign locale projections despite
+valid independent tenant/Channel and module authorities. A French continuation
+is invalid after the effective selection changes to English. Preserve the
+existing owner effect count and exact publication/revision controls, and
+require a disposable raw-locale-selector bypass to fail at the actual Index
+assertion, in addition to the mounted title control. This is selected-provider
+evidence, not production host locale middleware; record execution separately.
+
 **Selected remote FBA administration increment.** The dedicated
 `--generated-selected-fba-admin-api-tests-only --postgres` profile compiles
 an external selected Distribution and the actual generated owner service,
