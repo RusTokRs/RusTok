@@ -34,21 +34,33 @@ pub(super) fn preview(offline: bool, postgres: bool, compile_only: bool) -> serd
     serde_json::json!({
         "profile": "generated-selected-fba-broker-api-tests-only",
         "fixture": public::FIXTURE,
-        "requires_postgres": true,
+        "requires_postgres": !compile_only,
         "postgres_selected": postgres,
         "compile_only": compile_only,
-        "external_services": [
-            format!("two separately created disposable PostgreSQL databases with pg_trgm via {GENERATED_POSTGRES_URL}"),
-            format!("independent Iggy on an explicitly isolated loopback address via {ADDRESS}, {USERNAME}, {PASSWORD}"),
-            "actual generated owner with ephemeral OpenSSL private CA"
-        ],
-        "providers": [
-            "real selected Distribution Remote LocalizedIndex binding and PostgreSQL Index/Search",
-            "actual broker-only OutboxRelay and persistent IggyModuleDelivery, with handler and cursor obligations in owner DB",
-            "actual TLS owner and distinct fixture record and Index credentials"
-        ],
-        "negative": {"in_case": "owner outage must leave broker cursor unacknowledged, both obligations pending and no projection rows"},
-        "redelivery": "after durable completion and source retention, replay genuine sealed envelope via Iggy; cursor advances without another business effect",
+        "external_services": if compile_only {
+            Vec::<String>::new()
+        } else {
+            vec![
+                format!("two separately created disposable PostgreSQL databases with pg_trgm via {GENERATED_POSTGRES_URL}"),
+                format!("independent Iggy on an explicitly isolated loopback address via {ADDRESS}, {USERNAME}, {PASSWORD}"),
+                "actual generated owner with ephemeral OpenSSL private CA".to_owned()
+            ]
+        },
+        "providers": if compile_only {
+            vec!["compile generated broker harness and verify selected provider features; no live provider selected"]
+        } else {
+            vec![
+                "real selected Distribution Remote LocalizedIndex binding and PostgreSQL Index/Search",
+                "actual broker-only OutboxRelay and persistent IggyModuleDelivery, with handler and cursor obligations in owner DB",
+                "actual TLS owner and distinct fixture record and Index credentials"
+            ]
+        },
+        "negative": if compile_only {
+            serde_json::Value::Null
+        } else {
+            serde_json::json!({"in_case": "owner outage must leave broker cursor unacknowledged, both obligations pending and no projection rows"})
+        },
+        "redelivery": if compile_only { None } else { Some("after durable completion and source retention, replay genuine sealed envelope via Iggy; cursor advances without another business effect") },
         "lock_resolution_graph": preview_cargo(offline, "tree", &port_api::external_graph(manifest)),
         "feature_graph": preview_cargo(offline, "tree", &shared::features_args(manifest)),
         "command": preview_cargo(offline, "test", &test_args(manifest, compile_only)),
@@ -194,11 +206,92 @@ mod tests {
         assert_eq!(plan["runtime_verified"], false);
         assert!(plan["command"].to_string().contains(CASE));
         assert!(plan["external_services"].to_string().contains(ADDRESS));
-        let compile = preview(false, true, true);
-        assert_eq!(compile["compile_only"], true);
-        assert!(compile["command"].to_string().contains("--no-run"));
-        assert!(!compile["command"].to_string().contains("--ignored"));
+        assert_eq!(plan["requires_postgres"], true);
+        assert_eq!(plan["postgres_selected"], true);
+        assert!(!plan["negative"].is_null());
+        assert!(!plan["redelivery"].is_null());
+        assert_eq!(
+            plan["command"],
+            serde_json::json!([
+                "cargo",
+                "test",
+                "--locked",
+                "--manifest-path",
+                "<disposable>/selected-fba-broker/Cargo.toml",
+                "--test",
+                "broker_transport",
+                CASE,
+                "--",
+                "--exact",
+                "--ignored"
+            ])
+        );
         syn::parse_file(SOURCE).unwrap();
         syn::parse_file(TLS_IDENTITY).unwrap();
+    }
+
+    #[test]
+    fn broker_compile_only_preview_has_no_runtime_requirements_or_claims() {
+        for offline in [false, true] {
+            let runtime = preview(offline, true, false);
+            let compile = preview(offline, false, true);
+            assert_eq!(compile["requires_postgres"], false);
+            assert_eq!(compile["postgres_selected"], false);
+            assert_eq!(compile["compile_only"], true);
+            assert_eq!(compile["runtime_verified"], false);
+            assert_eq!(compile["external_services"], serde_json::json!([]));
+            assert!(compile["negative"].is_null());
+            assert!(compile["redelivery"].is_null());
+            assert_eq!(
+                compile["lock_resolution_graph"],
+                runtime["lock_resolution_graph"]
+            );
+            assert_eq!(compile["feature_graph"], runtime["feature_graph"]);
+            let mut expected = vec!["cargo", "test"];
+            if offline {
+                expected.push("--offline");
+            }
+            expected.extend([
+                "--locked",
+                "--manifest-path",
+                "<disposable>/selected-fba-broker/Cargo.toml",
+                "--test",
+                "broker_transport",
+                "--no-run",
+            ]);
+            assert_eq!(compile["command"], serde_json::json!(expected));
+        }
+    }
+
+    #[test]
+    fn broker_cli_refuses_mixed_modes_and_unselected_runtime() {
+        let profile = "--generated-selected-fba-broker-api-tests-only";
+        for args in [
+            [profile, "--compile-only", "--postgres"],
+            [profile, "--postgres", "--compile-only"],
+        ] {
+            let args = args.map(str::to_owned);
+            assert!(
+                super::super::command(&args)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("select separate broker verification modes")
+            );
+        }
+        assert!(
+            super::super::command(&[profile.to_owned()])
+                .unwrap_err()
+                .to_string()
+                .contains("requires explicit --postgres")
+        );
+        assert!(
+            super::super::command(&[
+                "--generated-api-tests-only".to_owned(),
+                "--compile-only".to_owned()
+            ])
+            .unwrap_err()
+            .to_string()
+            .contains("limited to the selected FBA broker profile")
+        );
     }
 }

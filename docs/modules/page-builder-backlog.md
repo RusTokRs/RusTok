@@ -289,7 +289,7 @@ Remaining release work, with owners:
    nonce-bearing HTML `private, no-store`, and refuses ETag/304 caching of nonce-bearing Pages
    responses; this remains unverified in the actual host. The Next storefront now has request-local
    nonce/CSP host wiring: published landing CSS, home/blog JSON-LD and custom 404 use the response
-   nonce; the single landing `<style>` element is registered and style attributes are removed.
+   nonce; only nonempty authored CSS uses the registered landing `<style>` element; static host CSS supplies containment and capability/Forum rules with no runtime style for empty authored CSS. Style attributes are removed.
    The production HTTP test (`npm run test:csp-runtime` after `npm run build`) verifies the home
    response's CSP/SSR nonce agreement and rotation, spoof resistance, no-store headers and custom
    404. It does not exercise a published landing or blog JSON-LD. Fatal `global-error` behavior,

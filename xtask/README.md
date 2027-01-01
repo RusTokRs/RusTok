@@ -577,7 +577,9 @@ generated source into a private CAS, create and read two immutable native
 composition build candidates, verify intake/lease replay and authorization,
 and prove the serving snapshot has not changed. This is the native candidate
 boundary, not dynamic module installation, a signed native release, or
-production deployment. No full server compilation or general suite is needed.
+production deployment. The dry-run lists two separate fully qualified Cargo
+commands with `--exact --ignored`; execution attempts both individually even
+if one fails. No full server compilation or general suite is needed.
 
 Use `cargo xtask module verify-scaffold --generated-native-server-publication-tests-only --postgres`
 for the next isolated native publication boundary. It creates a real generated
@@ -587,11 +589,15 @@ Ed25519 signature, and settles/reverifies the real owner receipt against
 disposable PostgreSQL. Wrong code, lease, toolchain, signer, layer, revoked
 authority, receipt conflicts and immutable-row mutations fail closed. This
 does not compile production Core, contact a registry, use KMS/Cosign, authorize
-installation, or change serving state.
+installation, or change serving state. Its preview and execution select only
+the exact named publication case.
 
 The publication profile also exercises the mandatory owner reservation and
 exact signing attempt, refusal before reservation, checks of the same
-inventory and authority, and immutable settlement.
+inventory and authority, and immutable settlement. Its populated rollback
+control removes empty later ledgers in reverse dependency order, requires
+the specific nonempty intent/publication migration errors, and rolls back
+the transaction to preserve the receipt, intent and dependent ledgers.
 
 Use `cargo xtask module verify-scaffold --generated-selected-fba-public-projection-api-tests-only --postgres`
 for the actual selected **remote FBA** public projection composition. A
@@ -632,8 +638,12 @@ through `RUSTOK_SCAFFOLD_TEST_IGGY_USERNAME` and
 broker-only relay, registered persistent group and real Index/Search check
 independent broker acceptance, handler/cursor obligations, retention holds,
 redelivery after owner recovery and replay after source retention. A
-restricted computer may use `--compile-only` to compile the named harness
-without services; that result is not runtime evidence. The dedicated Generated FBA broker evidence workflow executes only this
+restricted computer may use `cargo xtask module verify-scaffold
+--generated-selected-fba-broker-api-tests-only --compile-only` (without
+`--postgres`) to compile the same named harness without PostgreSQL, Iggy,
+OpenSSL or fixture credentials. The dry-run lists no runtime service
+requirements or runtime assertions; the two modes are mutually exclusive.
+Compilation is not runtime evidence. The dedicated Generated FBA broker evidence workflow executes only this
 profile on a pinned Iggy release and disposable PostgreSQL, not the general
 platform suite.
 

@@ -179,13 +179,31 @@ async fn postgres_generated_native_server_publication_contract() {
         assert_eq!(count(&db, "registry_module_releases").await, 0);
         assert_eq!(count(&db, "module_native_release_admissions").await, 0);
         let tx = db.begin().await.unwrap();
-        release_admission
-            .down(&SchemaManager::new(&tx))
-            .await
-            .unwrap();
-        assert!(widening.down(&SchemaManager::new(&tx)).await.is_err());
+        let manager = SchemaManager::new(&tx);
+        // Remove only empty later ledgers in reverse dependency order. A
+        // foreign-key failure must not masquerade as the receipt guard.
+        install_grant.down(&manager).await.unwrap();
+        bundle_intent.down(&manager).await.unwrap();
+        release_admission.down(&manager).await.unwrap();
+        assert!(matches!(
+            signing_intent.down(&manager).await.unwrap_err(),
+            sea_orm::DbErr::Migration(message)
+                if message == "native server signing intents require forward migration"
+        ));
+        assert!(matches!(
+            widening.down(&manager).await.unwrap_err(),
+            sea_orm::DbErr::Migration(message)
+                if message == "verified native server publications require forward migration"
+        ));
         tx.rollback().await.unwrap();
         assert_eq!(count(&db, "module_native_server_publications").await, 1);
+        assert_eq!(
+            count(&db, "module_native_server_publication_intents").await,
+            1
+        );
+        assert_eq!(count(&db, "module_native_release_admissions").await, 0);
+        assert_eq!(count(&db, "module_native_release_bundle_intents").await, 0);
+        assert_eq!(count(&db, "module_native_release_install_grants").await, 0);
         Ok::<_, sea_orm::DbErr>(())
     })
     .await

@@ -170,6 +170,10 @@ export async function proxy(request: NextRequest): Promise<Response> {
   const requestHeaders = new Headers(request.headers);
   // This request-only capability is issued by the proxy, never by a caller.
   requestHeaders.delete(STOREFRONT_LOCALE_MODE_HEADER);
+  // CSP request headers are host capabilities too. Strip incoming values in
+  // every branch, including API/resource bypasses and non-strict development.
+  requestHeaders.delete(CSP_NONCE_HEADER);
+  requestHeaders.delete(CSP_POLICY_HEADER);
   const path = request.nextUrl.pathname;
   let web: StorefrontWebBinding | null;
   try {
@@ -191,7 +195,7 @@ export async function proxy(request: NextRequest): Promise<Response> {
     // listening hostname. Preserve the original request and verified binding.
     return forwardStorefrontWebGraphql(request, web);
   }
-  if (shouldBypassCspForNonDocumentResource(path, request.headers)) {
+  if (shouldBypassCspForNonDocumentResource(request.headers)) {
     return NextResponse.next({ request: { headers: requestHeaders } });
   }
 
@@ -224,7 +228,7 @@ export async function proxy(request: NextRequest): Promise<Response> {
 
 export const config = {
   // Do not exclude every dotted pathname: dynamic slugs and HTML 404s still
-  // need the document policy. Resource fetches are bypassed above by request
-  // destination/Accept instead of by guessing from the pathname alone.
+  // need the document policy. Only explicit subresource fetch destinations
+  // may bypass it, and document/RSC signals take precedence.
   matcher: ["/", "/api/:path*", "/((?!api(?:/|$)|_next(?:/|$)|_vercel(?:/|$)).*)"],
 };

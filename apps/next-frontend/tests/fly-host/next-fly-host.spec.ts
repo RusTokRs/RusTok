@@ -4,7 +4,7 @@
  * See the LICENSE file in the project root for full license terms.
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
@@ -23,6 +23,159 @@ type MockRequest = {
   tenant: string | null;
 };
 type MockState = { requests: MockRequest[] };
+
+type CspViolation = { directive: string; disposition: SecurityPolicyViolationEvent['disposition'] };
+declare global {
+  interface Window {
+    __rustokCspViolations?: CspViolation[];
+  }
+}
+
+async function observeCsp(page: Page) {
+  // Run before any document scripts or styles. Keep only bounded directive
+  // names, never the nonce, URL, or potentially sensitive sample text.
+  await page.addInitScript(() => {
+    const violations: CspViolation[] = [];
+    window.__rustokCspViolations = violations;
+    document.addEventListener('securitypolicyviolation', (event) => {
+      violations.push({ directive: event.effectiveDirective, disposition: event.disposition });
+    });
+  });
+}
+
+async function enforcedCspViolations(page: Page) {
+  return page.evaluate(async () => {
+    // Allow render-triggered violation events to reach the document listener.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const violations = window.__rustokCspViolations;
+    if (!violations) throw new Error('CSP observer was not installed');
+    return violations
+      .filter(({ disposition }) => disposition === 'enforce')
+      .map(({ directive }) => directive);
+  });
+}
+
+function assertStrictDocumentPolicy(response: Response | null): string {
+  expect(response?.status()).toBe(200);
+  const policy = response?.headers()['content-security-policy'] ?? '';
+  const nonce = policy.match(/'nonce-([^']+)'/)?.[1];
+  expect(Boolean(nonce), 'production document has a CSP nonce').toBe(true);
+  expect(policy).toContain("script-src-attr 'none'");
+  expect(policy).toContain("style-src-attr 'none'");
+  expect(policy).not.toMatch(/unsafe-inline|unsafe-eval/);
+  expect(response?.headers()['cache-control']).toContain('no-store');
+  if (!nonce) throw new Error('Missing production document nonce');
+  return nonce;
+}
+
+test('production CSP keeps published Forum styles active across client navigation', async ({ page }) => {
+  test.skip(process.env.FLY_HOST_NEXT_MODE === 'dev', 'requires the enforced production policy');
+  await observeCsp(page);
+
+  const response = await page.goto('/ru/modules/forum', { waitUntil: 'load' });
+  const documentNonce = assertStrictDocumentPolicy(response);
+  const documentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
+  const layoutStyle = page.locator('[data-rustok-forum-layout-host] .fly-page-container:visible > style[data-fly-landing-styles="true"]');
+  const topicMarker = page.locator('[data-testid="topic-layout-marker"]:visible');
+  const faq = page.getByRole('link', { name: faqTitle, exact: true });
+  await expect(faq).toHaveAttribute('href', faqPath);
+  const visibleLanding = page.locator('[data-rustok-forum-layout-host] .fly-page-container:visible');
+  await expect(visibleLanding).toHaveCount(1);
+  await expect(visibleLanding).toHaveCSS('isolation', 'isolate');
+  await expect(visibleLanding).toHaveCSS('contain', 'layout style');
+  // The fixture index has no authored CSS. Host containment is bundled, so
+  // the document needs no inline style element for this publication.
+  await expect(layoutStyle).toHaveCount(0);
+  expect(await enforcedCspViolations(page)).toEqual([]);
+
+  await faq.click();
+  await expect(page).toHaveURL(new RegExp(faqPath + '$'));
+  // Production RSC streaming can retain a hidden copy; assert the one
+  // actually rendered to the customer, never a positional first match.
+  await expect(topicMarker).toHaveCount(1);
+  await expect(topicMarker).toHaveCSS('color', 'rgb(20, 30, 40)');
+  await expect(visibleLanding).toHaveCSS('contain', 'layout style');
+  await expect(visibleLanding).toHaveCSS('isolation', 'isolate');
+  await expect(page.getByRole('heading', { name: faqTitle, level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
+  await expect(layoutStyle).toHaveCount(1);
+  await expect.poll(() => layoutStyle.evaluate((element, expected) => {
+    const style = element as HTMLStyleElement;
+    return style.nonce === expected && Boolean(style.sheet);
+  }, documentNonce)).toBe(true);
+  expect(await enforcedCspViolations(page)).toEqual([]);
+
+  // A fresh document must rotate its nonce and preserve the same visual layout.
+  const reloaded = await page.reload({ waitUntil: 'load' });
+  const nextNonce = assertStrictDocumentPolicy(reloaded);
+  expect(nextNonce === documentNonce).toBe(false);
+  // Production RSC streaming can retain a hidden copy; assert the one
+  // actually rendered to the customer, never a positional first match.
+  await expect(topicMarker).toHaveCount(1);
+  await expect(topicMarker).toHaveCSS('color', 'rgb(20, 30, 40)');
+  await expect(visibleLanding).toHaveCSS('contain', 'layout style');
+  await expect(visibleLanding).toHaveCSS('isolation', 'isolate');
+  await expect(layoutStyle).toHaveCount(1);
+  await expect.poll(() => layoutStyle.evaluate((element, expected) => {
+    const style = element as HTMLStyleElement;
+    return style.nonce === expected && Boolean(style.sheet);
+  }, nextNonce)).toBe(true);
+  expect(await enforcedCspViolations(page)).toEqual([]);
+});
+
+test('production CSP refuses unnonced inline script, style element and style attribute', async ({ page }) => {
+  test.skip(process.env.FLY_HOST_NEXT_MODE === 'dev', 'requires the enforced production policy');
+  await observeCsp(page);
+  // Test a parser-inserted inline script, not script injection from a trusted
+  // JS execution context: strict-dynamic intentionally permits trusted scripts
+  // to load dependencies. Preserve the actual server's policy exactly and
+  // change only the test document's markup, not the application or its headers.
+  let originalPolicy: string | undefined;
+  await page.route('**/en/pages/smoke', async (route) => {
+    const upstream = await route.fetch();
+    expect(upstream.status()).toBe(200);
+    const headers = { ...upstream.headers() };
+    originalPolicy = headers['content-security-policy'];
+    const html = await upstream.text();
+    expect(html).toContain('</head>');
+    const script = '<script data-rustok-csp-probe="true">document.documentElement.setAttribute("data-csp-probe-executed", "true")</script>';
+    const body = html.replace('</head>', script + '</head>');
+    // The replacement body is decoded and has a different byte count.
+    delete headers['content-length'];
+    delete headers['content-encoding'];
+    await route.fulfill({ response: upstream, headers, body });
+  }, { times: 1 });
+  const response = await page.goto('/en/pages/smoke', { waitUntil: 'load' });
+  assertStrictDocumentPolicy(response);
+  expect(Boolean(originalPolicy) && response?.headers()['content-security-policy'] === originalPolicy).toBe(true);
+  await expect(page.locator('script[data-rustok-csp-probe="true"]')).toHaveCount(1);
+  await expect(page.locator('html')).not.toHaveAttribute('data-csp-probe-executed', 'true');
+  await expect(page.getByTestId('real-panel')).toHaveCSS('color', 'rgb(1, 2, 3)');
+  await expect.poll(() => enforcedCspViolations(page)).toEqual(['script-src-elem']);
+
+  // Insert the two harmless style probes through DOM APIs. The actual
+  // response policy must reject both without breaking the published CSS.
+  await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.id = 'csp-refusal-probe';
+    probe.textContent = 'CSP probe';
+    document.body.append(probe);
+    probe.setAttribute('style', 'color: rgb(111, 222, 123)');
+
+    const style = document.createElement('style');
+    style.textContent = '#csp-refusal-probe { background-color: rgb(222, 111, 123); }';
+    document.head.append(style);
+  });
+
+  await expect.poll(() => enforcedCspViolations(page)).toEqual(expect.arrayContaining([
+    'script-src-elem', 'style-src-elem', 'style-src-attr',
+  ]));
+  const probe = page.locator('#csp-refusal-probe');
+  await expect(probe).toBeVisible();
+  await expect(page.locator('html')).not.toHaveAttribute('data-csp-probe-executed', 'true');
+  await expect(probe).not.toHaveCSS('color', 'rgb(111, 222, 123)');
+  await expect(probe).not.toHaveCSS('background-color', 'rgb(222, 111, 123)');
+});
 
 test('assigned site root renders the exact locale published landing and scoped CSS', async ({ page }) => {
   for (const [locale, title, blog, forum] of [
@@ -53,6 +206,9 @@ test('Blog composes the published Page Builder homepage and the owner archive', 
   // Production streaming may include a second, hidden copy of the landing.
   const published = page.getByRole('heading', { name: 'Published Blog smoke homepage', exact: true });
   await expect(published).toBeVisible();
+  const blogLanding = page.locator('.fly-page-container:visible').filter({ has: published });
+  await expect(blogLanding).toHaveCSS('contain', 'layout style');
+  await expect(blogLanding.locator('style[data-fly-landing-styles="true"]')).toHaveCount(0);
   const archive = page.getByRole('link', { name: 'Browse the smoke archive', exact: true });
   await expect(archive).toHaveAttribute('href', '/en/blog?view=archive');
   await archive.click();
@@ -137,10 +293,12 @@ test('shared demo links open the canonical Forum FAQ and its accepted reply', as
   await expect(page).toHaveURL(/\/ru\/modules\/forum$/);
   const faq = page.getByRole('link', { name: faqTitle, exact: true });
   await expect(faq).toHaveAttribute('href', faqPath);
-  const homeStyle = page.locator('[data-rustok-forum-layout-host] style[data-fly-landing-styles="true"]');
-  const documentNonce = await homeStyle.evaluate(element => (element as HTMLStyleElement).nonce);
+  const forumLanding = page.locator('[data-rustok-forum-layout-host] .fly-page-container:visible');
+  await expect(forumLanding).toHaveCount(1);
+  await expect(forumLanding).toHaveCSS('contain', 'layout style');
+  await expect(forumLanding.locator('style[data-fly-landing-styles="true"]')).toHaveCount(0);
+  const documentNonce = await page.locator('script[nonce]').first().evaluate(element => (element as HTMLScriptElement).nonce);
   expect(Boolean(documentNonce), 'initial Forum document has CSP nonce').toBe(true);
-  expect(await homeStyle.evaluate(element => Boolean((element as HTMLStyleElement).sheet))).toBe(true);
   const documentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
   await faq.click();
   await expect(page).toHaveURL(new RegExp(faqPath + '$'));
@@ -175,13 +333,11 @@ test('shared demo links open the canonical Forum FAQ and its accepted reply', as
 });
 
 test('Forum heading fallback is visible until its matching owner heading renders', async ({ page }) => {
-  const nextSource = await readFile(resolve(process.cwd(),
-    'packages/rustok-pages/src/components/page-builder-content.tsx'), 'utf8');
+  const nextCss = await readFile(resolve(process.cwd(),
+    'packages/rustok-pages/src/components/landing-host.css'), 'utf8');
   const nativeSource = await readFile(resolve(process.cwd(),
     '../../crates/modules/rustok-page-builder/storefront/src/lib.rs'), 'utf8');
-  // Use the actual host-owned CSS constants, not a copied selector.
-  const nextDeclaration = nextSource.split('const FORUM_HEADING_CSS =')[1].split(';')[0];
-  const nextCss = Array.from(nextDeclaration.matchAll(/"([^"]*)"/g), match => match[1]).join('');
+  // Read the actual package stylesheet and Rust-owned CSS, not a copied selector.
   const nativeCss = nativeSource.match(/const FORUM_HEADING_CSS: &str = "([^"]+)";/)?.[1] ?? '';
   for (const [css, markup] of [
     [nextCss, '<div data-rustok-forum-layout-host><div><div class="fly-page-container"><div data-fly-page-body>BODY</div></div></div><div id="owner"></div></div>'],

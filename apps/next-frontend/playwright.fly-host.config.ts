@@ -7,7 +7,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 // A separate, slower smoke test: build and run the actual Next production host against a fake
-// local API. It must not be confused with the real backend, deployment, or CSP acceptance.
+// local API. The CSP cases exercise the production browser policy of this fixture host,\n// not an installed backend or deployed policy.
 function portFromEnv(name: string, fallback: number): number {
   const port = Number(process.env[name] || fallback);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`Invalid ${name}`);

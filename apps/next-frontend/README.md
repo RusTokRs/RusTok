@@ -61,7 +61,9 @@ Blog archive and Forum feed independently of the broad smoke matrix; choose
 `demo_only` for just that job. It checks the authored links, the locale-specific
 published home, and fixture-backed owner listings, with explicit typecheck and
 production build diagnostics. It does not test the real backend, deployment, or
-deployed CSP.
+deployed CSP. The focused [Next Storefront CSP workflow](../../.github/workflows/next-storefront-csp.yml)
+selects published-home, Blog JSON-LD, Forum heading/navigation and the two production CSP browser cases,
+including forbidden DOM script/style probes, client-navigation nonce retention and static landing host rules.
 
 For the **already installed** default Content demo, launch the two independent
 production Next storefronts against their respective demo-on and demo-off

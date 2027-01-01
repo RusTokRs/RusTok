@@ -336,6 +336,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         !compile_only || selected_fba_broker_api,
         "--compile-only is limited to the selected FBA broker profile"
     );
+    ensure!(
+        !compile_only || !generated_postgres,
+        "--compile-only and --postgres select separate broker verification modes"
+    );
+    let selected_fba_broker_runtime = selected_fba_broker_api && !compile_only;
     let selected_fba_projection_tls =
         profile == Some("--generated-selected-fba-public-tls-projection-api-tests-only");
     let selected_fba_projection_api = profile
@@ -375,7 +380,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     ensure!(
         !(selected_projection_api
             || selected_fba_projection_api
-            || selected_fba_broker_api
+            || selected_fba_broker_runtime
             || selected_fba_admin_api
             || selected_standalone_form_api
             || selected_next_admin_api
@@ -439,7 +444,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&preview())?);
         return Ok(());
     }
-    if generated_postgres && !compile_only {
+    if generated_postgres {
         ensure!(
             std::env::var(GENERATED_POSTGRES_URL).is_ok_and(|url| {
                 url.starts_with("postgres://") || url.starts_with("postgresql://")
@@ -447,13 +452,12 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--postgres requires an explicitly disposable {GENERATED_POSTGRES_URL} with CREATE DATABASE"
         );
     }
-    if !compile_only
-        && (remote_tls_api
-            || remote_release_api
-            || remote_package_api
-            || selected_fba_tls_api
-            || selected_fba_projection_tls
-            || selected_fba_broker_api)
+    if remote_tls_api
+        || remote_release_api
+        || remote_package_api
+        || selected_fba_tls_api
+        || selected_fba_projection_tls
+        || selected_fba_broker_runtime
     {
         ensure!(
             Command::new("openssl")
@@ -463,7 +467,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "Remote TLS RecordPort requires an installed OpenSSL executable"
         );
     }
-    if selected_fba_broker_api && !compile_only {
+    if selected_fba_broker_runtime {
         selected_fba_broker_api::validate_broker_environment()?;
     }
     if explicit_api {
