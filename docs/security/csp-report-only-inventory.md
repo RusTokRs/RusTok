@@ -108,6 +108,24 @@ The Next exception register contains no entries and the source gate observes **0
 
 The Next storefront request-local policy is enforced in production (or with `RUSTOK_STRICT_CSP=1`); Next admin is not yet part of this proxy integration. Host-generated nonce/policy headers, HTML/RSC precedence, and explicit subresource classification remain enforced. The zero ratchet does not prove work across real services or all browser UI stacks.
 
+### Next admin shell preparation
+
+Next Admin now keeps color scheme and transition suppression in bundled CSS,
+synchronizes the browser theme-color meta from the effective class, and uses a
+native indeterminate route-loading progress control. The custom root inline
+bootstrap and NProgress runtime have been removed. The focused production-host
+browser suite checks persisted/system theme and slow-route loading with a
+fixture public login-options endpoint; this is not an enforced CSP or
+authenticated dashboard acceptance run. The next-themes framework bootstrap
+still requires an explicit document nonce. Sonner 2.0.8 also ships a runtime
+stylesheet with toast-scoped transition suppression and dynamically positions
+visible toasts with style props. This is a separate known CSP blocker: the
+shell test distinguishes the initially loaded Sonner stylesheet from a global
+next-themes transition suppressor and rejects any added or modified style
+through system-theme switches. No CSP exception is registered for Sonner;
+its stylesheet delivery and actual toast interactions must be remediated and
+verified under the enforced policy.
+
 ### Classic admin boundary
 
 The bundled classic admin bootstrap no longer writes `document.documentElement.style`. It toggles only the `dark` class, while `apps/admin/input.css` owns `color-scheme: light` and `color-scheme: dark`; the document declares `<meta name="color-scheme" content="light dark">`.

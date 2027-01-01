@@ -46,6 +46,18 @@ Turbopack serves the local admin on IPv4 loopback. The public backend contract r
 - Implements the same typed snake_case route-selection contract as the Leptos admin host, but through local Next helpers instead of shared Rust code.
 - Shares SEO control-plane API adapters in `src/shared/api/seo.ts` with REST primary (rollout-gated) + GraphQL secondary path reads for targets, diagnostics, sitemap jobs, and bulk jobs.
 
+## CSP shell preparation
+
+The root shell uses class-only light/dark theming and a static stylesheet for
+native color scheme and transition suppression. The browser theme-color meta
+follows the effective class after hydration; no host inline bootstrap script
+or dynamically injected theme stylesheet remains. Next App Router loading
+streams a native localized indeterminate progress control instead of
+intercepting links with NProgress. Run the focused production-host browser
+contract via `npx playwright test --config=playwright.csp-shell.config.ts`.
+This is not full admin CSP enforcement: framework and next-themes nonce
+integration and authenticated interaction/deployment validation remain open.
+
 ## Docs
 
 - [App docs](./docs/README.md)

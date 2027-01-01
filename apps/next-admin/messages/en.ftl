@@ -189,6 +189,7 @@ app-menu-security = Security
 app-menu-signOut = Sign out
 app-menu-signingOut = Signing out…
 app-menu-signOutFailed = Sign-out could not be confirmed. Retry sign-out or reload to check the current session.
+app-routeLoading = Loading page…
 app-brand-title = RusToK
 app-time-justNow = just now
 app-time-minutesAgo = min ago

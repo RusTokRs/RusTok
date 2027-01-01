@@ -301,6 +301,31 @@ requireMarkers("apps/server/src/middleware/security_headers.rs", [
   "style-src-attr 'none'",
   "content-security-policy-report-only",
 ]);
+requireMarkers("apps/next-admin/src/shared/lib/themes/theme-provider.tsx", [
+  "enableColorScheme={false}",
+  "disableTransitionOnChange={false}",
+  "bindDocumentTheme(document)",
+]);
+requireMarkers("apps/next-admin/src/shared/lib/themes/document-theme.ts", [
+  "root.classList.contains('dark')",
+  "root.classList.add('theme-switching')",
+  "root.classList.remove('theme-switching')",
+]);
+forbidMarkers("apps/next-admin/src/shared/lib/themes/document-theme.ts", [
+  ".style.", "createElement('style')", 'createElement("style")',
+]);
+requireMarkers("apps/next-admin/src/styles/globals.css", [
+  "color-scheme: light;", "color-scheme: dark;", ":root.theme-switching",
+  ".admin-route-loading", "prefers-reduced-motion",
+]);
+requireMarkers("apps/next-admin/src/app/loading.tsx", [
+  "<progress", "admin-route-loading", "aria-label={t('routeLoading')}",
+]);
+forbidMarkers("apps/next-admin/src/app/layout.tsx", [
+  "NextTopLoader", "dangerouslySetInnerHTML", "disableTransitionOnChange", "enableColorScheme",
+]);
+forbidMarkers("apps/next-admin/package.json", ['"nextjs-toploader"']);
+forbidMarkers("apps/next-admin/package-lock.json", ['"nextjs-toploader"', '"node_modules/nprogress"']);
 requireMarkers("apps/next-admin/src/shared/ui/forms/form-textarea.tsx", [
   "const TEXTAREA_RESIZE_CLASSES",
   "NonNullable<TextareaConfig['resize']>",
