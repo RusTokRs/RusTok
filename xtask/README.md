@@ -594,7 +594,10 @@ the exact named publication case.
 
 The publication profile also exercises the mandatory owner reservation and
 exact signing attempt, refusal before reservation, checks of the same
-inventory and authority, and immutable settlement.
+inventory and authority, and immutable settlement. Its populated rollback
+control removes empty later ledgers in reverse dependency order, requires
+the specific nonempty intent/publication migration errors, and rolls back
+the transaction to preserve the receipt, intent and dependent ledgers.
 
 Use `cargo xtask module verify-scaffold --generated-selected-fba-public-projection-api-tests-only --postgres`
 for the actual selected **remote FBA** public projection composition. A

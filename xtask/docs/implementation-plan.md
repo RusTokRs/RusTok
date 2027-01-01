@@ -1361,6 +1361,13 @@ and `--exact`, rather than a prefix that can collect additional tests. The
 preview and execution use the same commands; a failed governance case does
 not prevent the independent candidate case from reporting its own verdict.
 The publication profile likewise executes only its exact reviewed case.
+On current main the populated-publication rollback fixture must remove
+empty dependent install-grant, bundle-intent and admission ledgers in
+reverse order before asserting the specific immutable server signing-intent
+and publication migration refusals. An unrelated foreign-key error cannot
+count as a successful negative control. Rolling back the enclosing
+transaction restores the empty ledgers and preserves the exact receipt and
+signing intent.
 
 Exercise the separate native path with real generated source archived into
 the private, integrity-checked source CAS and a selected composition manifest.
