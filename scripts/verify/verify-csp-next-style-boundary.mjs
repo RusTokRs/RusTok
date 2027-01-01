@@ -17,12 +17,10 @@ const excludedDirectories = new Set([
   "node_modules",
   "out",
 ]);
-// The Next storefront owns exactly one reviewed runtime style element: the
-// published-landing stylesheet carries the active HTML document nonce. All other
-// Next sources remain at zero.
-const maxRegisteredFiles = 1;
+// Host and authored landing CSS now use same-origin external stylesheets.
+const maxRegisteredFiles = 0;
 const maxStyleAttributeSites = 0;
-const maxRuntimeStyleElements = 1;
+const maxRuntimeStyleElements = 0;
 const failures = [];
 
 function read(relativePath) {
@@ -438,8 +436,7 @@ requireMarkers("apps/next-frontend/src/shared/security/document-nonce.tsx", [
   "nonce={nonce}",
 ]);
 requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/page-builder-content.tsx", [
-  "scopeLandingCss(css, \".fly-page-container\")",
-  "{scopedCss ? <PublishedLandingStyles css={scopedCss} requestNonce={nonce} /> : null}",
+  "PublishedLandingFrame stylesheet={stylesheet}",
 ]);
 requireMarkers("apps/next-frontend/src/styles/globals.css", [
   '@import "../../packages/rustok-pages/src/components/landing-host.css";',
@@ -452,18 +449,30 @@ requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/landing-
   "[data-fly-host-cart-disabled]",
   "[data-rustok-forum-heading-fallback=",
 ]);
-requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/published-landing-styles.tsx", [
-  "useDocumentCspNonce(requestNonce)",
-  "data-fly-landing-styles=\"true\"",
-  "nonce={nonce}",
+requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/published-landing-frame.tsx", [
+  "landingStylesheetHref(path, stylesheet)",
+  "landingStylesheetScope(path, stylesheet)",
+  'rel="stylesheet"',
+  'data-fly-landing-scope={scope}',
+]);
+requireMarkers("apps/next-frontend/src/app/published-landing.css/route.ts", [
+  "parseLandingStylesheetRequest",
+  "readPublishedLandingStylesheet(descriptor)",
+  "scopeLandingCss(css,",
+  '"Cache-Control": "private, no-store"',
+  '"X-Content-Type-Options": "nosniff"',
+]);
+requireMarkers("apps/next-frontend/src/proxy.ts", [
+  "requestHeaders.delete(LANDING_STYLESHEET_PATH_HEADER)",
+  "requestHeaders.set(LANDING_STYLESHEET_PATH_HEADER, landingDocumentPath(path))",
+  "NextResponse.rewrite(target, { request: { headers: requestHeaders } })",
 ]);
 forbidMarkers("apps/next-frontend/packages/rustok-pages/src/components/page-builder-content.tsx", [
   "style={{",
-  "useMemo",
+  "PublishedLandingStyles",
 ]);
 requireMarkers("apps/next-frontend/src/app/[locale]/pages/[slug]/page.tsx", [
-  "getRequestCspNonce",
-  "nonce={nonce}",
+  'stylesheet={landingStylesheetDescriptor({ kind: "page", slug }, locale, landing)}',
 ]);
 requireMarkers("apps/next-frontend/src/app/[locale]/page.tsx", [
   "getRequestCspNonce",

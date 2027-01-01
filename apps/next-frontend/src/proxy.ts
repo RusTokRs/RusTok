@@ -30,6 +30,12 @@ import {
 import { forwardStorefrontWebGraphql } from "./shared/storefront/web-graphql";
 import { defaultLocale, locales } from "./i18n-config";
 import {
+  LANDING_STYLESHEET_QUERY,
+  LANDING_STYLESHEET_ROUTE,
+  LANDING_STYLESHEET_PATH_HEADER,
+  landingDocumentPath,
+} from "@rustok/pages-frontend/src/components/landing-stylesheet-reference";
+import {
   CSP_NONCE_HEADER,
   CSP_POLICY_HEADER,
   buildStrictCsp,
@@ -174,6 +180,7 @@ export async function proxy(request: NextRequest): Promise<Response> {
   // every branch, including API/resource bypasses and non-strict development.
   requestHeaders.delete(CSP_NONCE_HEADER);
   requestHeaders.delete(CSP_POLICY_HEADER);
+  requestHeaders.delete(LANDING_STYLESHEET_PATH_HEADER);
   const path = request.nextUrl.pathname;
   let web: StorefrontWebBinding | null;
   try {
@@ -194,6 +201,28 @@ export async function proxy(request: NextRequest): Promise<Response> {
     // A rewrite can replace the admitted storefront host with Next's own
     // listening hostname. Preserve the original request and verified binding.
     return forwardStorefrontWebGraphql(request, web);
+  }
+  // The browser sees the requested document pathname as the CSS URL, so
+  // document-relative resources keep their exact base across aliases. This
+  // internal rewrite is restricted to an actual stylesheet request and runs
+  // after host admission, before locale redirects and subresource bypass.
+  if (path === LANDING_STYLESHEET_ROUTE) {
+    return new NextResponse(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+  }
+  if (request.nextUrl.searchParams.has(LANDING_STYLESHEET_QUERY)) {
+    if ((request.method !== "GET" && request.method !== "HEAD") ||
+        request.headers.get("sec-fetch-dest") !== "style" ||
+        !shouldBypassCspForNonDocumentResource(request.headers)) {
+      return new NextResponse(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+    }
+    try {
+      requestHeaders.set(LANDING_STYLESHEET_PATH_HEADER, landingDocumentPath(path));
+    } catch {
+      return new NextResponse(null, { status: 400, headers: { "Cache-Control": "private, no-store" } });
+    }
+    const target = new URL(LANDING_STYLESHEET_ROUTE, request.url);
+    target.search = request.nextUrl.search;
+    return NextResponse.rewrite(target, { request: { headers: requestHeaders } });
   }
   if (shouldBypassCspForNonDocumentResource(request.headers)) {
     return NextResponse.next({ request: { headers: requestHeaders } });

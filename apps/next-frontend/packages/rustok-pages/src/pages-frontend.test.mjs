@@ -22,6 +22,14 @@ import {
 import { hasForumWorkspaceSlot, readForumWorkspacePlan } from "./components/forum-workspace-marker.ts";
 import { readBlogEditorialPlan } from "./components/blog-editorial-marker-plan.ts";
 import { scopeLandingCss } from "./components/css-scope.ts";
+import {
+  landingDocumentPath,
+  landingStylesheetDescriptor,
+  landingStylesheetHref,
+  landingStylesheetScope,
+  parseLandingStylesheetRequest,
+} from "./components/landing-stylesheet-reference.ts";
+import { cleanStorefrontHref } from "../../../src/shared/locale/public-path.ts";
 import { buyerHandoffHref, safeNavigationHref } from "./components/landing-bridge.ts";
 
 /**
@@ -251,10 +259,10 @@ test("the storefront route renders the landing of the page read and nothing else
 
   assert.ok(api.includes("query: STOREFRONT_PAGE_QUERY"));
   assert.ok(api.includes("return readStorefrontPage(response);"));
-  assert.ok(route.includes("const nonce = await getRequestCspNonce();"));
+  assert.ok(!route.includes("getRequestCspNonce"));
   assert.match(
     route,
-    /<PageBuilderContent\s+html=\{landing\.html\}\s+css=\{landing\.css\}\s+contentLocale=\{landing\.locale\}\s+nonce=\{nonce\}\s*\/>/
+    /<PageBuilderContent\s+html=\{landing\.html\}\s+stylesheet=\{landingStylesheetDescriptor\(\{ kind: "page", slug \}, locale, landing\)\}\s+contentLocale=\{landing\.locale\}\s*\/>/
   );
   const component = await readFile(
     new URL("./components/page-builder-content.tsx", import.meta.url),
@@ -262,7 +270,8 @@ test("the storefront route renders the landing of the page read and nothing else
   );
   assert.match(component, /data-fly-page-body="true"\s+lang=\{contentLocale\}/);
   assert.ok(!/\bbody\b/.test(route), "the route must not read the page body");
-  // The landing comes with the page: no second request, no artifact document to parse.
+  // The page markup still comes from the same owner read. The browser performs
+  // its separately revision-fenced CSS-only read; the page route never parses an artifact document.
   for (const source of [api, route]) {
     const code = source.replace(/^[ \t]*\/\/[^\r\n]*/gm, "").replace(/artifactHash/g, "");
     assert.doesNotMatch(code, /\/api\/pages\/|artifact\b|\bfetch\(/i);
@@ -274,12 +283,46 @@ test("host rules are static and an empty authored stylesheet needs no inline sty
   const stylesheet = await readFile(new URL("./components/landing-host.css", import.meta.url), "utf8");
   const globals = await readFile(new URL("../../../src/styles/globals.css", import.meta.url), "utf8");
   assert.equal(scopeLandingCss("  \n\t "), "");
-  assert.match(component, /scopedCss \? <PublishedLandingStyles css=\{scopedCss\} requestNonce=\{nonce\} \/> : null/);
+  assert.match(component, /PublishedLandingFrame stylesheet=\{stylesheet\}/);
+  const frame = await readFile(new URL("./components/published-landing-frame.tsx", import.meta.url), "utf8");
+  assert.match(frame, /href \? <link /);
+  assert.doesNotMatch(frame, /<style(?:\s|>)/);
   assert.doesNotMatch(component, /LANDING_CONTAINMENT_CSS|LANDING_CAPABILITY_CSS|FORUM_HEADING_CSS/);
   assert.ok(globals.includes('@import "../../packages/rustok-pages/src/components/landing-host.css";'));
   assert.ok(stylesheet.includes("contain: style layout !important"));
   assert.ok(stylesheet.includes("isolation: isolate !important"));
   assert.ok(stylesheet.includes("@layer rustok-landing-host"));
+});
+
+test("external stylesheet keeps the exact public document resource base and current publication identity", () => {
+  const landing = { locale: "fr", html: "<p>Page</p>", css: ".test { color: red; }", artifactHash: "a".repeat(64) };
+  const sources = [{ kind: "page", slug: "page" }, { kind: "home" }, { kind: "section", section: "FORUM_TOPIC" }, { kind: "category" }];
+  for (const source of sources) {
+    const descriptor = landingStylesheetDescriptor(source, "en", landing);
+    assert.ok(descriptor);
+    for (const path of ["/en/pages/page", "/en/forum/t/id/slug", "/", cleanStorefrontHref("/en/about", "en")]) {
+      const href = landingStylesheetHref(path, descriptor);
+      const stylesheet = new URL(href, "https://store.test");
+      const document = new URL(path + "?view=archive", "https://store.test");
+      assert.equal(stylesheet.pathname, document.pathname);
+      for (const relative of ["./image.png", "../asset.svg", "/root.svg", "?resource=1", "https://cdn.test/logo.png"]) {
+        assert.equal(new URL(relative, stylesheet).href, new URL(relative, document).href);
+      }
+      assert.deepEqual(parseLandingStylesheetRequest(stylesheet.searchParams), descriptor);
+      assert.notEqual(landingStylesheetScope(path, descriptor), landingStylesheetScope("/unrelated", descriptor));
+    }
+    const unchangedLocale = landingStylesheetScope("/en", descriptor);
+    assert.notEqual(unchangedLocale, landingStylesheetScope("/en", { ...descriptor, artifactLocale: "ru" }));
+    assert.notEqual(unchangedLocale, landingStylesheetScope("/en", { ...descriptor, artifactHash: "b".repeat(64) }));
+    const query = new URL(landingStylesheetHref("/en", descriptor), "https://store.test").searchParams;
+    query.append("locale", "ru");
+    assert.equal(parseLandingStylesheetRequest(query), null);
+  }
+  assert.equal(landingStylesheetDescriptor({ kind: "home" }, "en", { ...landing, css: " " }), null);
+  for (const path of ["//evil.test", "https://evil.test", "/\\evil.test", "/foo?bar=1", "/foo#hash"]) {
+    assert.throws(() => landingDocumentPath(path), /Invalid landing document path/);
+  }
+  assert.throws(() => landingStylesheetDescriptor({ kind: "home" }, "en", { ...landing, artifactHash: 'bad"hash' }), /Invalid published landing/);
 });
 
 test("scopeLandingCss wraps and remaps root body/html selectors to :scope", () => {

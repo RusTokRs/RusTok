@@ -8,6 +8,7 @@
 // an authorization test, or a substitute for exercising the real Product/Pricing/Cart services.
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 
 const port = Number(process.env.FLY_HOST_API_PORT || 3311);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid FLY_HOST_API_PORT');
@@ -17,6 +18,7 @@ const productId = '55555555-5555-4555-8555-555555555555';
 const cartId = '22222222-2222-4222-8222-222222222222';
 const sellerId = '77777777-7777-4777-8777-777777777777';
 const requests = [];
+const artifactHash = (identity) => createHash('sha256').update(identity).digest('hex');
 
 // Use the actual built-in authored destinations, keeping the rest of the
 // fixture intentionally fake. This makes the mounted browser test sensitive
@@ -185,7 +187,7 @@ createServer(async (req, res) => {
       ],
     } } });
   }
-  if (op === 'StorefrontHomePage') {
+  if (op === 'StorefrontHomePage' || op === 'StorefrontHomeStylesheet') {
     const locale = payload.variables?.locale;
     const english = locale === 'en';
     const russian = locale === 'ru';
@@ -195,20 +197,20 @@ createServer(async (req, res) => {
       title,
       description: english ? 'Assigned published landing' : 'Назначенная опубликованная страница',
       landing: {
-        locale, artifactHash: 'fake-site-home-' + locale,
+        locale, artifactHash: artifactHash('site-home-' + locale),
         html: `<section data-testid="published-site-home" class="demo-site-hero"><h1>${title}</h1><a href="${sectionHref(locale, 'blog')}">${english ? 'Read the blog' : 'Читать блог'}</a><a href="${sectionHref(locale, 'forum')}">${english ? 'Visit the forum' : 'Перейти на форум'}</a></section>`,
         css: '.demo-site-hero { color: rgb(10, 20, 30); }',
       },
     };
     return send(res, 200, { data: { storefrontHomePage: home } });
   }
-  if (op === 'StorefrontSectionHome') {
+  if (op === 'StorefrontSectionHome' || op === 'StorefrontSectionStylesheet') {
     const locale = payload.variables?.locale === 'ru' ? 'ru' : 'en';
     const home = payload.variables?.section === 'BLOG'
-      ? { locale, html: blogHome, css: '', artifactHash: 'fake-blog-hash-' + locale }
+      ? { locale, html: blogHome, css: '', artifactHash: artifactHash('blog-' + locale) }
       : payload.variables?.section === 'FORUM'
         ? {
-          locale, artifactHash: 'fake-forum-hash-' + locale, css: '',
+          locale, artifactHash: artifactHash('forum-' + locale), css: '',
           html: '<h1 data-rustok-forum-heading-fallback="home-v1">Smoke Forum layout</h1>' +
             '<div data-rustok-forum-workspace="listing-header-v1"></div>' +
             '<div data-rustok-forum-workspace="topics-v1"></div>' +
@@ -216,9 +218,9 @@ createServer(async (req, res) => {
         }
         : payload.variables?.section === 'FORUM_TOPIC'
           ? {
-            locale, artifactHash: 'fake-forum-topic-hash-' + locale,
+            locale, artifactHash: artifactHash('forum-topic-' + locale),
             // The host layer must win even against an authored important rule.
-            css: ':scope { contain: none !important; isolation: auto !important; } .topic-layout-marker { color: rgb(20, 30, 40); }',
+            css: ':scope { contain: none !important; isolation: auto !important; } .topic-layout-marker { color: rgb(20, 30, 40); background-image: url(./relative-proof.svg), url(?landing-probe=1); }',
             html: '<h1 data-rustok-forum-heading-fallback="topic-v1">Smoke Forum topic layout</h1>' +
               '<p class="topic-layout-marker" data-testid="topic-layout-marker" data-fly-target-id="topic-layout-marker">Published topic layout</p>' +
               '<a data-testid="authored-reply-fragment" href="#forum-reply-' + forumSolutionId + '">Authored fragment</a>' +
@@ -281,11 +283,17 @@ createServer(async (req, res) => {
   if (op === 'StorefrontForumMemberCards') {
     return send(res, 200, { data: { forumMemberCards: [] } });
   }
-  if (op === 'StorefrontPage') {
+  if (op === 'StorefrontCategoryStylesheet') {
+    const locale = payload.variables?.locale || 'en';
+    return send(res, 200, { data: { storefrontCategoryLayout: { locale, css: '.category-proof { color: red; }', artifactHash: artifactHash('category-' + locale) } } });
+  }
+  if (op === 'StorefrontPage' || op === 'StorefrontPageStylesheet') {
+    const slug = payload.variables?.pageSlug;
+    if (slug !== 'smoke' && slug !== 'withdrawn') return send(res, 200, { data: { selectedPage: null } });
     return send(res, 200, { data: { selectedPage: {
-      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', version: 1, status: 'published', effectiveLocale: 'en',
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', version: 1, status: slug === 'withdrawn' ? 'draft' : 'published', effectiveLocale: 'en',
       translation: { locale: 'en', title: 'Smoke landing', slug: 'smoke', metaTitle: null, metaDescription: null },
-      landing: { locale: 'en', html, css: '#panel { color: rgb(1, 2, 3); }', artifactHash: 'fake-test-hash' },
+      landing: { locale: 'en', html, css: '#panel { color: rgb(1, 2, 3); }', artifactHash: artifactHash('test-page') },
     } } });
   }
   if (op === 'StorefrontCommerceProduct') return send(res, 200, { data: { storefrontProduct: product } });

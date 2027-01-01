@@ -4,8 +4,9 @@
  * See the LICENSE file in the project root for full license terms.
  */
 
-import { expect, test, type Page, type Response } from '@playwright/test';
+import { expect, test, type Page, type Response, type Locator } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 
 // Unlike the component harness, this exercises Next's production bundle, actual routes, React
@@ -68,14 +69,39 @@ function assertStrictDocumentPolicy(response: Response | null): string {
   return nonce;
 }
 
+async function assertLandingStylesheet(page: Page, link: Locator): Promise<string> {
+  await expect(link).toHaveCount(1);
+  await expect.poll(() => link.evaluate((element) => {
+    const sheet = element as HTMLLinkElement;
+    const url = new URL(sheet.href);
+    return {
+      active: Boolean(sheet.sheet),
+      correctOrigin: url.origin === location.origin,
+      documentBase: url.pathname === location.pathname,
+      scoped: Boolean(sheet.closest('.fly-page-container')?.getAttribute('data-fly-landing-scope')),
+    };
+  })).toEqual({ active: true, correctOrigin: true, documentBase: true, scoped: true });
+  const href = await link.getAttribute('href');
+  if (!href) throw new Error('Missing published stylesheet href');
+  return new URL(href, page.url()).href;
+}
+
 test('production CSP keeps published Forum styles active across client navigation', async ({ page }) => {
   test.skip(process.env.FLY_HOST_NEXT_MODE === 'dev', 'requires the enforced production policy');
   await observeCsp(page);
 
+  const resources = new Set<string>();
+  const observeResource = async (route: import('@playwright/test').Route) => {
+    const url = new URL(route.request().url());
+    resources.add(url.pathname + url.search);
+    await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' });
+  };
+  await page.route('**/relative-proof.svg', observeResource);
+  await page.route('**/*?landing-probe=1', observeResource);
   const response = await page.goto('/ru/modules/forum', { waitUntil: 'load' });
   const documentNonce = assertStrictDocumentPolicy(response);
   const documentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
-  const layoutStyle = page.locator('[data-rustok-forum-layout-host] .fly-page-container:visible > style[data-fly-landing-styles="true"]');
+  const layoutStyle = page.locator('[data-rustok-forum-layout-host] .fly-page-container:visible > link[data-fly-landing-styles="true"]');
   const topicMarker = page.locator('[data-testid="topic-layout-marker"]:visible');
   const faq = page.getByRole('link', { name: faqTitle, exact: true });
   await expect(faq).toHaveAttribute('href', faqPath);
@@ -98,11 +124,12 @@ test('production CSP keeps published Forum styles active across client navigatio
   await expect(visibleLanding).toHaveCSS('isolation', 'isolate');
   await expect(page.getByRole('heading', { name: faqTitle, level: 1 })).toBeVisible();
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
-  await expect(layoutStyle).toHaveCount(1);
-  await expect.poll(() => layoutStyle.evaluate((element, expected) => {
-    const style = element as HTMLStyleElement;
-    return style.nonce === expected && Boolean(style.sheet);
-  }, documentNonce)).toBe(true);
+  const stylesheetUrl = await assertLandingStylesheet(page, layoutStyle);
+  await expect.poll(() => [...resources].sort()).toEqual([
+    faqPath + '?landing-probe=1',
+    faqPath.slice(0, faqPath.lastIndexOf('/')) + '/relative-proof.svg',
+  ].sort());
+  expect(await page.locator('style[data-fly-landing-styles="true"]').count()).toBe(0);
   expect(await enforcedCspViolations(page)).toEqual([]);
 
   // A fresh document must rotate its nonce and preserve the same visual layout.
@@ -115,11 +142,8 @@ test('production CSP keeps published Forum styles active across client navigatio
   await expect(topicMarker).toHaveCSS('color', 'rgb(20, 30, 40)');
   await expect(visibleLanding).toHaveCSS('contain', 'layout style');
   await expect(visibleLanding).toHaveCSS('isolation', 'isolate');
-  await expect(layoutStyle).toHaveCount(1);
-  await expect.poll(() => layoutStyle.evaluate((element, expected) => {
-    const style = element as HTMLStyleElement;
-    return style.nonce === expected && Boolean(style.sheet);
-  }, nextNonce)).toBe(true);
+  expect(await assertLandingStylesheet(page, layoutStyle)).toBe(stylesheetUrl);
+  expect(await page.locator('style[data-fly-landing-styles="true"]').count()).toBe(0);
   expect(await enforcedCspViolations(page)).toEqual([]);
 });
 
@@ -177,6 +201,46 @@ test('production CSP refuses unnonced inline script, style element and style att
   await expect(probe).not.toHaveCSS('background-color', 'rgb(222, 111, 123)');
 });
 
+test('production CSP stylesheet route fences publication and rejects spoofed ingress', async ({ page, request }) => {
+  test.skip(process.env.FLY_HOST_NEXT_MODE === 'dev', 'requires the enforced production policy');
+  await page.goto('/en/pages/smoke');
+  const href = await assertLandingStylesheet(page, page.locator('link[data-fly-landing-styles="true"]'));
+  const headers = { accept: 'text/css', 'sec-fetch-dest': 'style' };
+  const current = await request.get(href, { headers });
+  expect(current.status()).toBe(200);
+  expect(current.headers()['content-type']).toContain('text/css');
+  expect(current.headers()['cache-control']).toContain('no-store');
+  expect(current.headers()['x-content-type-options']).toBe('nosniff');
+  expect(current.headers()['cross-origin-resource-policy']).toBe('same-origin');
+  expect(await current.text()).toContain('@scope (.fly-page-container[data-fly-landing-scope=');
+  for (const [key, val] of [
+    ['artifact_hash', '0'.repeat(64)],
+    ['artifact_locale', 'ru'],
+    ['slug', 'withdrawn'],
+    ['slug', 'missing'],
+  ]) {
+    const stale = new URL(href);
+    stale.searchParams.set(key, val);
+    expect((await request.get(stale.href, { headers })).status()).toBe(404);
+  }
+  const duplicate = new URL(href);
+  duplicate.searchParams.append('locale', 'ru');
+  expect((await request.get(duplicate.href, { headers })).status()).toBe(400);
+  const direct = new URL(href);
+  direct.pathname = '/published-landing.css';
+  expect((await request.get(direct.href, { headers: {
+    ...headers, 'x-rustok-landing-css-document-path': '/en/pages/smoke',
+  } })).status()).toBe(404);
+  const category = new URL('/en/products', href);
+  category.search = new URLSearchParams({
+    rustok_landing_css: 'category', locale: 'en', artifact_locale: 'en',
+    artifact_hash: createHash('sha256').update('category-en').digest('hex'),
+  }).toString();
+  const categoryStylesheet = await request.get(category.href, { headers });
+  expect(categoryStylesheet.status()).toBe(200);
+  expect(await categoryStylesheet.text()).toContain('.category-proof');
+});
+
 test('assigned site root renders the exact locale published landing and scoped CSS', async ({ page }) => {
   for (const [locale, title, blog, forum] of [
     ['en', 'Published RusToK site demo', 'Read the blog', 'Visit the forum'],
@@ -191,10 +255,9 @@ test('assigned site root renders the exact locale published landing and scoped C
     await expect(page.locator('[data-fly-page-body="true"]')).toHaveAttribute('lang', locale);
     await expect(landing.getByRole('link', { name: blog })).toHaveAttribute('href', `/${locale}/modules/blog`);
     await expect(landing.getByRole('link', { name: forum })).toHaveAttribute('href', `/${locale}/modules/forum`);
-    const stylesheet = page.locator('style[data-fly-landing-styles="true"]');
-    const nonce = await stylesheet.evaluate((element) => (element as HTMLStyleElement).nonce);
-    expect(nonce).not.toBe('');
-    expect(response?.headers()['content-security-policy']).toContain(`'nonce-${nonce}'`);
+    const stylesheet = page.locator('link[data-fly-landing-styles="true"]');
+    await assertLandingStylesheet(page, stylesheet);
+    assertStrictDocumentPolicy(response);
   }
 });
 
@@ -208,7 +271,7 @@ test('Blog composes the published Page Builder homepage and the owner archive', 
   await expect(published).toBeVisible();
   const blogLanding = page.locator('.fly-page-container:visible').filter({ has: published });
   await expect(blogLanding).toHaveCSS('contain', 'layout style');
-  await expect(blogLanding.locator('style[data-fly-landing-styles="true"]')).toHaveCount(0);
+  await expect(blogLanding.locator('link[data-fly-landing-styles="true"]')).toHaveCount(0);
   const archive = page.getByRole('link', { name: 'Browse the smoke archive', exact: true });
   await expect(archive).toHaveAttribute('href', '/en/blog?view=archive');
   await archive.click();
@@ -296,20 +359,16 @@ test('shared demo links open the canonical Forum FAQ and its accepted reply', as
   const forumLanding = page.locator('[data-rustok-forum-layout-host] .fly-page-container:visible');
   await expect(forumLanding).toHaveCount(1);
   await expect(forumLanding).toHaveCSS('contain', 'layout style');
-  await expect(forumLanding.locator('style[data-fly-landing-styles="true"]')).toHaveCount(0);
+  await expect(forumLanding.locator('link[data-fly-landing-styles="true"]')).toHaveCount(0);
   const documentNonce = await page.locator('script[nonce]').first().evaluate(element => (element as HTMLScriptElement).nonce);
   expect(Boolean(documentNonce), 'initial Forum document has CSP nonce').toBe(true);
   const documentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
   await faq.click();
   await expect(page).toHaveURL(new RegExp(faqPath + '$'));
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
-  const topicStyle = page.locator('[data-rustok-forum-layout-host] style[data-fly-landing-styles="true"]');
-  // Neither an RSC nonce nor a dropped sheet is valid in the existing document.
-  // Compare booleans rather than logging the actual nonce on failure.
-  await expect.poll(() => topicStyle.evaluate((element, expected) => {
-    const style = element as HTMLStyleElement;
-    return { documentNonce: style.nonce === expected, activeSheet: Boolean(style.sheet) };
-  }, documentNonce)).toEqual({ documentNonce: true, activeSheet: true });
+  const topicStyle = page.locator('[data-rustok-forum-layout-host] .fly-page-container:visible > link[data-fly-landing-styles="true"]');
+  await assertLandingStylesheet(page, topicStyle);
+  expect(await page.locator('script[nonce]').first().evaluate(element => (element as HTMLScriptElement).nonce) === documentNonce).toBe(true);
   await expect(page.getByTestId('topic-layout-marker')).toHaveCSS('color', 'rgb(20, 30, 40)');
   await expect(page.getByRole('heading', { name: faqTitle, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Smoke Forum topic layout' })).toBeHidden();

@@ -235,6 +235,10 @@ test("home routes use the assigned publication only when Pages is effective", as
           ownerReads++;
           return assigned;
         },
+        landingStylesheetDescriptor: (source, locale, landing) => {
+          assert.deepEqual([source, locale, landing], [{ kind: "home" }, "en", assigned.landing]);
+          return null;
+        },
         PageBuilderContent: pageContent,
       },
       "lucide-react": {},

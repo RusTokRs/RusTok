@@ -81,11 +81,12 @@ for (const copy of localeCases) {
     await expect(home.getByRole('heading', { name: copy.hero, level: 1, exact: true })).toBeVisible();
     const nonce = response?.headers()['content-security-policy']?.match(/'nonce-([^']+)'/)?.[1];
     expect(Boolean(nonce), 'production document has a CSP nonce').toBe(true);
-    const style = page.locator('main .fly-page-container > style[data-fly-landing-styles="true"]');
-    await expect.poll(() => style.evaluate((element, expected) => {
-      const node = element as HTMLStyleElement;
-      return Boolean(node.sheet) && node.nonce === expected;
-    }, nonce), { message: 'published landing stylesheet is active with the document nonce' }).toBe(true);
+    const style = page.locator('main .fly-page-container > link[data-fly-landing-styles="true"]');
+    await expect.poll(() => style.evaluate((element) => {
+      const node = element as HTMLLinkElement;
+      const url = new URL(node.href);
+      return Boolean(node.sheet) && url.origin === location.origin && url.pathname === location.pathname;
+    }), { message: 'published landing stylesheet is active at the same document path' }).toBe(true);
 
     const blog = home.getByRole('link', { name: copy.blogLink, exact: true }).first();
     const blogUrl = await readLink(page, blog, demo);

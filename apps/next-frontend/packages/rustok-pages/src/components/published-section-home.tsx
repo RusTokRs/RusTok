@@ -10,7 +10,7 @@
 
 import type { ReactNode } from "react";
 import { fetchEnabledModules } from "@/shared/api/modules";
-import { getRequestCspNonce } from "@/shared/security/nonce";
+import { landingStylesheetDescriptor } from "./landing-stylesheet-reference";
 import { fetchPublishedSectionHome, type StorefrontSection } from "../api/pages";
 import { PageBuilderContent } from "./page-builder-content";
 import { PublishedForumWorkspacePortal } from "./published-forum-workspace-portal";
@@ -77,7 +77,6 @@ export async function PublishedSectionHome({
     if (!enabled.includes("pages")) return workspace ? renderForum() : fallback;
     const landing = await fetchPublishedSectionHome(section, locale, tenantSlug);
     if (!landing?.html.trim()) return workspace ? renderForum() : fallback;
-    const nonce = await getRequestCspNonce();
     const blogPlan = section === "BLOG" && blogEditorial ? readBlogEditorialPlan(landing.html) : null;
     const editorial = blogPlan?.slots.length ? blogEditorial?.(blogPlan) ?? null : null;
     const plan = workspace ? readForumWorkspacePlan(landing.html) : null;
@@ -87,9 +86,8 @@ export async function PublishedSectionHome({
       <PageBuilderContent
         key={section === "SHOP" || editorial ? landing.artifactHash : undefined}
         html={landing.html}
-        css={landing.css}
+        stylesheet={landingStylesheetDescriptor({ kind: "section", section }, locale, landing)}
         contentLocale={landing.locale}
-        nonce={nonce}
         blogEditorial={editorial}
         className={editorial ? "mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8" : undefined}
         shopCatalog={section === "SHOP" && shopCatalog
