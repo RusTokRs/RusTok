@@ -438,9 +438,19 @@ requireMarkers("apps/next-frontend/src/shared/security/document-nonce.tsx", [
   "nonce={nonce}",
 ]);
 requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/page-builder-content.tsx", [
-  "LANDING_CONTAINMENT_CSS",
   "scopeLandingCss(css, \".fly-page-container\")",
-  "PublishedLandingStyles css={landingCss} requestNonce={nonce}",
+  "{scopedCss ? <PublishedLandingStyles css={scopedCss} requestNonce={nonce} /> : null}",
+]);
+requireMarkers("apps/next-frontend/src/styles/globals.css", [
+  '@import "../../packages/rustok-pages/src/components/landing-host.css";',
+]);
+requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/landing-host.css", [
+  "@layer rustok-landing-host",
+  "contain: style layout !important",
+  "isolation: isolate !important",
+  "[data-fly-host-product-disabled]",
+  "[data-fly-host-cart-disabled]",
+  "[data-rustok-forum-heading-fallback=",
 ]);
 requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/published-landing-styles.tsx", [
   "useDocumentCspNonce(requestNonce)",

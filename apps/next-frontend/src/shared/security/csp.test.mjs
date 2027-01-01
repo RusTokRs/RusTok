@@ -26,36 +26,44 @@ test("accepts only bounded nonce source values", () => {
   assert.equal(isValidCspNonce(null), false);
 });
 
-test("keeps HTML and RSC dotted routes in the document proxy", () => {
-  assert.equal(
-    shouldBypassCspForNonDocumentResource("/a-page.html", new Headers({ accept: "text/html" })),
-    false,
-  );
-  assert.equal(
-    shouldBypassCspForNonDocumentResource("/a-page.html", new Headers({ accept: "text/x-component" })),
-    false,
-  );
+test("document and RSC signals take precedence over subresource hints", () => {
+  for (const headers of [
+    { accept: "text/html", "sec-fetch-dest": "image" },
+    { accept: "application/xhtml+xml", "sec-fetch-dest": "image" },
+    { accept: "text/x-component", "sec-fetch-dest": "script" },
+    { rsc: "1", "sec-fetch-dest": "style" },
+    { "next-router-state-tree": "state", "sec-fetch-dest": "script" },
+    { "sec-fetch-dest": "document", accept: "*/*" },
+    { "sec-fetch-dest": "iframe" },
+    { "sec-fetch-dest": "frame" },
+    { "sec-fetch-dest": "object", accept: "*/*" },
+    { "sec-fetch-dest": "embed", accept: "*/*" },
+  ]) {
+    assert.equal(shouldBypassCspForNonDocumentResource(new Headers(headers)), false);
+  }
 });
 
-test("bypasses static resources without misclassifying extensionless routes", () => {
-  assert.equal(
-    shouldBypassCspForNonDocumentResource(
-      "/assets/site.css",
-      new Headers({ accept: "text/css,*/*;q=0.1", "sec-fetch-dest": "style" }),
-    ),
-    true,
-  );
-  assert.equal(
-    shouldBypassCspForNonDocumentResource(
-      "/tenant/pages",
-      new Headers({ accept: "image/avif", "sec-fetch-dest": "image" }),
-    ),
-    true,
-  );
-  assert.equal(
-    shouldBypassCspForNonDocumentResource("/tenant/pages", new Headers({ accept: "*/*" })),
-    false,
-  );
+test("ambiguous requests stay in the document proxy even without Accept", () => {
+  for (const headers of [
+    {},
+    { accept: "*/*" },
+    { accept: "text/css" },
+    { "sec-fetch-dest": "empty" },
+    { "sec-fetch-dest": "unknown" },
+  ]) {
+    assert.equal(shouldBypassCspForNonDocumentResource(new Headers(headers)), false);
+  }
+});
+
+test("explicit subresource destinations skip the document proxy", () => {
+  for (const headers of [
+    { accept: "text/css,*/*;q=0.1", "sec-fetch-dest": "style" },
+    { accept: "image/avif", "sec-fetch-dest": "image" },
+    { accept: "*/*", "sec-fetch-dest": "script" },
+    { "sec-fetch-dest": "font" },
+  ]) {
+    assert.equal(shouldBypassCspForNonDocumentResource(new Headers(headers)), true);
+  }
 });
 
 test("builds strict production CSP with nonce styles and no inline attributes", () => {

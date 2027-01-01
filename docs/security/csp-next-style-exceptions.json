@@ -12,9 +12,9 @@
     {
       "path": "apps/next-frontend/packages/rustok-pages/src/components/published-landing-styles.tsx",
       "owner": "Platform security and Next storefront maintainers",
-      "reason": "Published landing CSS is per-page and cannot be emitted as a static stylesheet. The Next storefront scopes it on the server and emits one style element with the active HTML document CSP nonce, including after client-side navigation.",
-      "constraints": "Exactly one runtime style element; the root layout supplies getRequestCspNonce() once for the HTML document and the client style component uses that document nonce across RSC navigation. No JSX style attributes, direct DOM style writes, unregistered style elements or user-authored nonce values.",
-      "exit_criteria": "Replace the inline style element with a reviewed same-origin stylesheet route that serves the scoped CSS, or prove with cross-stack browser evidence that the nonce-bearing element is the only viable boundary, then re-ratchet the runtime-style-element count to zero.",
+      "reason": "Only nonempty authored published landing CSS requires per-document scoping. Host-owned containment, capability guards and Forum heading rules are now bundled in landing-host.css.",
+      "constraints": "At most one reviewed runtime authored style element per landing; no element is emitted for empty authored CSS. The root layout supplies the active document nonce across RSC navigation. No JSX style attributes, direct DOM style writes, unregistered style elements or user-authored nonce values.",
+      "exit_criteria": "Replace the authored inline element with a reviewed same-origin stylesheet route that preserves document-relative CSS resources and exact current owner artifact admission; then tighten the runtime-style-element ratchet to zero.",
       "expected_style_attribute_occurrences": 0,
       "expected_runtime_style_element_occurrences": 1
     }

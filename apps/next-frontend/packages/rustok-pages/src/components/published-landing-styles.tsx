@@ -2,7 +2,7 @@
 
 import { useDocumentCspNonce } from "@/shared/security/document-nonce";
 
-/** The single reviewed style site; CSS is scoped on the server by PageBuilderContent. */
+/** The single reviewed authored-style site; empty CSS never reaches this component. */
 export function PublishedLandingStyles({
   css,
   requestNonce,

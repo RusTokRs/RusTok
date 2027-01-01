@@ -104,13 +104,13 @@ This does not register any Rust-hosted markup exception.
 
 ### Next/React boundary
 
-`docs/security/csp-next-style-exceptions.json` registers exactly one runtime stylesheet element in `PublishedLandingStyles` (server-scoped CSS from `PageBuilderContent`). Its gate currently observes:
+`docs/security/csp-next-style-exceptions.json` registers at most one authored runtime stylesheet element in `PublishedLandingStyles` (nonempty server-scoped CSS from `PageBuilderContent`). Package-owned `landing-host.css` is bundled once; empty published styles emit no inline element. The important rules in its host layer protect containment, disabled capability controls and the Forum heading fallback independently of authored CSS. Its gate currently observes:
 
 - **0 JSX style props across 1 registered source file**;
 - **1 nonce-bearing runtime style element**;
 - **0 direct DOM style writes**.
 
-The request-local policy is enforced on the Next storefront in production (or with `RUSTOK_STRICT_CSP=1`); Next admin is not yet part of this proxy integration. The gate scans every `.tsx` and `.jsx` file under `apps/next-admin` and `apps/next-frontend`, rejects unregistered source sites and protects the reviewed boundary with explicit required/forbidden markers. The landing style-element exception is temporary and should return to zero when a same-origin stylesheet route is implemented.
+The request-local policy is enforced on the Next storefront in production (or with `RUSTOK_STRICT_CSP=1`); Next admin is not yet part of this proxy integration. The storefront proxy removes incoming nonce/policy headers before forwarding, admits only explicit subresource destinations to the document bypass, and prioritizes HTML/RSC signals over conflicting resource hints. Dotted or ambiguous paths are not treated as static by extension alone. The gate scans every `.tsx` and `.jsx` file under `apps/next-admin` and `apps/next-frontend`, rejects unregistered source sites and protects the reviewed boundary with explicit required/forbidden markers. The remaining authored style-element exception is temporary. A same-origin stylesheet route must preserve the meaning of relative CSS resource URLs for the actual public document path and re-admit the exact current publication through the owner, without a second host cache.
 
 ### Classic admin boundary
 

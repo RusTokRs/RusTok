@@ -51,13 +51,13 @@ export function isValidCspNonce(value: string | null | undefined): value is stri
   return typeof value === "string" && NONCE_PATTERN.test(value);
 }
 
+// Only destinations that cannot display an HTML document qualify. In
+// particular, object and embed can display HTML and must remain protected.
 const NON_DOCUMENT_FETCH_DESTINATIONS = new Set([
   "audio",
-  "embed",
   "font",
   "image",
   "manifest",
-  "object",
   "script",
   "serviceworker",
   "sharedworker",
@@ -68,21 +68,29 @@ const NON_DOCUMENT_FETCH_DESTINATIONS = new Set([
 ]);
 
 /**
- * Identifies file-like subresource requests so the host can leave them out of
- * locale negotiation and per-document CSP/no-store handling. HTML navigations
- * and RSC (`text/x-component`) requests keep going through the proxy, including
- * when their pathname contains a dot.
+ * Only an explicitly identified subresource may skip the document boundary.
+ * HTML navigations and RSC requests take precedence over conflicting resource
+ * hints. A dotted slug or an absent/ambiguous Accept header is not proof of a
+ * static resource (the host can render HTML or an HTML 404 at that URL).
  */
 export function shouldBypassCspForNonDocumentResource(
-  pathname: string,
   headers: Pick<Headers, "get">,
 ): boolean {
   const destination = headers.get("sec-fetch-dest")?.toLowerCase();
-  if (destination && NON_DOCUMENT_FETCH_DESTINATIONS.has(destination)) return true;
-  if (!/\\.[^/]+$/.test(pathname)) return false;
-
   const accept = headers.get("accept")?.toLowerCase() ?? "";
-  return !accept.includes("text/html") && !accept.includes("text/x-component");
+  if (
+    destination === "document" ||
+    destination === "frame" ||
+    destination === "iframe" ||
+    accept.includes("text/html") ||
+    accept.includes("application/xhtml+xml") ||
+    accept.includes("text/x-component") ||
+    headers.get("rsc") !== null ||
+    headers.get("next-router-state-tree") !== null
+  ) {
+    return false;
+  }
+  return destination !== undefined && NON_DOCUMENT_FETCH_DESTINATIONS.has(destination);
 }
 
 export interface StrictCspOptions {

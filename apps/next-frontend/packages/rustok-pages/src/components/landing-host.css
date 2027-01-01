@@ -1,0 +1,27 @@
+/*
+ * Copyright (c) 2026 RusTokRs.
+ * Licensed under the Business Source License 1.1 with RusTok Additional Use Grant.
+ * See the LICENSE file in the project root for full license terms.
+ */
+
+/* Important rules inside a layer take precedence over unlayered authored
+ * CSS, even if an authored rule also uses !important. These are host
+ * containment and capability boundaries, not an authored design option. */
+@layer rustok-landing-host {
+  /* Host-owned invariants, independent of any authored CSS or publication. */
+  .fly-page-container {
+    isolation: isolate !important;
+    contain: style layout !important;
+  }
+
+  .fly-page-body [data-fly-host-product-disabled],
+  .fly-page-body [data-fly-host-cart-disabled] {
+    display: none !important;
+  }
+
+  /* Only the matching live category/topic H1 suppresses the static fallback. */
+  [data-rustok-forum-layout-host]:has(h1[data-rustok-forum-live-heading="category-v1"]) > div > .fly-page-container > [data-fly-page-body] h1[data-rustok-forum-heading-fallback="category-v1"],
+  [data-rustok-forum-layout-host]:has(h1[data-rustok-forum-live-heading="topic-v1"]) > div > .fly-page-container > [data-fly-page-body] h1[data-rustok-forum-heading-fallback="topic-v1"] {
+    display: none !important;
+  }
+}
