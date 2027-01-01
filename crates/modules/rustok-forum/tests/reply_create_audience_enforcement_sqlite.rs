@@ -148,7 +148,7 @@ async fn create_topic(
     TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: "en".into(),
@@ -207,6 +207,7 @@ async fn reply_body_count(db: &DatabaseConnection) -> u64 {
 async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let policy_admin_id = Uuid::new_v4();
     let allowed_admin_id = Uuid::new_v4();
     let denied_admin_id = Uuid::new_v4();
@@ -358,7 +359,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     ordinary
         .create(
-            tenant_id,
+            storage,
             manager.clone(),
             unrestricted_topic,
             reply_input("unrestricted"),
@@ -367,7 +368,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
         .expect("category without reply-create audience should preserve compatibility");
     ordinary
         .create(
-            tenant_id,
+            storage,
             allowed_admin.clone(),
             role_topic,
             reply_input("role-allowed"),
@@ -376,7 +377,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
         .expect("matching role should not require owner facts or caller context");
     ordinary
         .create(
-            tenant_id,
+            storage,
             manager.clone(),
             explicit_allow_topic,
             reply_input("explicit-allowed"),
@@ -388,7 +389,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
     assert!(matches!(
         ordinary
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 allowed_admin.clone(),
                 explicit_deny_topic,
                 reply_input("explicit-denied"),
@@ -399,7 +400,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
     assert!(matches!(
         ordinary
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 manager.clone(),
                 role_topic,
                 reply_input("role-denied"),
@@ -411,7 +412,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
     assert!(matches!(
         ordinary
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 allowed_admin.clone(),
                 group_topic,
                 reply_input("missing-capability"),
@@ -436,7 +437,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
     assert!(matches!(
         composed
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 allowed_admin.clone(),
                 group_topic,
                 reply_input("missing-context"),
@@ -453,7 +454,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
 
     composed
         .create_command_with_audience_context(
-            tenant_id,
+            storage,
             allowed_admin.clone(),
             group_topic,
             read_context(tenant_id, allowed_admin_id, "allowed-group-reply"),
@@ -471,7 +472,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
     assert!(matches!(
         composed
             .create_with_audience_context(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 denied_admin.clone(),
                 group_topic,
                 read_context(tenant_id, denied_admin_id, "denied-group-reply"),
@@ -486,7 +487,7 @@ async fn reply_create_commands_enforce_inherited_audience_before_owner_writes() 
     assert!(matches!(
         composed
             .create_with_audience_context(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 allowed_admin,
                 group_topic,
                 read_context(tenant_id, Uuid::new_v4(), "wrong-actor-reply"),

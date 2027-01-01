@@ -216,7 +216,7 @@ async fn topic_list_exposes_requested_effective_and_available_locales() {
 
     let topic = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -234,7 +234,7 @@ async fn topic_list_exposes_requested_effective_and_available_locales() {
 
     topic_service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin.clone(),
             UpdateTopicInput {
@@ -253,7 +253,7 @@ async fn topic_list_exposes_requested_effective_and_available_locales() {
 
     let page = topic_service
         .list_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             ListTopicsFilter {
                 search: None,
@@ -483,7 +483,11 @@ async fn exercise_selected_topic_flex(
     let detached = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let error = detached
-        .create(tenant_id, admin.clone(), input.clone())
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin.clone(),
+            input.clone(),
+        )
         .await
         .unwrap_err();
     assert!(matches!(error, ForumError::CapabilityUnavailable { .. }));
@@ -502,7 +506,11 @@ async fn exercise_selected_topic_flex(
             .with_settings_providers(posting_cooldown::zero_cooldown_providers());
         assert!(
             broken
-                .create(tenant_id, admin.clone(), input.clone())
+                .create(
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                    admin.clone(),
+                    input.clone()
+                )
                 .await
                 .is_err()
         );
@@ -526,12 +534,21 @@ async fn exercise_selected_topic_flex(
         );
     }
     let topic = topic_service
-        .create(tenant_id, admin.clone(), input)
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin.clone(),
+            input,
+        )
         .await
         .expect("selected topic provider");
     assert!(
         detached
-            .get(tenant_id, admin.clone(), topic.id, "en")
+            .get(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                admin.clone(),
+                topic.id,
+                "en"
+            )
             .await
             .is_err()
     );
@@ -550,7 +567,7 @@ async fn exercise_selected_topic_flex(
         assert!(
             broken
                 .update(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     topic.id,
                     admin.clone(),
                     UpdateTopicInput {
@@ -568,7 +585,12 @@ async fn exercise_selected_topic_flex(
                 .is_err()
         );
         let intact = topic_service
-            .get(tenant_id, admin.clone(), topic.id, "en")
+            .get(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                admin.clone(),
+                topic.id,
+                "en",
+            )
             .await
             .unwrap();
         assert_eq!(intact.metadata["summary"], "English summary");
@@ -577,7 +599,7 @@ async fn exercise_selected_topic_flex(
 
     topic_service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             admin.clone(),
             UpdateTopicInput {
@@ -598,7 +620,13 @@ async fn exercise_selected_topic_flex(
         .expect("ru translation should be saved");
 
     let en_topic = topic_service
-        .get_with_locale_fallback(tenant_id, admin.clone(), topic.id, "en", Some("ru"))
+        .get_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin.clone(),
+            topic.id,
+            "en",
+            Some("ru"),
+        )
         .await
         .expect("en topic should load");
     assert_eq!(en_topic.metadata["summary"], "English summary");
@@ -634,7 +662,13 @@ async fn exercise_selected_topic_flex(
     }));
 
     let fallback_topic = topic_service
-        .get_with_locale_fallback(tenant_id, admin.clone(), topic.id, "fr-FR", Some("ru"))
+        .get_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin.clone(),
+            topic.id,
+            "fr-FR",
+            Some("ru"),
+        )
         .await
         .expect("fallback topic should load");
     assert_eq!(fallback_topic.metadata["summary"], "Русская сводка");
@@ -652,12 +686,22 @@ async fn exercise_selected_topic_flex(
     };
     assert!(
         detached
-            .list_with_locale_fallback(tenant_id, admin.clone(), filter.clone(), Some("ru"))
+            .list_with_locale_fallback(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                admin.clone(),
+                filter.clone(),
+                Some("ru")
+            )
             .await
             .is_err()
     );
     let page = topic_service
-        .list_with_locale_fallback(tenant_id, admin, filter, Some("ru"))
+        .list_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin,
+            filter,
+            Some("ru"),
+        )
         .await
         .unwrap();
     assert_eq!(page.items.len(), 1);
@@ -678,7 +722,7 @@ async fn exercise_selected_topic_flex(
     let fields = TopicService::read_flex_attached_values_on(
         &tx,
         port.as_ref(),
-        tenant_id,
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
         topic.id,
         "gd",
         "fr-CA",
@@ -690,7 +734,7 @@ async fn exercise_selected_topic_flex(
     let fields = TopicService::read_flex_attached_values_on(
         &tx,
         port.as_ref(),
-        tenant_id,
+        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
         topic.id,
         "gd",
         "ru",
@@ -733,7 +777,7 @@ async fn exercise_selected_topic_flex(
             let result = TopicService::update_flex_attached_values_in_tx(
                 &tx,
                 port.as_ref(),
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 id,
                 "ru",
                 Some(serde_json::json!({"audience":"must rollback", "summary":"must rollback"})),
@@ -762,7 +806,7 @@ async fn exercise_selected_topic_flex(
         let result = TopicService::read_flex_attached_values_on(
             &txn,
             proof.as_ref(),
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             "ru",
             "en",
@@ -859,7 +903,7 @@ async fn topic_create_applies_shared_defaults_and_persists_localized_attached_va
 
     let topic = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -972,7 +1016,7 @@ async fn topic_create_rejects_missing_required_localized_custom_field() {
 
     let error = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             CreateTopicInput {
                 locale: "en".to_string(),

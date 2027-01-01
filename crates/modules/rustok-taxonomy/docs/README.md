@@ -24,6 +24,15 @@ when it handles each request. The
 [owner-local operations ADR](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md#pages-and-taxonomy-search)
 defines deletion, replay and PostgreSQL admission.
 
+## Public Category SEO
+
+A scoped public Category target consumes the host's neutral exact language
+admission before using the existing Taxonomy Category owner projection.
+Only a translation in the configured chain can authorize target metadata
+and a canonical route; disabled alternate slugs are omitted. Ambiguous
+route ownership remains a miss, and independent editor inventory and
+strict hierarchy reads are unchanged.
+
 ## Storage length boundaries
 
 Taxonomy normalizes route and scope inputs before persistence. Canonical/localized

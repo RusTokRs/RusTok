@@ -54,18 +54,12 @@ fn forum_security(auth: &AuthContext) -> rustok_core::SecurityContext {
 )]
 pub async fn list_replies(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
-    tenant: TenantContext,
     auth: AuthContext,
+    binding: rustok_api::bound_table::RequestStorage,
     request_context: RequestContext,
     Path(topic_id): Path<Uuid>,
     Query(query): Query<ListRepliesQuery>,
 ) -> HttpResult<Json<ReplyListItemPage>> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     if topic_id.is_nil() {
         return Err(HttpError::bad_request(
             "invalid_topic_id",
@@ -73,7 +67,6 @@ pub async fn list_replies(
         ));
     }
     tracing::debug!(
-        tenant_id = %tenant.id,
         topic_id = %topic_id,
         user_id = %auth.user_id,
         locale = ?query.locale,
@@ -91,7 +84,7 @@ pub async fn list_replies(
         Some(value) => clamp_per_page(value),
         None => runtime
             .settings_providers
-            .default_replies_per_page(tenant.id)
+            .default_replies_per_page(binding.scope.for_adapter())
             .await
             .map_err(crate::controllers::map_forum_error)?,
     };
@@ -103,11 +96,11 @@ pub async fn list_replies(
     let effective_locale = filter
         .locale
         .as_deref()
-        .unwrap_or(tenant.default_locale.as_str());
+        .unwrap_or(binding.default_locale.as_str());
     let audience_context = reply_read_audience_port_context(
         ForumReplyReadTransport::Rest,
         ForumReplyReadOperation::ReplyList,
-        tenant.id,
+        binding.scope.for_adapter(),
         &auth,
         Some(&request_context),
         effective_locale,
@@ -117,12 +110,12 @@ pub async fn list_replies(
     let list_started_at = Instant::now();
     let page = service
         .list_authenticated_owner_visible_with_audience_context(
-            tenant.id,
+            binding.scope,
             forum_security(&auth),
             audience_context,
             topic_id,
             filter,
-            Some(tenant.default_locale.as_str()),
+            Some(binding.default_locale.as_str()),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
@@ -177,25 +170,19 @@ mod tests {
 )]
 pub async fn get_reply(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
-    tenant: TenantContext,
     auth: AuthContext,
+    binding: rustok_api::bound_table::RequestStorage,
     request_context: RequestContext,
     Path(id): Path<Uuid>,
     Query(filter): Query<ListRepliesFilter>,
 ) -> HttpResult<Json<ReplyResponse>> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     if id.is_nil() {
         return Err(HttpError::bad_request(
             "invalid_reply_id",
             "Reply ID must not be nil",
         ));
     }
-    tracing::debug!(tenant_id = %tenant.id, reply_id = %id, user_id = %auth.user_id, "get_reply");
+    tracing::debug!(reply_id = %id, user_id = %auth.user_id, "get_reply");
 
     ensure_forum_permission(
         &auth,
@@ -209,7 +196,7 @@ pub async fn get_reply(
     let audience_context = reply_read_audience_port_context(
         ForumReplyReadTransport::Rest,
         ForumReplyReadOperation::SelectedReply,
-        tenant.id,
+        binding.scope.for_adapter(),
         &auth,
         Some(&request_context),
         &locale,
@@ -217,11 +204,11 @@ pub async fn get_reply(
     .map_err(crate::controllers::map_forum_error)?;
     let reply = reply_audience_read_service(&runtime)
         .get_authenticated_owner_visible_with_audience_context(
-            tenant.id,
+            binding.scope,
             forum_security(&auth),
             audience_context,
             id,
-            Some(tenant.default_locale.as_str()),
+            Some(binding.default_locale.as_str()),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
@@ -242,23 +229,17 @@ pub async fn get_reply(
 )]
 pub async fn delete_reply(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
-    tenant: TenantContext,
     auth: AuthContext,
+    binding: rustok_api::bound_table::RequestStorage,
     Path(id): Path<Uuid>,
 ) -> HttpResult<StatusCode> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     if id.is_nil() {
         return Err(HttpError::bad_request(
             "invalid_reply_id",
             "Reply ID must not be nil",
         ));
     }
-    tracing::debug!(tenant_id = %tenant.id, reply_id = %id, user_id = %auth.user_id, "delete_reply");
+    tracing::debug!(reply_id = %id, user_id = %auth.user_id, "delete_reply");
 
     ensure_forum_permission(
         &auth,
@@ -268,7 +249,7 @@ pub async fn delete_reply(
 
     let service = runtime.reply_service();
     service
-        .delete(tenant.id, id, forum_security(&auth))
+        .delete(binding.scope, id, forum_security(&auth))
         .await
         .map_err(crate::controllers::map_forum_error)?;
     Ok(StatusCode::NO_CONTENT)
@@ -289,27 +270,21 @@ pub async fn delete_reply(
 )]
 pub async fn restore_reply(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
-    tenant: TenantContext,
     auth: AuthContext,
+    binding: rustok_api::bound_table::RequestStorage,
     Path(id): Path<Uuid>,
 ) -> HttpResult<StatusCode> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     if id.is_nil() {
         return Err(HttpError::bad_request(
             "invalid_reply_id",
             "Reply ID must not be nil",
         ));
     }
-    tracing::debug!(tenant_id = %tenant.id, reply_id = %id, user_id = %auth.user_id, "restore_reply");
+    tracing::debug!(reply_id = %id, user_id = %auth.user_id, "restore_reply");
 
     runtime
         .reply_service()
-        .restore(tenant.id, id, forum_security(&auth))
+        .restore(binding.scope, id, forum_security(&auth))
         .await
         .map_err(crate::controllers::map_forum_error)?;
     Ok(StatusCode::NO_CONTENT)

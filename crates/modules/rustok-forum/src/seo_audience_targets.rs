@@ -69,7 +69,8 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         let discovery = public_discovery(runtime);
         if discovery
             .get_public_category_with_locale_fallback(
-                request.tenant_id,
+                crate::services::storage_scope(request.tenant_id)
+                    .map_err(SeoTargetError::provider)?,
                 request.target_id,
                 request.locale,
                 Some(request.default_locale),
@@ -166,10 +167,12 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         request: SeoTargetBulkPageRequest<'_>,
     ) -> AnyResult<SeoBulkSummaryPage> {
         let tenant_id = request.tenant_id;
+        let storage =
+            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         let default_locale = request.default_locale;
         let discovery = public_discovery(runtime);
         if !discovery
-            .anonymous_reading_allowed(tenant_id)
+            .anonymous_reading_allowed(storage)
             .await
             .map_err(SeoTargetError::provider)?
         {
@@ -182,8 +185,6 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         // category that the public owner would hide; never forward that cursor or
         // return a sparse page when hidden candidates separate visible ones.
         let limit = request.limit.clamp(1, MAX_FORUM_READ_LIMIT) as usize;
-        let storage =
-            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         let route_service = crate::seo_targets::seo_category_route_service(runtime);
         let mut scan_after = request.after.map(str::to_owned);
         let mut visible = Vec::with_capacity(limit);
@@ -202,7 +203,7 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
             for mut candidate in page.items {
                 if discovery
                     .get_public_category_with_locale_fallback(
-                        tenant_id,
+                        storage,
                         candidate.target_id,
                         candidate.effective_locale.as_str(),
                         Some(default_locale),
@@ -258,10 +259,12 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         tenant_id: Uuid,
     ) -> AnyResult<bool> {
+        let storage =
+            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         // A saved sitemap can also predate a newly restricted category/topic
         // audience policy when anonymous reading remains enabled.
         public_discovery(runtime)
-            .anonymous_reading_allowed(tenant_id)
+            .anonymous_reading_allowed(storage)
             .await
             .map_err(SeoTargetError::provider)?;
         Ok(true)
@@ -273,10 +276,12 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
         let tenant_id = request.tenant_id;
+        let storage =
+            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         let default_locale = request.default_locale;
         let discovery = public_discovery(runtime);
         if !discovery
-            .anonymous_reading_allowed(tenant_id)
+            .anonymous_reading_allowed(storage)
             .await
             .map_err(SeoTargetError::provider)?
         {
@@ -285,14 +290,12 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         let candidates = category_provider()
             .sitemap_candidates(runtime, request)
             .await?;
-        let storage =
-            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         let route_service = crate::seo_targets::seo_category_route_service(runtime);
         let mut visible = Vec::with_capacity(candidates.len());
         for mut candidate in candidates {
             if discovery
                 .get_public_category_with_locale_fallback(
-                    tenant_id,
+                    storage,
                     candidate.target_id,
                     candidate.locale.as_str(),
                     Some(default_locale),
@@ -352,7 +355,8 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         let discovery = public_discovery(runtime);
         if discovery
             .get_public_topic_with_locale_fallback(
-                request.tenant_id,
+                crate::services::storage_scope(request.tenant_id)
+                    .map_err(SeoTargetError::provider)?,
                 request.target_id,
                 request.locale,
                 Some(request.default_locale),
@@ -457,10 +461,12 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         request: SeoTargetBulkPageRequest<'_>,
     ) -> AnyResult<SeoBulkSummaryPage> {
         let tenant_id = request.tenant_id;
+        let storage =
+            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         let default_locale = request.default_locale;
         let discovery = public_discovery(runtime);
         if !discovery
-            .anonymous_reading_allowed(tenant_id)
+            .anonymous_reading_allowed(storage)
             .await
             .map_err(SeoTargetError::provider)?
         {
@@ -477,7 +483,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
                 .with_taxonomy_port(crate::seo_targets::seo_taxonomy_port(runtime))
                 .with_settings_providers(crate::seo_targets::seo_settings_providers(runtime))
                 .list_public_storefront_visible_with_locale_fallback(
-                    tenant_id,
+                    storage,
                     ListTopicsFilter {
                         search: None,
                         order: Default::default(),
@@ -536,10 +542,12 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         tenant_id: Uuid,
     ) -> AnyResult<bool> {
+        let storage =
+            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         // A saved sitemap can also predate a newly restricted category/topic
         // audience policy when anonymous reading remains enabled.
         public_discovery(runtime)
-            .anonymous_reading_allowed(tenant_id)
+            .anonymous_reading_allowed(storage)
             .await
             .map_err(SeoTargetError::provider)?;
         Ok(true)
@@ -551,10 +559,12 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
         let tenant_id = request.tenant_id;
+        let storage =
+            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         let default_locale = request.default_locale;
         let discovery = public_discovery(runtime);
         if !discovery
-            .anonymous_reading_allowed(tenant_id)
+            .anonymous_reading_allowed(storage)
             .await
             .map_err(SeoTargetError::provider)?
         {
@@ -563,14 +573,12 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         let candidates = topic_provider()
             .sitemap_candidates(runtime, request)
             .await?;
-        let storage =
-            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
         let route_service = ForumTopicRouteService::new(runtime.db.clone());
         let mut visible = Vec::with_capacity(candidates.len());
         for mut candidate in candidates {
             if discovery
                 .get_public_topic_with_locale_fallback(
-                    tenant_id,
+                    storage,
                     candidate.target_id,
                     candidate.locale.as_str(),
                     Some(default_locale),

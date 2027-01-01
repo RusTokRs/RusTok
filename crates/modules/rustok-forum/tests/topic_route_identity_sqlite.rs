@@ -98,7 +98,7 @@ async fn create_topic(
     Ok(TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -192,7 +192,7 @@ async fn current_alias_and_tombstone_routes_resolve_without_slug_identity() -> T
 
     TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
-        .delete(tenant_id, source_topic_id, admin)
+        .delete(storage, source_topic_id, admin)
         .await?;
 
     let redirect_alias_id = Uuid::new_v4();
@@ -295,7 +295,7 @@ async fn live_route_cannot_shadow_foreign_historical_identity() -> TestResult<()
     .await?;
     TopicService::new(db.clone(), event_bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
-        .delete(tenant_id, historical, admin)
+        .delete(storage, historical, admin)
         .await?;
 
     let service = ForumTopicRouteService::new(db.clone());

@@ -2,7 +2,7 @@ use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::{Action, PortContext, Resource, StorageScope};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 
@@ -105,7 +105,7 @@ impl ReplyService {
 
     pub async fn available_locales_for_replies(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         reply_ids: &[Uuid],
     ) -> ForumResult<Vec<(Uuid, Vec<String>)>> {
@@ -116,20 +116,20 @@ impl ReplyService {
         }
         enforce_scope(&security, Resource::ForumReplies, Action::Manage)?;
         self.inner
-            .available_locales_for_replies(tenant_id, security, reply_ids)
+            .available_locales_for_replies(storage, security, reply_ids)
             .await
     }
 
     #[instrument(skip_all)]
     pub async fn create(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         input: CreateReplyInput,
     ) -> ForumResult<ReplyResponse> {
         self.create_command_with_optional_audience_context(
-            tenant_id,
+            storage,
             security,
             topic_id,
             None,
@@ -141,14 +141,14 @@ impl ReplyService {
     #[instrument(skip_all)]
     pub async fn create_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         context: PortContext,
         input: CreateReplyInput,
     ) -> ForumResult<ReplyResponse> {
         self.create_command_with_optional_audience_context(
-            tenant_id,
+            storage,
             security,
             topic_id,
             Some(context),
@@ -160,28 +160,26 @@ impl ReplyService {
     #[instrument(skip_all)]
     pub async fn create_command(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         input: CreateReplyCommandInput,
     ) -> ForumResult<ReplyResponse> {
-        self.create_command_with_optional_audience_context(
-            tenant_id, security, topic_id, None, input,
-        )
-        .await
+        self.create_command_with_optional_audience_context(storage, security, topic_id, None, input)
+            .await
     }
 
     #[instrument(skip_all)]
     pub async fn create_command_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         context: PortContext,
         input: CreateReplyCommandInput,
     ) -> ForumResult<ReplyResponse> {
         self.create_command_with_optional_audience_context(
-            tenant_id,
+            storage,
             security,
             topic_id,
             Some(context),
@@ -192,7 +190,7 @@ impl ReplyService {
 
     async fn create_command_with_optional_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         context: Option<PortContext>,
@@ -201,7 +199,7 @@ impl ReplyService {
         let response = self
             .inner
             .create_command_with_audience_authorization(
-                tenant_id,
+                storage,
                 security,
                 topic_id,
                 context,
@@ -214,34 +212,34 @@ impl ReplyService {
 
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         reply_id: Uuid,
         locale: &str,
     ) -> ForumResult<ReplyResponse> {
-        self.get_with_locale_fallback(tenant_id, security, reply_id, locale, None)
+        self.get_with_locale_fallback(storage, security, reply_id, locale, None)
             .await
     }
 
     pub async fn get_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         reply_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<ReplyResponse> {
         enforce_scope(&security, Resource::ForumReplies, Action::Read)?;
-        let reply = self.inner.find_reply(tenant_id, reply_id).await?;
+        let reply = self.inner.find_reply(storage, reply_id).await?;
         if !self
-            .topic_category_is_visible(tenant_id, reply.topic_id, &security)
+            .topic_category_is_visible(storage, reply.topic_id, &security)
             .await?
         {
             return Err(ForumError::ReplyNotFound(reply_id));
         }
         let response = self
             .inner
-            .get_with_locale_fallback(tenant_id, security, reply_id, locale, fallback_locale)
+            .get_with_locale_fallback(storage, security, reply_id, locale, fallback_locale)
             .await?;
         if response.topic_id != reply.topic_id {
             return Err(ForumError::ReplyNotFound(reply_id));
@@ -252,26 +250,26 @@ impl ReplyService {
     #[instrument(skip_all)]
     pub async fn update(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         security: SecurityContext,
         input: UpdateReplyInput,
     ) -> ForumResult<ReplyResponse> {
-        self.update_command(tenant_id, reply_id, security, input.into())
+        self.update_command(storage, reply_id, security, input.into())
             .await
     }
 
     #[instrument(skip_all)]
     pub async fn update_command(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         security: SecurityContext,
         input: UpdateReplyCommandInput,
     ) -> ForumResult<ReplyResponse> {
         let response = self
             .inner
-            .update_command(tenant_id, reply_id, security, input)
+            .update_command(storage, reply_id, security, input)
             .await?;
         require_localized_reply_response(response)
     }
@@ -279,36 +277,36 @@ impl ReplyService {
     #[instrument(skip_all)]
     pub async fn delete(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.inner.delete(tenant_id, reply_id, security).await
+        self.inner.delete(storage, reply_id, security).await
     }
 
     pub async fn restore(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.inner.restore(tenant_id, reply_id, security).await
+        self.inner.restore(storage, reply_id, security).await
     }
 
     pub async fn list_for_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         filter: ListRepliesFilter,
     ) -> ForumResult<ReplyPage<ReplyListItem>> {
-        self.list_for_topic_with_locale_fallback(tenant_id, security, topic_id, filter, None)
+        self.list_for_topic_with_locale_fallback(storage, security, topic_id, filter, None)
             .await
     }
 
     pub async fn list_for_topic_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         filter: ListRepliesFilter,
@@ -316,7 +314,7 @@ impl ReplyService {
     ) -> ForumResult<ReplyPage<ReplyListItem>> {
         enforce_scope(&security, Resource::ForumReplies, Action::List)?;
         if !self
-            .topic_category_is_visible(tenant_id, topic_id, &security)
+            .topic_category_is_visible(storage, topic_id, &security)
             .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -324,7 +322,7 @@ impl ReplyService {
         let page = self
             .inner
             .list_for_topic_with_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 topic_id,
                 filter,
@@ -336,14 +334,14 @@ impl ReplyService {
 
     pub async fn list_response_for_topic_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         filter: ListRepliesFilter,
         fallback_locale: Option<&str>,
     ) -> ForumResult<ReplyPage<ReplyResponse>> {
         self.list_response_for_topic_by_statuses_with_locale_fallback(
-            tenant_id,
+            storage,
             security,
             topic_id,
             filter,
@@ -355,7 +353,7 @@ impl ReplyService {
 
     pub async fn list_response_for_topic_by_statuses_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         filter: ListRepliesFilter,
@@ -364,7 +362,7 @@ impl ReplyService {
     ) -> ForumResult<ReplyPage<ReplyResponse>> {
         enforce_scope(&security, Resource::ForumReplies, Action::List)?;
         if !self
-            .topic_category_is_visible(tenant_id, topic_id, &security)
+            .topic_category_is_visible(storage, topic_id, &security)
             .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -372,7 +370,7 @@ impl ReplyService {
         let page = self
             .inner
             .list_response_for_topic_by_statuses_with_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 topic_id,
                 filter,
@@ -385,7 +383,7 @@ impl ReplyService {
 
     async fn topic_category_is_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: &SecurityContext,
     ) -> ForumResult<bool> {
@@ -394,51 +392,51 @@ impl ReplyService {
         }
         ForumTopicVisibilityService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .is_topic_category_visible_to_viewer(tenant_id, topic_id, false)
+            .is_topic_category_visible_to_viewer(storage, topic_id, false)
             .await
     }
 
     pub(crate) async fn find_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<forum_reply::Model> {
-        self.inner.find_reply(tenant_id, reply_id).await
+        self.inner.find_reply(storage, reply_id).await
     }
 
     pub(crate) async fn find_reply_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<forum_reply::Model> {
-        reply_owner::ReplyService::find_reply_in_tx(txn, tenant_id, reply_id).await
+        reply_owner::ReplyService::find_reply_in_tx(txn, storage, reply_id).await
     }
 
     pub(crate) async fn find_reply_for_update_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<forum_reply::Model> {
-        reply_owner::ReplyService::find_reply_for_update_in_tx(txn, tenant_id, reply_id).await
+        reply_owner::ReplyService::find_reply_for_update_in_tx(txn, storage, reply_id).await
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn set_status_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         status: ReplyStatus,
     ) -> ForumResult<forum_reply::Model> {
-        reply_owner::ReplyService::set_status_in_tx(txn, tenant_id, reply_id, status).await
+        reply_owner::ReplyService::set_status_in_tx(txn, storage, reply_id, status).await
     }
 
     pub(crate) async fn remove_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         reason: DeleteSnapshotReason,
     ) -> ForumResult<reply_owner::ReplyRemovalOutcome> {
-        reply_owner::ReplyService::remove_in_tx(txn, tenant_id, reply_id, reason).await
+        reply_owner::ReplyService::remove_in_tx(txn, storage, reply_id, reason).await
     }
 }
 

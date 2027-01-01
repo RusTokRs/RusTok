@@ -378,6 +378,7 @@ impl TaxonomyOwnerCategoryReader {
             &locale,
             fallback_locale.as_deref(),
             true,
+            None,
         )
         .await
     }
@@ -395,6 +396,32 @@ impl TaxonomyOwnerCategoryReader {
         term_ids: Option<&[Uuid]>,
         locale: &str,
         fallback_locale: Option<&str>,
+    ) -> TaxonomyResult<Vec<TaxonomyOwnerCategory>>
+    where
+        C: ConnectionTrait,
+    {
+        Self::load_scoped_categories_in_with_publication(
+            connection,
+            tenant_id,
+            scope_type,
+            scope_value,
+            term_ids,
+            locale,
+            fallback_locale,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn load_scoped_categories_in_with_publication<C>(
+        connection: &C,
+        tenant_id: Uuid,
+        scope_type: TaxonomyScopeType,
+        scope_value: Option<&str>,
+        term_ids: Option<&[Uuid]>,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        publication: Option<&rustok_api::SiteLocaleAdmission>,
     ) -> TaxonomyResult<Vec<TaxonomyOwnerCategory>>
     where
         C: ConnectionTrait,
@@ -428,6 +455,7 @@ impl TaxonomyOwnerCategoryReader {
             &locale,
             fallback_locale.as_deref(),
             false,
+            publication,
         )
         .await
     }
@@ -440,6 +468,7 @@ async fn materialize_categories<C>(
     locale: &str,
     fallback_locale: Option<&str>,
     strict_hierarchy: bool,
+    publication: Option<&rustok_api::SiteLocaleAdmission>,
 ) -> TaxonomyResult<Vec<TaxonomyOwnerCategory>>
 where
     C: ConnectionTrait,
@@ -523,13 +552,23 @@ where
     let mut categories = Vec::with_capacity(terms.len());
     for term in terms {
         let translations = translations_by_term.remove(&term.id).unwrap_or_default();
-        let available_locales = collect_available_locales(term.id, &translations)?;
-        let resolved = resolve_by_locale_with_fallback(
-            &translations,
-            locale,
-            fallback_locale,
-            |translation| translation.locale.as_str(),
-        );
+        let mut available_locales = collect_available_locales(term.id, &translations)?;
+        let resolved = if let Some(policy) = publication {
+            let Some((item, effective_locale)) =
+                policy.select_exact(locale, &translations, |item| item.locale.as_str())
+            else {
+                continue;
+            };
+            available_locales.retain(|tag| policy.admits(tag));
+            rustok_api::locale::ResolvedLocale {
+                item: Some(item),
+                effective_locale,
+            }
+        } else {
+            resolve_by_locale_with_fallback(&translations, locale, fallback_locale, |translation| {
+                translation.locale.as_str()
+            })
+        };
         let effective_locale = resolved.effective_locale;
         let name = resolved
             .item

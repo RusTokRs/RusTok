@@ -29,7 +29,7 @@ async fn postgres_locked_topic_rejects_reply_without_side_effects() -> TestResul
             .with_settings_providers(posting_cooldown::zero_cooldown_providers())
             .with_taxonomy_port(taxonomy.clone())
             .create(
-                locked.tenant_id,
+                rustok_api::StorageScope::try_from(locked.tenant_id).expect("fixture storage"),
                 customer_security(locked.author_id),
                 locked.topic_id,
                 reply_input("must be rejected"),
@@ -74,7 +74,7 @@ async fn postgres_pending_reply_publication_and_reappearance_account_once() -> T
             .with_settings_providers(posting_cooldown::zero_cooldown_providers())
             .with_taxonomy_port(taxonomy.clone())
             .create(
-                moderated.tenant_id,
+                rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
                 customer_security(moderated.author_id),
                 moderated.topic_id,
                 reply_input("pending reply"),

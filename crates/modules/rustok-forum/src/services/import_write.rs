@@ -38,6 +38,7 @@ impl ForumImportWriteService {
         let relations = &batch.relations;
         validate_tombstone_apply_shape(security, relations)?;
         validate_relation_alignment(relations)?;
+        let storage = super::storage_scope(relations.writes.tenant_id)?;
         let category_order = ordered_category_indices(&relations.writes.categories)?;
         let reply_order = ordered_reply_indices(&relations.writes.replies)?;
         let tombstones = batch
@@ -59,16 +60,11 @@ impl ForumImportWriteService {
 
         let mut prepared_topics = Vec::with_capacity(relations.writes.topics.len());
         for record in &relations.writes.topics {
-            prepared_topics.push(
-                topic_service
-                    .prepare_import_topic(relations.writes.tenant_id, record)
-                    .await?,
-            );
+            prepared_topics.push(topic_service.prepare_import_topic(record).await?);
         }
         let mut prepared_replies = Vec::with_capacity(relations.writes.replies.len());
         for record in &relations.writes.replies {
             prepared_replies.push(reply_service.prepare_import_reply_with_tombstone(
-                relations.writes.tenant_id,
                 record,
                 tombstones.get(&record.id).copied(),
             )?);
@@ -85,7 +81,7 @@ impl ForumImportWriteService {
         for index in category_order {
             super::category::CategoryService::insert_import_category_in_tx(
                 &txn,
-                super::storage_scope(relations.writes.tenant_id)?,
+                storage,
                 &relations.writes.categories[index],
             )
             .await?;
@@ -95,7 +91,7 @@ impl ForumImportWriteService {
             topic_service
                 .insert_import_topic_in_tx(
                     &txn,
-                    relations.writes.tenant_id,
+                    storage,
                     prepared,
                     &relations.topics[index],
                     &relation_service,
@@ -110,7 +106,7 @@ impl ForumImportWriteService {
                 .insert_import_reply_with_tombstone_in_tx(
                     &txn,
                     super::reply_owner::InsertImportReplyWithTombstoneParams {
-                        tenant_id: relations.writes.tenant_id,
+                        storage,
                         prepared: &prepared_replies[index],
                         relation: &relations.replies[index],
                         tombstone: tombstones.get(&prepared_replies[index].id()).copied(),
@@ -129,7 +125,7 @@ impl ForumImportWriteService {
                 .unwrap_or((0, None));
             super::topic::TopicService::finalize_import_topic_in_tx(
                 &txn,
-                relations.writes.tenant_id,
+                storage,
                 prepared,
                 count,
                 last_reply_at,
@@ -143,7 +139,7 @@ impl ForumImportWriteService {
         super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
             Some(&self.event_bus),
             &txn,
-            crate::services::storage_scope(relations.writes.tenant_id)?,
+            storage,
             security.user_id,
         )
         .await?;
@@ -369,6 +365,7 @@ impl ForumImportWriteService {
     ) -> ForumResult<ForumImportWriteResult> {
         validate_batch_shape(security, batch)?;
         validate_relation_alignment(batch)?;
+        let storage = super::storage_scope(batch.writes.tenant_id)?;
         let category_order = ordered_category_indices(&batch.writes.categories)?;
         let reply_order = ordered_reply_indices(&batch.writes.replies)?;
 
@@ -388,16 +385,11 @@ impl ForumImportWriteService {
         // admitted donor transaction, not this preflight.
         let mut prepared_topics = Vec::with_capacity(batch.writes.topics.len());
         for record in &batch.writes.topics {
-            prepared_topics.push(
-                topic_service
-                    .prepare_import_topic(batch.writes.tenant_id, record)
-                    .await?,
-            );
+            prepared_topics.push(topic_service.prepare_import_topic(record).await?);
         }
         let mut prepared_replies = Vec::with_capacity(batch.writes.replies.len());
         for record in &batch.writes.replies {
-            prepared_replies
-                .push(reply_service.prepare_import_reply(batch.writes.tenant_id, record)?);
+            prepared_replies.push(reply_service.prepare_import_reply(record)?);
         }
 
         let txn = self.db.begin().await?;
@@ -411,7 +403,7 @@ impl ForumImportWriteService {
         for index in category_order {
             super::category::CategoryService::insert_import_category_in_tx(
                 &txn,
-                super::storage_scope(batch.writes.tenant_id)?,
+                storage,
                 &batch.writes.categories[index],
             )
             .await?;
@@ -421,7 +413,7 @@ impl ForumImportWriteService {
             topic_service
                 .insert_import_topic_in_tx(
                     &txn,
-                    batch.writes.tenant_id,
+                    storage,
                     prepared,
                     &batch.topics[index],
                     &relation_service,
@@ -435,7 +427,7 @@ impl ForumImportWriteService {
             reply_service
                 .insert_import_reply_in_tx(
                     &txn,
-                    batch.writes.tenant_id,
+                    storage,
                     &prepared_replies[index],
                     &batch.replies[index],
                     batch.relation_event_mode,
@@ -452,7 +444,7 @@ impl ForumImportWriteService {
                 .unwrap_or((0, None));
             super::topic::TopicService::finalize_import_topic_in_tx(
                 &txn,
-                batch.writes.tenant_id,
+                storage,
                 prepared,
                 count,
                 last_reply_at,
@@ -466,7 +458,7 @@ impl ForumImportWriteService {
         super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
             Some(&self.event_bus),
             &txn,
-            crate::services::storage_scope(batch.writes.tenant_id)?,
+            storage,
             security.user_id,
         )
         .await?;

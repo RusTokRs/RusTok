@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope};
 use rustok_core::SecurityContext;
 
 use crate::audience::ForumAudienceConstraints;
@@ -82,7 +82,7 @@ impl ForumCategoryAudiencePolicyService {
             self.taxonomy_port.as_ref(),
             &txn,
             (&txn).into(),
-            tenant_id,
+            super::storage_scope(tenant_id)?,
             category_id,
         )
         .await?;
@@ -182,14 +182,14 @@ pub(crate) async fn load_category_audience_policy_with_port<C: ConnectionTrait>(
     port: &dyn ForumTaxonomyPort,
     db: &C,
     taxonomy_connection: ForumTaxonomyConnection<'_>,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<ForumCategoryAudiencePolicy> {
     let ancestor_ids =
-        load_category_ancestor_ids_with_port(port, db, taxonomy_connection, tenant_id, category_id)
+        load_category_ancestor_ids_with_port(port, db, taxonomy_connection, storage, category_id)
             .await?;
     let generic =
-        category_audience_policy_from_ancestors(db, tenant_id, category_id, ancestor_ids).await?;
+        category_audience_policy_from_ancestors(db, storage, category_id, ancestor_ids).await?;
     Ok(ForumCategoryAudiencePolicy {
         category_id: generic.subject_id,
         configured_constraints: generic.configured_constraints,
@@ -206,11 +206,11 @@ pub(crate) async fn load_category_audience_policy_with_port<C: ConnectionTrait>(
 
 async fn category_audience_policy_from_ancestors<C: ConnectionTrait>(
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     ancestor_ids: Vec<Uuid>,
 ) -> ForumResult<AudiencePolicy<CategoryScope>> {
-    let layers = load_local_layers(db, tenant_id, &ancestor_ids).await?;
+    let layers = load_local_layers(db, storage, &ancestor_ids).await?;
     let configured_constraints = layers.get(&category_id).cloned();
     let effective_layers = ancestor_ids
         .into_iter()
@@ -232,13 +232,13 @@ pub(crate) async fn load_category_ancestor_ids_with_port<C>(
     port: &dyn crate::ports::taxonomy::ForumTaxonomyPort,
     db: &C,
     taxonomy_connection: ForumTaxonomyConnection<'_>,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<Vec<Uuid>>
 where
     C: ConnectionTrait,
 {
-    let categories = crate::services::storage_scope(tenant_id)?
+    let categories = storage
         .rows::<forum_category::Entity>()
         .order_by_asc(forum_category::Column::Id)
         .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
@@ -252,7 +252,7 @@ where
 
     let category_ids = categories.iter().map(|c| c.id).collect::<Vec<_>>();
     let parents = port
-        .load_category_parents(taxonomy_connection, tenant_id, &category_ids)
+        .load_category_parents(taxonomy_connection, storage.for_adapter(), &category_ids)
         .await?;
     crate::services::category_hierarchy::validate_category_parent_projection(
         &category_ids,
@@ -291,7 +291,7 @@ where
 
 async fn load_local_layers<C>(
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_ids: &[Uuid],
 ) -> ForumResult<HashMap<Uuid, ForumAudienceConstraints>>
 where
@@ -299,7 +299,7 @@ where
 {
     crate::services::audience_storage::load_audience_layers_raw(
         db,
-        tenant_id,
+        storage,
         category_ids,
         "forum_category_audience",
         "category_id",

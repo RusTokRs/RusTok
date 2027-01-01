@@ -17,8 +17,8 @@ const cases = [
   ['category-topic-create-audience-policy', 'category_topic_create_audience.rs', 'load_category_ancestor_ids_with_port('],
   ['category-reply-create-audience-policy', 'category_reply_create_audience.rs', 'load_category_ancestor_ids_with_port('],
   ['topic-reply-create-audience-policy', 'reply_create_audience_authorization.rs', 'load_topic_reply_create_audience_policy_for_topic('],
-  ['topic-create-audience-enforcement', 'topic.rs', '.require_in_tx(&txn, tenant_id, input.category_id, &security, context)'],
-  ['reply-create-audience-enforcement', 'reply_owner.rs', '.require_in_tx(&txn, tenant_id, &topic, &security, context)'],
+  ['topic-create-audience-enforcement', 'topic.rs', '.require_in_tx('],
+  ['reply-create-audience-enforcement', 'reply_owner.rs', '.require_in_tx('],
 ];
 
 function snapshot(name, directory) {

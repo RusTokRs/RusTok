@@ -169,7 +169,7 @@ pub(super) async fn insert_users_raw(
 /// Reads normalized constraints only from the Forum-owned tables of one audience scope.
 pub(super) async fn load_audience_layers_raw<C: ConnectionTrait>(
     db: &C,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     subject_ids: &[Uuid],
     table_prefix: &str,
     subject_column: &str,
@@ -181,7 +181,7 @@ pub(super) async fn load_audience_layers_raw<C: ConnectionTrait>(
     let mut layers = HashMap::new();
     for row in load_rows(
         db,
-        tenant_id,
+        storage,
         subject_ids,
         subject_column,
         &format!("{table_prefix}_policies"),
@@ -210,7 +210,7 @@ pub(super) async fn load_audience_layers_raw<C: ConnectionTrait>(
     }
     for row in load_rows(
         db,
-        tenant_id,
+        storage,
         subject_ids,
         subject_column,
         &format!("{table_prefix}_roles"),
@@ -227,7 +227,7 @@ pub(super) async fn load_audience_layers_raw<C: ConnectionTrait>(
     }
     for row in load_rows(
         db,
-        tenant_id,
+        storage,
         subject_ids,
         subject_column,
         &format!("{table_prefix}_channels"),
@@ -243,7 +243,7 @@ pub(super) async fn load_audience_layers_raw<C: ConnectionTrait>(
     }
     for row in load_rows(
         db,
-        tenant_id,
+        storage,
         subject_ids,
         subject_column,
         &format!("{table_prefix}_groups"),
@@ -259,7 +259,7 @@ pub(super) async fn load_audience_layers_raw<C: ConnectionTrait>(
     }
     for row in load_rows(
         db,
-        tenant_id,
+        storage,
         subject_ids,
         subject_column,
         &format!("{table_prefix}_users"),
@@ -308,7 +308,7 @@ fn local_layer<'a>(
 
 async fn load_rows<C: ConnectionTrait>(
     db: &C,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     subject_ids: &[Uuid],
     subject_column: &str,
     table: &str,
@@ -330,10 +330,11 @@ async fn load_rows<C: ConnectionTrait>(
         .join(", ");
     let sql = format!(
         "SELECT {subject_column}, {columns} FROM {table}
-         WHERE tenant_id = $1 AND {subject_column} IN ({placeholders}) LIMIT {fetch_limit}"
+         WHERE {partition} = $1 AND {subject_column} IN ({placeholders}) LIMIT {fetch_limit}",
+        partition = rustok_api::bound_table::PARTITION
     );
     let mut values = Vec::with_capacity(subject_ids.len() + 1);
-    values.push(sea_orm::Value::from(tenant_id));
+    values.push(sea_orm::Value::from(storage.for_adapter()));
     values.extend(subject_ids.iter().copied().map(sea_orm::Value::from));
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(

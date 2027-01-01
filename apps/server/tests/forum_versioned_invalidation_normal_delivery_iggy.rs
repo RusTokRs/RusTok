@@ -629,7 +629,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
 
     let topic = TopicService::new(db.clone(), event_bus(db.clone()))
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             SecurityContext::new(UserRole::Customer, None),
             CreateTopicInput {
                 locale: "en".to_string(),

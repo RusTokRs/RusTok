@@ -79,7 +79,7 @@ for (const command of importCommands) {
 
 for (const marker of [
   "insert_import_category_in_tx(",
-  "id: Set(record.id)",
+  "id: record.id",
   "port.lock_category_hierarchy_writer_in_tx(txn, storage.for_adapter())",
   "shift_category_siblings_for_insert_in_tx(",
   "sync_category_copy_in_tx(",
@@ -133,7 +133,7 @@ for (const [label, text] of [
   ["topic", source.topicImport],
   ["reply", source.replyImport],
 ]) {
-  if (!text.includes("id: Set(record.id)") && !text.includes("id: Set(prepared.record.id)")) {
+  if (!text.includes("id: record.id") && !text.includes("id: Set(prepared.record.id)")) {
     failures.push(`${label} imported entity ID is not visibly caller-admitted`);
   }
 }

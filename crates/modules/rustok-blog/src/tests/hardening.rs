@@ -192,11 +192,13 @@ async fn releasing_a_retired_slug_preserves_the_same_route_in_another_store() {
     let (db, events) = setup_hardening_schema().await;
     let first = Uuid::new_v4();
     let second = Uuid::new_v4();
-    let target = Uuid::new_v4();
+    let first_target = create_draft_post(&db, &events, first, "first-current").await;
+    let second_target = create_draft_post(&db, &events, second, "second-current").await;
     let slug = "shared-retired-slug";
-    // Even the target can be identical after importing a copy of a project.
-    let route = insert_route(&db, first, slug, BLOG_POST_TARGET_TYPE, target).await;
-    insert_route(&db, second, slug, BLOG_POST_TARGET_TYPE, target).await;
+    // The same retired route can belong to distinct projects, with each target
+    // bound to its real owner by the canonical route-target tenant constraint.
+    let route = insert_route(&db, first, slug, BLOG_POST_TARGET_TYPE, first_target).await;
+    insert_route(&db, second, slug, BLOG_POST_TARGET_TYPE, second_target).await;
     let first = rustok_api::StorageScope::try_from(first).unwrap();
     let second = rustok_api::StorageScope::try_from(second).unwrap();
     let tx = sea_orm::TransactionTrait::begin(&db).await.unwrap();
@@ -215,7 +217,7 @@ async fn releasing_a_retired_slug_preserves_the_same_route_in_another_store() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(kept.target_id, target);
+    assert_eq!(kept.target_id, second_target);
     assert_eq!(kept.target_kind, BLOG_POST_TARGET_TYPE);
 }
 

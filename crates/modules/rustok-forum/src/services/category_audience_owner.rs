@@ -61,7 +61,7 @@ impl ForumCategoryAudiencePolicyOwnerService {
             self.inner.taxonomy_port.as_ref(),
             &txn,
             (&txn).into(),
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             category_id,
         )
         .await?;
@@ -92,7 +92,7 @@ impl ForumCategoryAudiencePolicyOwnerService {
             self.inner.taxonomy_port.as_ref(),
             &txn,
             (&txn).into(),
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             category_id,
         )
         .await?;

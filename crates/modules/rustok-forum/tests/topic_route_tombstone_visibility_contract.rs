@@ -49,12 +49,12 @@ fn delete_matches_canonical_policy_lock_order_before_snapshot() {
     require_order(
         TOPIC_OWNER,
         &[
-            "ForumTopicRouteTombstoneVisibilityService::lock_category_scope_in_tx(",
-            "claim_topic_delete_in_tx(&txn, tenant_id, topic_id).await?",
+            "lock_category_tree_in_tx(&txn, storage.for_adapter()).await?",
+            "claim_topic_delete_in_tx(&txn, storage, topic_id).await?",
             "ForumTopicRouteTombstoneVisibilityService::lock_topic_audience_scope_in_tx(",
             "ForumTopicRouteTombstoneVisibilityService::record_locked_delete_snapshot_in_tx(",
             "ForumTopicRouteService::record_delete_tombstones_in_tx(",
-            "mark_topic_thread_deleted_in_tx(&txn, tenant_id, topic_id).await?",
+            "mark_topic_thread_deleted_in_tx(&txn, storage, topic_id).await?",
         ],
     );
     assert!(TOPIC_OWNER.contains("path = \"topic_route_tombstone_visibility.rs\""));

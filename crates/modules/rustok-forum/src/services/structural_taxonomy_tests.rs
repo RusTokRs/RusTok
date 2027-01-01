@@ -414,9 +414,14 @@ async fn tombstone_snapshot_reads_selected_base_and_richer_ancestor_in_writer_tr
             .await
             .unwrap();
         }
-        Tombstones::record_locked_delete_snapshot_in_tx(&port, &txn, port.tenant, &topic)
-            .await
-            .unwrap();
+        Tombstones::record_locked_delete_snapshot_in_tx(
+            &port,
+            &txn,
+            crate::services::storage_scope(port.tenant).unwrap(),
+            &topic,
+        )
+        .await
+        .unwrap();
         let row = txn
             .query_one_raw(Statement::from_string(
                 DatabaseBackend::Sqlite,
@@ -443,9 +448,14 @@ async fn tombstone_snapshot_reads_selected_base_and_richer_ancestor_in_writer_tr
         );
         // The rolled-back private policy/snapshot must not contaminate the next attempt.
         let txn = db.begin().await.unwrap();
-        Tombstones::record_locked_delete_snapshot_in_tx(&port, &txn, port.tenant, &topic)
-            .await
-            .unwrap();
+        Tombstones::record_locked_delete_snapshot_in_tx(
+            &port,
+            &txn,
+            crate::services::storage_scope(port.tenant).unwrap(),
+            &topic,
+        )
+        .await
+        .unwrap();
         // The lifecycle owner marks deletion in the same transaction.
         // A snapshot alone must never authorize a public Gone response.
         let marked = txn
@@ -478,8 +488,13 @@ async fn tombstone_provider_failure_never_publishes_a_disclosable_snapshot() {
         port.fail_at = Some("parents");
         port.fail_on_call = fail_on_call;
         let txn = db.begin().await.unwrap();
-        let result =
-            Tombstones::record_locked_delete_snapshot_in_tx(&port, &txn, port.tenant, &topic).await;
+        let result = Tombstones::record_locked_delete_snapshot_in_tx(
+            &port,
+            &txn,
+            crate::services::storage_scope(port.tenant).unwrap(),
+            &topic,
+        )
+        .await;
         assert!(matches!(
             result,
             Err(ForumError::CapabilityFailure {

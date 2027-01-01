@@ -76,7 +76,7 @@ async fn create_topic(
 ) -> Uuid {
     topics
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author,
             CreateTopicInput {
                 locale: "en".into(),
@@ -147,7 +147,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
     .await;
     replies
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             reader.clone(),
             reply_topic,
             CreateReplyInput {
@@ -160,7 +160,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
         .expect("first reply should be created");
     let second_reply = replies
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             reader.clone(),
             reply_topic,
             CreateReplyInput {
@@ -194,7 +194,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
     .await;
     replies
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             reader.clone(),
             revision_topic,
             CreateReplyInput {
@@ -219,7 +219,7 @@ async fn unread_projection_is_bounded_visibility_aware_and_cursor_correct() {
         .expect("revision topic should initially be fully read");
     topics
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             revision_topic,
             author.clone(),
             UpdateTopicInput {
@@ -449,7 +449,7 @@ async fn late_approval_below_read_position_becomes_unread() {
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let first_pending = replies
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             reader.clone(),
             topic_id,
             CreateReplyInput {
@@ -462,7 +462,7 @@ async fn late_approval_below_read_position_becomes_unread() {
         .expect("first pending reply should be created");
     let second_pending = replies
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             reader.clone(),
             topic_id,
             CreateReplyInput {

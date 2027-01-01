@@ -16,8 +16,8 @@ function requireAbsent(text, marker, message) {
   if (text.includes(marker)) failures.push(message);
 }
 
-const storagePath = "crates/modules/rustok-forum/src/services/reply_inline.rs";
-const ownerPath = "crates/modules/rustok-forum/src/services/reply_owner_inline.rs";
+const storagePath = "crates/modules/rustok-forum/src/services/reply.rs";
+const ownerPath = "crates/modules/rustok-forum/src/services/reply_owner.rs";
 const facadePath = "crates/modules/rustok-forum/src/services/reply_facade.rs";
 
 const storage = read(storagePath);
@@ -28,15 +28,14 @@ for (const marker of [
   "pub(crate) const MAX_FORUM_REPLY_LOCALE_ENUMERATION_IDS: usize = 512;",
   "pub(crate) async fn available_locales_for_replies(",
   "enforce_scope(&security, Resource::ForumReplies, Action::Manage)?;",
-  "tenant_id.is_nil()",
+  "storage: StorageScope",
   "reply_ids.len() > Self::MAX_FORUM_REPLY_LOCALE_ENUMERATION_IDS",
   "let mut seen = BTreeSet::new();",
   "!seen.insert(*reply_id)",
-  "forum_reply::Entity::find()",
-  ".filter(forum_reply::Column::TenantId.eq(tenant_id))",
+  ".rows::<forum_reply::Entity>()",
   ".filter(forum_reply::Column::Id.is_in(reply_ids.to_vec()))",
   "ForumError::ReplyNotFound(*reply_id)",
-  "self.load_bodies_map(tenant_id, reply_ids).await?",
+  "self.load_bodies_map(storage, reply_ids).await?",
   "available_locales_from(&bodies, |body| body.locale.as_str())",
   "result.push((*reply_id, locales));",
 ]) {
@@ -59,8 +58,8 @@ for (const forbidden of [
   "resolve_by_locale_with_fallback",
   "fallback_locale",
   "requested_locale",
-  ".get(tenant_id",
-  "find_reply(tenant_id",
+  ".get(",
+  "find_reply(",
   "VoteService",
   "SubscriptionService",
   "TransactionalEventBus",
@@ -84,10 +83,10 @@ if (awaitCount !== 2) {
 // `reply::` alias may be pinned here.
 for (const marker of [
   "pub(crate) const MAX_FORUM_REPLY_LOCALE_ENUMERATION_IDS: usize =",
-  "self.inner\n            .available_locales_for_replies(tenant_id, security, reply_ids)",
+  "self.inner\n            .available_locales_for_replies(storage, security, reply_ids)",
   "pub(crate) async fn available_locales_for_replies(",
   "enforce_scope(&security, Resource::ForumReplies, Action::Manage)?;",
-  ".available_locales_for_replies(tenant_id, security, reply_ids)",
+  ".available_locales_for_replies(storage, security, reply_ids)",
 ]) {
   requireText(owner, marker, `${ownerPath}: missing owner delegation marker ${marker}`);
 }
@@ -99,7 +98,7 @@ for (const marker of [
   "if security.is_public_read()",
   "Forum reply locale enumeration requires an authenticated operator context",
   "enforce_scope(&security, Resource::ForumReplies, Action::Manage)?;",
-  ".available_locales_for_replies(tenant_id, security, reply_ids)",
+  ".available_locales_for_replies(storage, security, reply_ids)",
 ]) {
   requireText(facade, marker, `${facadePath}: missing public owner marker ${marker}`);
 }

@@ -66,6 +66,7 @@ pub struct PostService {
     channel_write_reference:
         Option<Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>>,
     scheduled_publish_admission: Option<SharedScheduledPublishAdmission>,
+    publication_locales: Option<rustok_api::SiteLocaleAdmission>,
 }
 
 #[derive(Debug, Clone)]
@@ -111,7 +112,17 @@ impl PostService {
             event_bus,
             taxonomy_port: Arc::new(NoopBlogTaxonomyPort),
             scheduled_publish_admission: None,
+            publication_locales: None,
         }
+    }
+
+    /// Exact request-local delivery selection; no owner lookup or mutation grant.
+    pub(crate) fn with_publication_locales(
+        mut self,
+        policy: &rustok_api::SiteLocaleAdmission,
+    ) -> Self {
+        self.publication_locales = Some(policy.clone());
+        self
     }
 
     /// Required for scheduled mutations; ordinary reads and editor commands do not use it.

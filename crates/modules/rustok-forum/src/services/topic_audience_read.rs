@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -76,7 +77,7 @@ impl ForumTopicAudienceReadService {
     /// category-denied, and richer-audience-denied topics all resolve as absent.
     pub async fn get_public_storefront_visible_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
@@ -85,7 +86,7 @@ impl ForumTopicAudienceReadService {
         let security = SecurityContext::public_read();
         let viewer = ForumTopicAudienceViewer::public();
         self.get_visible(
-            tenant_id,
+            storage,
             security,
             &viewer,
             topic_id,
@@ -102,7 +103,7 @@ impl ForumTopicAudienceReadService {
     /// optional facts-provider call.
     pub async fn get_authenticated_storefront_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         topic_id: Uuid,
@@ -118,7 +119,7 @@ impl ForumTopicAudienceReadService {
         let channel_slug = context.channel.clone();
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         self.get_visible(
-            tenant_id,
+            storage,
             security,
             &viewer,
             topic_id,
@@ -138,7 +139,7 @@ impl ForumTopicAudienceReadService {
     /// resolve as `TopicNotFound` so the denial reason is not observable.
     pub async fn get_authenticated_owner_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         topic_id: Uuid,
@@ -153,14 +154,19 @@ impl ForumTopicAudienceReadService {
         }
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         self.visibility
-            .validate_viewer_context(tenant_id, &viewer)?;
+            .validate_viewer_context(storage.for_adapter(), &viewer)?;
         let resolution = self
             .topic_service
-            .resolve_canonical_topic(super::storage_scope(tenant_id)?, security.clone(), topic_id)
+            .resolve_canonical_topic(storage, security.clone(), topic_id)
             .await?;
         let Some(admission) = self
             .visibility
-            .admit_exact_read(tenant_id, resolution.canonical_topic_id, None, &viewer)
+            .admit_exact_read(
+                storage.for_adapter(),
+                resolution.canonical_topic_id,
+                None,
+                &viewer,
+            )
             .await?
         else {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -169,7 +175,7 @@ impl ForumTopicAudienceReadService {
         let (hydrated_resolution, topic) = self
             .topic_service
             .get_with_canonical_resolution_and_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 topic_id,
                 &locale,
@@ -180,7 +186,7 @@ impl ForumTopicAudienceReadService {
             || !admission.matches_response(&topic)
             || !self
                 .visibility
-                .exact_read_still_current(tenant_id, &admission, None, &viewer)
+                .exact_read_still_current(storage.for_adapter(), &admission, None, &viewer)
                 .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -190,7 +196,7 @@ impl ForumTopicAudienceReadService {
 
     async fn get_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         viewer: &ForumTopicAudienceViewer,
         topic_id: Uuid,
@@ -199,14 +205,15 @@ impl ForumTopicAudienceReadService {
         channel_slug: Option<&str>,
     ) -> ForumResult<Option<TopicResponse>> {
         enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
-        self.visibility.validate_viewer_context(tenant_id, viewer)?;
+        self.visibility
+            .validate_viewer_context(storage.for_adapter(), viewer)?;
         let scope = ForumTopicVisibilityScope::storefront_for_viewer(
             channel_slug,
             viewer.is_authenticated(),
         )?;
         let Some(source_admission) = self
             .visibility
-            .admit_exact_read(tenant_id, topic_id, Some(&scope), viewer)
+            .admit_exact_read(storage.for_adapter(), topic_id, Some(&scope), viewer)
             .await?
         else {
             return Ok(None);
@@ -216,7 +223,7 @@ impl ForumTopicAudienceReadService {
         // The storefront audience must hold for that topic too, not only for the request id.
         let resolution = match self
             .topic_service
-            .resolve_canonical_topic(super::storage_scope(tenant_id)?, security.clone(), topic_id)
+            .resolve_canonical_topic(storage, security.clone(), topic_id)
             .await
         {
             Ok(resolution) => resolution,
@@ -229,7 +236,7 @@ impl ForumTopicAudienceReadService {
             let Some(admission) = self
                 .visibility
                 .admit_exact_read(
-                    tenant_id,
+                    storage.for_adapter(),
                     resolution.canonical_topic_id,
                     Some(&scope),
                     viewer,
@@ -244,7 +251,7 @@ impl ForumTopicAudienceReadService {
         let (hydrated_resolution, topic) = match self
             .topic_service
             .get_with_canonical_resolution_and_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 topic_id,
                 locale,
@@ -261,7 +268,7 @@ impl ForumTopicAudienceReadService {
             || !admission.matches_response(&topic)
             || !self
                 .visibility
-                .exact_read_still_current(tenant_id, admission, Some(&scope), viewer)
+                .exact_read_still_current(storage.for_adapter(), admission, Some(&scope), viewer)
                 .await?
         {
             return Ok(None);
@@ -269,7 +276,12 @@ impl ForumTopicAudienceReadService {
         if canonical_admission.is_some()
             && !self
                 .visibility
-                .exact_read_still_current(tenant_id, &source_admission, Some(&scope), viewer)
+                .exact_read_still_current(
+                    storage.for_adapter(),
+                    &source_admission,
+                    Some(&scope),
+                    viewer,
+                )
                 .await?
         {
             return Ok(None);

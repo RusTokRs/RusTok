@@ -1,18 +1,6 @@
 #[cfg(feature = "ssr")]
 use leptos::prelude::ServerFnError;
 
-#[cfg(feature = "ssr")]
-pub(super) fn require_tenant_scope(
-    auth: &rustok_api::AuthContext,
-    tenant: &rustok_api::TenantContext,
-) -> Result<(), ServerFnError> {
-    if auth.tenant_id == tenant.id {
-        Ok(())
-    } else {
-        Err(ServerFnError::new("Forum admin tenant scope mismatch"))
-    }
-}
-
 /// The client supplies only comparison metadata from its observed session.
 /// Actual authorization and actor identity always come from the request.
 #[cfg(feature = "ssr")]

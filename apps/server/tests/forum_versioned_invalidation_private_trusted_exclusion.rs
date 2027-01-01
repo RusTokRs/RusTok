@@ -830,7 +830,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
     let topics = TopicService::new(db.clone(), bus);
     let public_topic = topics
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             topic_input(
                 public_category.id,
@@ -842,7 +842,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
         .await?;
     let private_topic = topics
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             topic_input(
                 public_category.id,
@@ -854,7 +854,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
         .await?;
     let trusted_topic = topics
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             topic_input(
                 trusted_category.id,

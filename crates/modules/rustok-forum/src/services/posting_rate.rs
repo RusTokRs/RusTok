@@ -9,8 +9,9 @@
 //! `DECISIONS/2026-10-09-forum-posting-rate-limits.md`.
 
 use chrono::{DateTime, FixedOffset, Utc};
+use rustok_api::StorageScope;
 use rustok_core::{SecurityActorKind, SecurityContext};
-use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, DatabaseTransaction, QueryFilter, QueryOrder};
 use uuid::Uuid;
 
 use crate::entities::{forum_reply, forum_topic};
@@ -18,15 +19,15 @@ use crate::error::{ForumError, ForumResult};
 
 pub(crate) async fn enforce_new_topic_rate_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     security: &SecurityContext,
     limit_seconds: u32,
 ) -> ForumResult<()> {
     let Some(author_id) = rate_limited_author(security, limit_seconds)? else {
         return Ok(());
     };
-    let last_created_at = forum_topic::Entity::find()
-        .filter(forum_topic::Column::TenantId.eq(tenant_id))
+    let last_created_at = storage
+        .rows::<forum_topic::Entity>()
         .filter(forum_topic::Column::AuthorId.eq(author_id))
         .order_by_desc(forum_topic::Column::CreatedAt)
         .one(txn)
@@ -37,15 +38,15 @@ pub(crate) async fn enforce_new_topic_rate_in_tx(
 
 pub(crate) async fn enforce_new_reply_rate_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     security: &SecurityContext,
     limit_seconds: u32,
 ) -> ForumResult<()> {
     let Some(author_id) = rate_limited_author(security, limit_seconds)? else {
         return Ok(());
     };
-    let last_created_at = forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
+    let last_created_at = storage
+        .rows::<forum_reply::Entity>()
         .filter(forum_reply::Column::AuthorId.eq(author_id))
         .order_by_desc(forum_reply::Column::CreatedAt)
         .one(txn)

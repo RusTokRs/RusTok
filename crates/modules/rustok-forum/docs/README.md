@@ -75,6 +75,21 @@ historical aliases, merge redirects and the current deletion generation.
 Both storefront GraphQL route fields accept `locale`, `shortId` and `slug`.
 The host derives the binding from the request, including anonymous reads.
 
+Topic and reply deletion and restoration use the admitted `StorageScope` for
+the owner transaction, recovery snapshots and projection invalidation. Topic
+deletion also binds the route tombstones and their disclosure generation.
+Moderation uses the same reply-removal operation. SQLite acquires the writer
+slot before reading lifecycle state. PostgreSQL serializes against the
+category, topic and reply operations with the existing lock keys.
+
+Topic and Reply reads, creates and updates receive the same admitted
+`StorageScope` in REST, GraphQL and native transports. The binding scopes
+localized content, quotes, channel filtering, locale enumeration and attached
+Flex access. Storefront lists and exact reads share the channel predicate.
+The existing cursor scope preserves its encoded identity.
+Creation and import supply the partition through platform inserts. Edits
+check the partition in the write and retain their revision and policy checks.
+
 Category route reads use the admitted `StorageScope` for Taxonomy's alias
 lookup and Forum's active-category check. GraphQL accepts
 `forumStorefrontCategoryRoute(locale, slug)`. The native and GraphQL

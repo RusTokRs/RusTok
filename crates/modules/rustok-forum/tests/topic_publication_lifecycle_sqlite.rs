@@ -98,7 +98,7 @@ async fn topic(
     Ok(TopicService::new(db.clone(), events.clone())
         .with_settings_providers(settings)
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             author,
             CreateTopicInput {
                 locale: "en".to_owned(),
@@ -228,6 +228,7 @@ async fn pending_approval_emits_creation_only_at_first_publication() -> TestResu
 async fn pending_topic_restores_without_publication_and_blocks_lossy_rollback() -> TestResult<()> {
     let (db, events) = setup().await?;
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant).expect("fixture storage");
     let admin = security(UserRole::Admin, Uuid::new_v4());
     let author = security(UserRole::Customer, Uuid::new_v4());
     let category_id = category(&db, tenant, admin.clone(), false).await?;
@@ -238,7 +239,7 @@ async fn pending_topic_restores_without_publication_and_blocks_lossy_rollback() 
         ),
     );
 
-    service.delete(tenant, topic_id, author).await?;
+    service.delete(storage, topic_id, author).await?;
     let snapshot = db
         .query_one_raw(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
@@ -266,7 +267,7 @@ async fn pending_topic_restores_without_publication_and_blocks_lossy_rollback() 
     assert!(error.to_string().contains("pending Forum topic snapshots"));
     txn.rollback().await?;
 
-    service.restore(tenant, topic_id, admin).await?;
+    service.restore(storage, topic_id, admin).await?;
     assert_eq!(created_events(&db).await?, 0);
     assert_eq!(
         category_count(&db, tenant, category_id, "topic_count").await?,
@@ -296,7 +297,7 @@ async fn archived_thread_releases_and_restores_category_and_author_counters() ->
     let reply = ReplyService::new(db.clone(), events.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             reply_author,
             topic_id,
             CreateReplyInput {
@@ -411,6 +412,7 @@ async fn reply_approval_waits_for_repending_parent_without_consuming_first_publi
 -> TestResult<()> {
     let (db, events) = setup().await?;
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant).expect("fixture storage");
     let admin = security(UserRole::Admin, Uuid::new_v4());
     let replier_id = Uuid::new_v4();
     let replier = security(UserRole::Customer, replier_id);
@@ -420,7 +422,7 @@ async fn reply_approval_waits_for_repending_parent_without_consuming_first_publi
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let reply = replies
         .create(
-            tenant,
+            storage,
             replier,
             topic_id,
             CreateReplyInput {
@@ -443,7 +445,7 @@ async fn reply_approval_waits_for_repending_parent_without_consuming_first_publi
     );
     let updated = topics
         .update(
-            tenant,
+            storage,
             topic_id,
             admin.clone(),
             UpdateTopicInput {
@@ -538,7 +540,7 @@ async fn reapproved_reply_does_not_emit_another_first_publication() -> TestResul
     let reply = ReplyService::new(db.clone(), events.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             replier,
             topic_id,
             CreateReplyInput {
@@ -591,7 +593,7 @@ async fn hidden_before_first_approval_notifies_once() -> TestResult<()> {
     let reply = ReplyService::new(db.clone(), events.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             replier,
             topic_id,
             CreateReplyInput {
@@ -626,6 +628,7 @@ async fn hidden_before_first_approval_notifies_once() -> TestResult<()> {
 async fn moderated_reply_edit_records_pending_before_localized_body_change() -> TestResult<()> {
     let (db, events) = setup().await?;
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant).expect("fixture storage");
     let admin = security(UserRole::Admin, Uuid::new_v4());
     let author_id = Uuid::new_v4();
     let author = security(UserRole::Customer, author_id);
@@ -635,7 +638,7 @@ async fn moderated_reply_edit_records_pending_before_localized_body_change() -> 
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let reply = replies
         .create(
-            tenant,
+            storage,
             author.clone(),
             topic_id,
             CreateReplyInput {
@@ -666,7 +669,7 @@ async fn moderated_reply_edit_records_pending_before_localized_body_change() -> 
     .await?;
     let edited = replies
         .update(
-            tenant,
+            storage,
             reply.id,
             author,
             UpdateReplyInput {
@@ -838,6 +841,7 @@ async fn moderated_reply_edit_records_pending_before_localized_body_change() -> 
 async fn historical_quote_read_pins_published_body_and_rechecks_current_access() -> TestResult<()> {
     let (db, events) = setup().await?;
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant).expect("fixture storage");
     let admin_user = Uuid::new_v4();
     let admin = security(UserRole::Admin, admin_user);
     let author = security(UserRole::Customer, Uuid::new_v4());
@@ -847,7 +851,7 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let reply = replies
         .create(
-            tenant,
+            storage,
             author.clone(),
             topic_id,
             CreateReplyInput {
@@ -885,7 +889,7 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
     assert_eq!(first.content_plain_text, "Pinned original");
     replies
         .update(
-            tenant,
+            storage,
             reply.id,
             author,
             UpdateReplyInput {
@@ -1156,7 +1160,7 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
     );
 
     let topics = TopicService::new(db.clone(), events);
-    topics.delete(tenant, topic_id, admin.clone()).await?;
+    topics.delete(storage, topic_id, admin.clone()).await?;
     let owner_security =
         SecurityContext::from_permission_snapshot(Some(admin_user), &owner_auth.permissions);
     assert!(
@@ -1173,7 +1177,7 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
             .is_none(),
         "even a moderator cannot resolve a deleted topic quote"
     );
-    topics.restore(tenant, topic_id, admin).await?;
+    topics.restore(storage, topic_id, admin).await?;
     assert!(
         reader
             .resolve_authenticated_owner_visible(
@@ -1264,7 +1268,7 @@ async fn quote_history_rejects_localized_identity_changes_sqlite() -> TestResult
     let reply = ReplyService::new(db.clone(), events)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             admin,
             topic_id,
             CreateReplyInput {
@@ -1336,7 +1340,7 @@ async fn quote_snapshot_capture_rejects_mismatched_live_content_sqlite() -> Test
     let reply = ReplyService::new(db.clone(), events)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             admin,
             topic_id,
             CreateReplyInput {

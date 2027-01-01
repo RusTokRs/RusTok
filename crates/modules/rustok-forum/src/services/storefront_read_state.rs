@@ -150,7 +150,7 @@ impl ForumStorefrontReadStateService {
         )?;
         let AdmittedTopicAudiencePage { page, admissions } = service
             .list_authenticated_storefront_admitted(
-                storage.for_adapter(),
+                storage,
                 security.clone(),
                 context,
                 filter,
@@ -161,7 +161,7 @@ impl ForumStorefrontReadStateService {
             .enrich_topics_with_unread(storage, security, page.items, page.next_cursor)
             .await?;
         service
-            .recheck_admissions(storage.for_adapter(), &viewer, Some(&scope), &admissions)
+            .recheck_admissions(storage, &viewer, Some(&scope), &admissions)
             .await?;
         Ok(enriched)
     }
@@ -191,7 +191,7 @@ impl ForumStorefrontReadStateService {
         loop {
             let AdmittedTopicAudiencePage { page, admissions } = service
                 .list_authenticated_storefront_admitted(
-                    storage.for_adapter(),
+                    storage,
                     security.clone(),
                     context.clone(),
                     filter.clone(),
@@ -231,12 +231,7 @@ impl ForumStorefrontReadStateService {
                             )
                         })?;
                     service
-                        .recheck_admissions(
-                            storage.for_adapter(),
-                            &viewer,
-                            Some(&scope),
-                            &selected_admissions,
-                        )
+                        .recheck_admissions(storage, &viewer, Some(&scope), &selected_admissions)
                         .await?;
                     return Ok(ForumStorefrontUnreadTopicPage {
                         items,
@@ -252,12 +247,7 @@ impl ForumStorefrontReadStateService {
                 }
                 None => {
                     service
-                        .recheck_admissions(
-                            storage.for_adapter(),
-                            &viewer,
-                            Some(&scope),
-                            &selected_admissions,
-                        )
+                        .recheck_admissions(storage, &viewer, Some(&scope), &selected_admissions)
                         .await?;
                     return Ok(ForumStorefrontUnreadTopicPage {
                         items,
@@ -295,7 +285,7 @@ impl ForumStorefrontReadStateService {
             .with_settings_providers(self.settings.clone());
         let AdmittedTopicAudiencePage { page, admissions } = service
             .list_contextless_storefront_admitted(
-                storage.for_adapter(),
+                storage,
                 security.clone(),
                 filter,
                 fallback_locale,
@@ -306,7 +296,7 @@ impl ForumStorefrontReadStateService {
             .enrich_topics_with_unread(storage, security, page.items, page.next_cursor)
             .await?;
         service
-            .recheck_admissions(storage.for_adapter(), &viewer, Some(&scope), &admissions)
+            .recheck_admissions(storage, &viewer, Some(&scope), &admissions)
             .await?;
         Ok(enriched)
     }

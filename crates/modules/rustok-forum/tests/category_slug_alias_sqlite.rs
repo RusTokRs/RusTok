@@ -202,7 +202,7 @@ async fn historical_route_keys_cannot_be_reclaimed_inside_one_tenant() -> TestRe
     assert!(matches!(
         service
             .update(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 category_id,
                 security,
                 update_input(None, Some("general")),

@@ -67,8 +67,18 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetLoadRequest<'_>,
     ) -> AnyResult<Option<SeoLoadedTargetRecord>> {
-        let service = seo_post_service(runtime);
+        let mut service = seo_post_service(runtime);
         let public = matches!(request.scope, SeoTargetLoadScope::PublicRoute);
+        if public {
+            match runtime.route_publication(request.tenant_id, request.channel_slug, request.locale)
+            {
+                rustok_seo_targets::SeoRoutePublication::Independent => {}
+                rustok_seo_targets::SeoRoutePublication::Selected(policy) => {
+                    service = service.with_publication_locales(policy)
+                }
+                rustok_seo_targets::SeoRoutePublication::Unavailable => return Ok(None),
+            }
+        }
         let security = if public {
             SecurityContext::public_read()
         } else {
@@ -101,7 +111,14 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
             return Ok(None);
         };
         let target_kind = blog_target_slug()?;
-        let service = seo_post_service(runtime);
+        let mut service = seo_post_service(runtime);
+        match runtime.route_publication(request.tenant_id, request.channel_slug, request.locale) {
+            rustok_seo_targets::SeoRoutePublication::Independent => {}
+            rustok_seo_targets::SeoRoutePublication::Selected(policy) => {
+                service = service.with_publication_locales(policy)
+            }
+            rustok_seo_targets::SeoRoutePublication::Unavailable => return Ok(None),
+        }
         let post = service
             .get_post_by_slug_on_channel(
                 rustok_api::StorageScope::try_from(request.tenant_id)
@@ -390,6 +407,172 @@ fn optional_post(result: crate::BlogResult<PostResponse>) -> AnyResult<Option<Po
 mod tests {
     use super::*;
     use crate::tests::hardening::{admin, create_draft_post, post_service, setup_hardening_schema};
+
+    struct SelectedChannel {
+        tenant_id: Uuid,
+        id: Uuid,
+    }
+
+    #[async_trait]
+    impl rustok_channel_ports::ActiveChannelSelectionPort for SelectedChannel {
+        async fn resolve_active_selection(
+            &self,
+            _: rustok_api::PortContext,
+            selector: rustok_channel_ports::ChannelSelection,
+        ) -> Result<rustok_channel_ports::ActiveChannelSelection, rustok_api::PortError> {
+            assert_eq!(
+                selector,
+                rustok_channel_ports::ChannelSelection::IdAndSlug {
+                    id: self.id,
+                    slug: "web".into()
+                }
+            );
+            Ok(rustok_channel_ports::ActiveChannelSelection {
+                tenant_id: self.tenant_id,
+                id: self.id,
+                slug: "web".into(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn scoped_blog_seo_resolves_configured_translation_and_refuses_disabled_content() {
+        use crate::entities::blog_post_translation as translation;
+        use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+        use std::sync::Arc;
+        let (db, event_bus) = setup_hardening_schema().await;
+        let tenant_id = Uuid::new_v4();
+        let channel_id = Uuid::new_v4();
+        let post_id = create_draft_post(&db, &event_bus, tenant_id, "scope-seo").await;
+        let english = translation::Entity::find()
+            .filter(translation::Column::PostId.eq(post_id))
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut french: translation::ActiveModel = english.into();
+        french.id = Set(Uuid::new_v4());
+        french.locale = Set("fr".into());
+        french.title = Set("French admitted".into());
+        french.insert(&db).await.unwrap();
+        post_service(&db, &event_bus)
+            .publish_post(
+                rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+                post_id,
+                admin(),
+            )
+            .await
+            .unwrap();
+        let mut runtime = SeoTargetRuntimeContext {
+            runtime_extensions: Default::default(),
+            publication: None,
+            db,
+            event_bus,
+            static_settings_reader: None,
+        };
+        let port: Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort> =
+            Arc::new(SelectedChannel {
+                tenant_id,
+                id: channel_id,
+            });
+        runtime.runtime_extensions.insert(port);
+        let scope = rustok_api::ChannelPublicationScope {
+            tenant_id,
+            channel_id,
+            slug: "web".into(),
+            revision: 2,
+        };
+        let tag = |s| rustok_api::RuntimeLocale::new(s).unwrap();
+        let policy = rustok_api::SiteLocaleAdmission::new(["fr-CA", "fr", "ru"], "ru".into())
+            .with_channel_policy(
+                scope.clone(),
+                [(tag("fr-CA"), tag("fr"))].into_iter().collect(),
+            )
+            .unwrap();
+        let request = SeoTargetLoadRequest {
+            tenant_id,
+            target_id: post_id,
+            default_locale: "en",
+            locale: "fr-CA",
+            scope: SeoTargetLoadScope::PublicRoute,
+            channel_slug: Some("web"),
+        };
+        let provider = BlogSeoTargetProvider;
+        assert!(
+            provider
+                .load_target(&runtime, request)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        runtime.publication = Some(policy);
+        let record = provider
+            .load_target(&runtime, request)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.effective_locale, "fr");
+        assert_eq!(record.title, "French admitted");
+        assert_eq!(
+            record
+                .alternates
+                .iter()
+                .map(|item| item.locale.as_str())
+                .collect::<Vec<_>>(),
+            ["fr"]
+        );
+        let route = canonical_post_route("scope-seo");
+        let route_request = SeoTargetRouteResolveRequest {
+            tenant_id,
+            default_locale: "en",
+            locale: "fr-CA",
+            route: &route,
+            channel_slug: Some("web"),
+        };
+        assert_eq!(
+            provider
+                .resolve_route(&runtime, route_request)
+                .await
+                .unwrap()
+                .unwrap()
+                .target_id,
+            post_id
+        );
+        runtime.publication = Some(
+            rustok_api::SiteLocaleAdmission::new(["fr-CA"], "fr-CA".into())
+                .with_channel_policy(scope, Default::default())
+                .unwrap(),
+        );
+        assert!(
+            provider
+                .load_target(&runtime, request)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            provider
+                .resolve_route(&runtime, route_request)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let author = provider
+            .load_target(
+                &runtime,
+                SeoTargetLoadRequest {
+                    scope: SeoTargetLoadScope::Authoring,
+                    locale: "en",
+                    channel_slug: None,
+                    ..request
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(author.effective_locale, "en");
+        assert!(author.alternates.iter().any(|item| item.locale == "en"));
+    }
 
     #[tokio::test]
     async fn public_seo_target_does_not_use_authoring_authority() {

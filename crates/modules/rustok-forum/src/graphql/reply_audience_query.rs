@@ -65,7 +65,7 @@ impl ForumReplyAudienceQuery {
         let started_at = Instant::now();
         let page = service
             .list_response_authenticated_owner_visible_with_audience_context(
-                tenant_id,
+                storage,
                 forum_security(auth),
                 context,
                 topic_id,
@@ -146,7 +146,7 @@ impl ForumReplyAudienceQuery {
             )?;
             service
                 .list_authenticated_storefront_visible_with_audience_context(
-                    tenant_id,
+                    storage,
                     forum_security(auth),
                     context,
                     topic_id,
@@ -158,7 +158,7 @@ impl ForumReplyAudienceQuery {
         } else {
             service
                 .list_public_storefront_visible_with_locale_fallback(
-                    tenant_id,
+                    storage,
                     topic_id,
                     filter,
                     Some(default_locale),
@@ -257,7 +257,7 @@ async fn load_visible_storefront_reply(
         )?;
         service
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                storage,
                 forum_security(auth),
                 context,
                 id,
@@ -268,7 +268,7 @@ async fn load_visible_storefront_reply(
     } else {
         service
             .get_public_storefront_visible_with_locale_fallback(
-                tenant_id,
+                storage,
                 id,
                 locale.as_str(),
                 Some(default_locale),

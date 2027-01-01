@@ -50,18 +50,33 @@ async fn saved_private_tenant_denies_all_public_owner_shapes_before_loading_cand
         ForumCategoryAudienceReadService::new(db.clone()).with_settings_providers(settings.clone());
     assert!(matches!(
         category
-            .get_public_storefront_visible_with_locale_fallback(tenant, id, "en", None)
+            .get_public_storefront_visible_with_locale_fallback(
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                id,
+                "en",
+                None
+            )
             .await,
         Err(ForumError::CategoryNotFound(_))
     ));
     let categories = category
-        .list_public_storefront_visible_with_locale_fallback(tenant, "en", 1, 10, None)
+        .list_public_storefront_visible_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            "en",
+            1,
+            10,
+            None,
+        )
         .await
         .expect("closed category page");
     assert_eq!(categories.total, 0);
     assert!(categories.items.is_empty());
     let tree = category
-        .tree_public_storefront_visible_with_locale_fallback(tenant, "en", None)
+        .tree_public_storefront_visible_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            "en",
+            None,
+        )
         .await
         .expect("closed tree");
     assert_eq!(tree.total_nodes, 0);
@@ -71,7 +86,13 @@ async fn saved_private_tenant_denies_all_public_owner_shapes_before_loading_cand
         .with_settings_providers(settings.clone());
     assert!(
         topics
-            .get_public_storefront_visible_with_locale_fallback(tenant, id, "en", None, None)
+            .get_public_storefront_visible_with_locale_fallback(
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                id,
+                "en",
+                None,
+                None
+            )
             .await
             .expect("closed topic")
             .is_none()
@@ -81,7 +102,7 @@ async fn saved_private_tenant_denies_all_public_owner_shapes_before_loading_cand
     assert!(matches!(
         topics
             .get_public_storefront_visible_with_locale_fallback(
-                Uuid::new_v4(),
+                rustok_api::StorageScope::try_from(Uuid::new_v4()).expect("fixture storage"),
                 id,
                 "en",
                 None,
@@ -93,7 +114,7 @@ async fn saved_private_tenant_denies_all_public_owner_shapes_before_loading_cand
     let list = ForumTopicAudienceListService::new(db.clone(), event_bus.clone())
         .with_settings_providers(settings.clone())
         .list_public_storefront_visible_with_locale_fallback(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             ListTopicsFilter {
                 search: None,
                 order: Default::default(),
@@ -120,24 +141,49 @@ async fn saved_private_tenant_denies_all_public_owner_shapes_before_loading_cand
         .with_settings_providers(settings.clone());
     assert!(
         replies
-            .get_public_storefront_visible_with_locale_fallback(tenant, id, "en", None, None, None)
+            .get_public_storefront_visible_with_locale_fallback(
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                id,
+                "en",
+                None,
+                None,
+                None
+            )
             .await
             .expect("closed reply")
             .is_none()
     );
     let discovery = ForumPublicDiscoveryService::new(db.clone(), event_bus)
         .with_settings_providers(settings.clone());
-    assert!(!discovery.anonymous_reading_allowed(tenant).await.unwrap());
+    assert!(
+        !discovery
+            .anonymous_reading_allowed(
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage")
+            )
+            .await
+            .unwrap()
+    );
     assert!(
         discovery
-            .get_public_category_with_locale_fallback(tenant, id, "en", None)
+            .get_public_category_with_locale_fallback(
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                id,
+                "en",
+                None
+            )
             .await
             .expect("closed SEO category")
             .is_none()
     );
     assert!(
         discovery
-            .get_public_topic_with_locale_fallback(tenant, id, "en", None, None)
+            .get_public_topic_with_locale_fallback(
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                id,
+                "en",
+                None,
+                None
+            )
             .await
             .expect("closed SEO topic")
             .is_none()
@@ -195,7 +241,7 @@ async fn exact_public_topic_requires_settings_capability_before_owner_storage() 
     let topics = ForumTopicAudienceReadService::new(db, event_bus);
     let result = topics
         .get_public_storefront_visible_with_locale_fallback(
-            Uuid::new_v4(),
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).expect("fixture storage"),
             Uuid::new_v4(),
             "en",
             None,

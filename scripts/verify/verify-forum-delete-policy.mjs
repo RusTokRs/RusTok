@@ -34,18 +34,24 @@ function ordered(source, markers, label) {
 const topic = read(`${base}/topic_owner.rs`);
 const reply = read(`${base}/reply_owner.rs`);
 ordered(method(topic, "pub async fn delete("), [
-  "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;", "lock_category_tree_in_tx",
+  "storage: StorageScope",
+  "let txn = begin_storage_write(&self.db).await?;", "lock_category_tree_in_tx",
   "claim_topic_delete_in_tx", "find_topic_in_tx",
   "enforce_owned_scope", "module_settings_in_tx", "enforce_author_deletion_policy",
   "record_topic_delete_snapshot_in_tx", "mark_topic_thread_deleted_in_tx", "txn.commit()",
 ], "topic delete transactional admission");
 ordered(method(reply, "pub async fn delete("), [
-  "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;", "lock_reply_removal_in_tx",
+  "storage: StorageScope",
+  "let txn = begin_storage_write(&self.db).await?;", "lock_reply_removal_in_tx",
   "enforce_owned_scope", "module_settings_in_tx", "enforce_author_deletion_policy",
   "remove_locked_in_tx", "publish_in_tx", "txn.commit()",
 ], "reply delete transactional admission");
 const internal = method(reply, "pub(crate) async fn remove_in_tx(");
-ordered(internal, ["lock_reply_removal_in_tx", "remove_locked_in_tx"], "internal moderation removal");
+ordered(internal, [
+  "storage: StorageScope",
+  "Self::lock_reply_removal_in_tx(txn, storage, reply_id)",
+  "Self::remove_locked_in_tx(txn, storage, &topic, &reply, reason)",
+], "internal moderation removal");
 if (/enforce_author_deletion_policy|module_settings/.test(internal)) {
   failures.push("internal moderation removal must not acquire author self-deletion policy");
 }

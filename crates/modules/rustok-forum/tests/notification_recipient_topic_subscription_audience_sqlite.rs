@@ -172,7 +172,7 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
     let topic = TopicService::new(db.clone(), event_bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),

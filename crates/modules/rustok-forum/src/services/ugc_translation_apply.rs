@@ -416,7 +416,9 @@ async fn lock_subject_and_revision_in_tx(
     }
 
     let parent_topic_id = if matches!(kind, ForumUgcSubjectKind::Reply) {
-        let reply = ReplyService::find_reply_in_tx(txn, tenant_id, subject_id).await?;
+        let reply =
+            ReplyService::find_reply_in_tx(txn, super::storage_scope(tenant_id)?, subject_id)
+                .await?;
         TopicService::find_topic_for_update_in_tx(
             txn,
             super::storage_scope(tenant_id)?,
@@ -485,7 +487,9 @@ async fn lock_subject_and_revision_in_tx(
     }
 
     if let Some(parent_topic_id) = parent_topic_id {
-        let locked_reply = ReplyService::find_reply_in_tx(txn, tenant_id, subject_id).await?;
+        let locked_reply =
+            ReplyService::find_reply_in_tx(txn, super::storage_scope(tenant_id)?, subject_id)
+                .await?;
         if locked_reply.topic_id != parent_topic_id {
             return Err(ForumUgcTranslationApplyError::RevisionConflict);
         }
@@ -635,7 +639,7 @@ mod tests {
             .with_settings_providers(providers_without_posting_cooldown());
         let topic = topic_service
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security.clone(),
                 CreateTopicInput {
                     locale: "en".to_string(),
@@ -654,7 +658,7 @@ mod tests {
             .with_settings_providers(providers_without_posting_cooldown());
         let reply = reply_service
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security,
                 topic.id,
                 CreateReplyInput {

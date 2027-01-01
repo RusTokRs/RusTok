@@ -132,7 +132,7 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
             let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
             let topic = service
                 .create(
-                    tenant,
+                    rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
                     author,
                     CreateTopicInput {
                         locale: "en".into(),

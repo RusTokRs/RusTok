@@ -271,7 +271,7 @@ async fn resolve_in_tx(
         if apply_storefront_visibility(
             forum_topic::Entity::find_by_id(topic_id)
                 .filter(forum_topic::Column::TenantId.eq(tenant_id)),
-            tenant_id,
+            super::storage_scope(tenant_id)?,
             &scope,
             &[],
         )
@@ -375,7 +375,9 @@ pub(super) async fn quote_target_topic_if_readable_in_tx(
         topic.author_id,
     )
     .is_err()
-        || TopicService::is_topic_deleted(txn, tenant_id, topic_id).await? != Some(false)
+        || TopicService::is_topic_deleted(txn, crate::services::storage_scope(tenant_id)?, topic_id)
+            .await?
+            != Some(false)
         || (!matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
             && (!owner_read
                 || !can_read_non_public(security, Resource::ForumTopics, topic.author_id)))

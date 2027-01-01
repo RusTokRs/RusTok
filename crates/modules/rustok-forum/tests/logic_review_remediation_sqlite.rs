@@ -128,7 +128,7 @@ async fn make_topic(
 ) -> Uuid {
     service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -160,6 +160,7 @@ fn reply_input(text: &str, parent_reply_id: Option<Uuid>) -> CreateReplyInput {
 #[tokio::test]
 async fn auto_subscribe_never_overwrites_explicit_rows() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let providers = posting_cooldown::zero_cooldown_providers();
     let category_service = CategoryService::new(db.clone());
     let topic_service =
@@ -200,7 +201,7 @@ async fn auto_subscribe_never_overwrites_explicit_rows() {
         .expect("clear should succeed");
     reply_service
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_id,
             reply_input("author follow-up", None),
@@ -225,7 +226,7 @@ async fn auto_subscribe_never_overwrites_explicit_rows() {
     // A participant is auto-subscribed by their first approved reply...
     reply_service
         .create(
-            tenant_id,
+            storage,
             participant.clone(),
             topic_id,
             reply_input("participant first", None),
@@ -263,7 +264,7 @@ async fn auto_subscribe_never_overwrites_explicit_rows() {
         .expect("mute should be stored");
     reply_service
         .create(
-            tenant_id,
+            storage,
             participant.clone(),
             topic_id,
             reply_input("participant second", None),
@@ -330,6 +331,7 @@ async fn digest_selection_is_rejected() {
 #[tokio::test]
 async fn pending_parent_rejected_and_depth_capped() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let providers = posting_cooldown::zero_cooldown_providers();
     let category_service = CategoryService::new(db.clone());
     let topic_service =
@@ -353,7 +355,7 @@ async fn pending_parent_rejected_and_depth_capped() {
     .await;
     let parent = reply_service
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             moderated_topic,
             reply_input("held parent", None),
@@ -363,7 +365,7 @@ async fn pending_parent_rejected_and_depth_capped() {
     assert_eq!(parent.status, "pending");
     let child = reply_service
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             moderated_topic,
             reply_input("child of held parent", Some(parent.id)),
@@ -378,7 +380,7 @@ async fn pending_parent_rejected_and_depth_capped() {
         .expect("parent should be approved");
     reply_service
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             moderated_topic,
             reply_input("child of approved parent", Some(parent.id)),
@@ -393,7 +395,7 @@ async fn pending_parent_rejected_and_depth_capped() {
     let mut created = 0_u32;
     while let Ok(reply) = reply_service
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             open_topic,
             reply_input("nested", parent_id),
@@ -468,7 +470,7 @@ async fn assert_reply_repending(
 
     let reply = reply_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author.clone(),
             topic_id,
             reply_input("original body", None),
@@ -500,7 +502,7 @@ async fn assert_reply_repending(
 
     let edited = reply_service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             reply.id,
             author.clone(),
             UpdateReplyInput {
@@ -571,7 +573,11 @@ async fn assert_reply_repending(
             .unwrap();
     }
     reply_service
-        .delete(tenant_id, reply.id, admin.clone())
+        .delete(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     assert_public_reply_counts(
@@ -585,7 +591,11 @@ async fn assert_reply_repending(
     )
     .await;
     reply_service
-        .restore(tenant_id, reply.id, admin.clone())
+        .restore(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     assert_public_reply_counts(
@@ -612,7 +622,11 @@ async fn assert_reply_repending(
     // Archive has already released category/member counts. Removing a reply
     // there updates only the archived thread's own count and canonical solution.
     reply_service
-        .delete(tenant_id, reply.id, admin.clone())
+        .delete(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     assert_public_reply_counts(
@@ -627,7 +641,11 @@ async fn assert_reply_repending(
     .await;
     let before = reply_restore_checkpoint(&db, tenant_id, topic_id, reply.id).await;
     let rejected = reply_service
-        .restore(tenant_id, reply.id, admin.clone())
+        .restore(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            admin.clone(),
+        )
         .await;
     assert!(
         matches!(rejected, Err(rustok_forum::ForumError::TopicArchived)),
@@ -654,7 +672,11 @@ async fn assert_reply_repending(
     )
     .await;
     reply_service
-        .restore(tenant_id, reply.id, admin.clone())
+        .restore(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            admin.clone(),
+        )
         .await
         .unwrap();
     assert_public_reply_counts(
@@ -679,7 +701,13 @@ async fn assert_reply_repending(
         "successful retry must restore the original solution marker and timestamp",
     );
     let restored = reply_restore_checkpoint(&db, tenant_id, topic_id, reply.id).await;
-    let repeated = reply_service.restore(tenant_id, reply.id, admin).await;
+    let repeated = reply_service
+        .restore(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            admin,
+        )
+        .await;
     assert!(matches!(
         repeated,
         Err(rustok_forum::ForumError::ReplyRestoreUnavailable(_))
@@ -808,6 +836,7 @@ async fn assert_archived_topic_snapshot_restore(
     use rustok_forum::state_machine::{ReplyStatus, TopicStatus};
 
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let providers = posting_cooldown::zero_cooldown_providers();
@@ -826,7 +855,7 @@ async fn assert_archived_topic_snapshot_restore(
     let topic = make_topic(&topics, tenant, &admin, category, "restore-archive").await;
     let reply = replies
         .create(
-            tenant,
+            storage,
             author.clone(),
             topic,
             reply_input("original answer", None),
@@ -836,7 +865,7 @@ async fn assert_archived_topic_snapshot_restore(
     // A reply deleted independently must not be revived by the topic's inverse.
     let independent = replies
         .create(
-            tenant,
+            storage,
             author.clone(),
             topic,
             reply_input("previously deleted", None),
@@ -844,7 +873,7 @@ async fn assert_archived_topic_snapshot_restore(
         .await
         .unwrap();
     replies
-        .delete(tenant, independent.id, admin.clone())
+        .delete(storage, independent.id, admin.clone())
         .await
         .unwrap();
     if solution {
@@ -864,7 +893,7 @@ async fn assert_archived_topic_snapshot_restore(
         .archive_topic(tenant, topic, admin.clone())
         .await
         .unwrap();
-    topics.delete(tenant, topic, admin.clone()).await.unwrap();
+    topics.delete(storage, topic, admin.clone()).await.unwrap();
     assert_eq!(
         forum_reply::Entity::find_by_id(reply.id)
             .one(&db)
@@ -892,7 +921,7 @@ async fn assert_archived_topic_snapshot_restore(
                 .is_in(["forum.topic.created", "forum.topic.replied"]),
         );
     let publications_before = publication_events.clone().count(&db).await.unwrap();
-    topics.restore(tenant, topic, admin.clone()).await
+    topics.restore(storage, topic, admin.clone()).await
         .expect("an already-archived topic must restore its original solution, not fail the active-target guard");
     assert_eq!(
         publication_events.count(&db).await.unwrap(),
@@ -969,7 +998,7 @@ async fn assert_archived_topic_snapshot_restore(
     );
     let checkpoint = reply_restore_checkpoint(&db, tenant, topic, reply.id).await;
     assert!(matches!(
-        topics.restore(tenant, topic, admin.clone()).await,
+        topics.restore(storage, topic, admin.clone()).await,
         Err(rustok_forum::ForumError::TopicRestoreUnavailable(_))
     ));
     assert_eq!(
@@ -1094,7 +1123,12 @@ async fn relation_edits_obey_parent_lifecycle_and_leave_no_revision_on_rejection
     let category = make_category(&categories, tenant, &admin, "relation-guards", false).await;
     let topic = make_topic(&topics, tenant, &admin, category, "relation-guards").await;
     let reply = replies
-        .create(tenant, admin.clone(), topic, reply_input("answer", None))
+        .create(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            admin.clone(),
+            topic,
+            reply_input("answer", None),
+        )
         .await
         .unwrap();
     let input = || SetForumQuotesInput {
@@ -1192,7 +1226,12 @@ async fn slug_and_standalone_quotes_obey_the_configured_author_edit_window() {
     .await;
     let topic = make_topic(&topics, tenant, &author, category, "edit-window").await;
     let reply = replies
-        .create(tenant, author.clone(), topic, reply_input("answer", None))
+        .create(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            author.clone(),
+            topic,
+            reply_input("answer", None),
+        )
         .await
         .unwrap();
     // SeaORM binds UUIDs as BLOBs on SQLite. Text interpolation would match
@@ -1310,7 +1349,7 @@ async fn assert_publication_counter_repair(
     let topic = make_topic(&topics, tenant, &admin, category, "repair").await;
     let reply = replies
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             admin.clone(),
             topic,
             reply_input("preserved body", None),
@@ -1323,7 +1362,11 @@ async fn assert_publication_counter_repair(
     let deleted_topic =
         make_topic(&topics, tenant, &admin, category, "deleted-before-repair").await;
     topics
-        .delete(tenant, deleted_topic, admin.clone())
+        .delete(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            deleted_topic,
+            admin.clone(),
+        )
         .await
         .unwrap();
     let tombstone = forum_topic::Entity::find_by_id(deleted_topic)
@@ -1425,7 +1468,12 @@ async fn sqlite_category_counters_exclude_archived_threads_and_restore_them_once
     .await;
     let topic = make_topic(&topics, tenant, &admin, category, "archive-count").await;
     replies
-        .create(tenant, admin.clone(), topic, reply_input("answer", None))
+        .create(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            admin.clone(),
+            topic,
+            reply_input("answer", None),
+        )
         .await
         .unwrap();
     moderation
@@ -1474,6 +1522,7 @@ async fn assert_solution_commands(
     events: TransactionalEventBus,
     tenant: Uuid,
 ) {
+    let storage = rustok_api::StorageScope::try_from(tenant).expect("fixture storage");
     use rustok_forum::entities::{forum_domain_event, forum_solution, forum_user_stat};
 
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
@@ -1491,15 +1540,15 @@ async fn assert_solution_commands(
     let category = make_category(&categories, tenant, &admin, "solution-replay", false).await;
     let topic = make_topic(&topics, tenant, &author, category, "solution-replay").await;
     let first = replies
-        .create(tenant, author.clone(), topic, reply_input("First", None))
+        .create(storage, author.clone(), topic, reply_input("First", None))
         .await
         .unwrap();
     let second = replies
-        .create(tenant, author, topic, reply_input("Second", None))
+        .create(storage, author, topic, reply_input("Second", None))
         .await
         .unwrap();
     let third = replies
-        .create(tenant, other, topic, reply_input("Third", None))
+        .create(storage, other, topic, reply_input("Third", None))
         .await
         .unwrap();
 
@@ -1647,6 +1696,7 @@ async fn assert_edit_status_events(
     events: TransactionalEventBus,
     tenant: Uuid,
 ) {
+    let storage = rustok_api::StorageScope::try_from(tenant).expect("fixture storage");
     use rustok_events::DomainEvent;
     use rustok_forum::UpdateTopicInput;
 
@@ -1681,7 +1731,7 @@ async fn assert_edit_status_events(
     assert_eq!(initial, 1);
     let unchanged = topics
         .update(
-            tenant,
+            storage,
             topic_id,
             author.clone(),
             update_topic("Topic edit-status"),
@@ -1696,7 +1746,7 @@ async fn assert_edit_status_events(
 
     let edited = topics
         .update(
-            tenant,
+            storage,
             topic_id,
             author.clone(),
             update_topic("Revised topic"),
@@ -1724,7 +1774,7 @@ async fn assert_edit_status_events(
     );
     topics
         .update(
-            tenant,
+            storage,
             topic_id,
             author.clone(),
             update_topic("Still pending"),
@@ -1752,7 +1802,7 @@ async fn assert_edit_status_events(
 
     let reply = replies
         .create(
-            tenant,
+            storage,
             author.clone(),
             topic_id,
             reply_input("Original answer", None),
@@ -1773,7 +1823,7 @@ async fn assert_edit_status_events(
     assert_eq!(initial, 1);
     let unchanged = replies
         .update(
-            tenant,
+            storage,
             reply.id,
             author.clone(),
             update_reply("Original answer"),
@@ -1788,7 +1838,7 @@ async fn assert_edit_status_events(
 
     let edited = replies
         .update(
-            tenant,
+            storage,
             reply.id,
             author.clone(),
             update_reply("Revised answer"),
@@ -1817,7 +1867,7 @@ async fn assert_edit_status_events(
     );
     replies
         .update(
-            tenant,
+            storage,
             reply.id,
             author,
             update_reply("Still pending answer"),

@@ -105,7 +105,7 @@ async fn notification_target_open_uses_exact_recipient_role_for_topics_and_repli
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -125,7 +125,7 @@ async fn notification_target_open_uses_exact_recipient_role_for_topics_and_repli
     let reply = ReplyService::new(db.clone(), event_bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             topic.id,
             CreateReplyInput {

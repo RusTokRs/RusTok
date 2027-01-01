@@ -21,6 +21,7 @@ use uuid::Uuid;
 async fn owner_reply_commands_enforce_lock_moderation_and_soft_delete() {
     let db = setup_db().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author_id = Uuid::new_v4();
     let moderator_id = Uuid::new_v4();
     let category_id = Uuid::new_v4();
@@ -52,7 +53,7 @@ async fn owner_reply_commands_enforce_lock_moderation_and_soft_delete() {
     let owner = SecurityContext::new(UserRole::Manager, Some(author_id));
     let locked_error = service
         .create(
-            tenant_id,
+            storage,
             owner.clone(),
             locked_topic_id,
             reply_input("locked reply"),
@@ -63,7 +64,7 @@ async fn owner_reply_commands_enforce_lock_moderation_and_soft_delete() {
 
     let pending = service
         .create(
-            tenant_id,
+            storage,
             owner.clone(),
             moderated_topic_id,
             reply_input("pending reply"),
@@ -89,7 +90,7 @@ async fn owner_reply_commands_enforce_lock_moderation_and_soft_delete() {
     assert_eq!(event_count(&db, "forum.topic.replied").await, 1);
 
     service
-        .delete(tenant_id, pending.id, owner.clone())
+        .delete(storage, pending.id, owner.clone())
         .await
         .expect("owner should soft-delete reply explicitly");
     assert_eq!(reply_status(&db, pending.id).await, "deleted");
@@ -103,7 +104,7 @@ async fn owner_reply_commands_enforce_lock_moderation_and_soft_delete() {
     assert_eq!(category_reply_count(&db, category_id).await, 0);
 
     let repeated = service
-        .delete(tenant_id, pending.id, owner)
+        .delete(storage, pending.id, owner)
         .await
         .expect_err("repeated reply deletion must return a typed error");
     assert!(matches!(repeated, ForumError::ReplyDeleted));
@@ -113,6 +114,7 @@ async fn owner_reply_commands_enforce_lock_moderation_and_soft_delete() {
 async fn owner_topic_delete_redacts_thread_and_preserves_revisions() {
     let db = setup_db().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author_id = Uuid::new_v4();
     let category_id = Uuid::new_v4();
     let topic_id = Uuid::new_v4();
@@ -124,7 +126,7 @@ async fn owner_topic_delete_redacts_thread_and_preserves_revisions() {
     let reply = ReplyService::new(db.clone(), event_bus(db.clone()))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            storage,
             owner.clone(),
             topic_id,
             reply_input("public reply"),
@@ -137,7 +139,7 @@ async fn owner_topic_delete_redacts_thread_and_preserves_revisions() {
     let service = TopicService::new(db.clone(), event_bus(db.clone()))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     service
-        .delete(tenant_id, topic_id, owner.clone())
+        .delete(storage, topic_id, owner.clone())
         .await
         .expect("owner should explicitly soft-delete topic thread");
 
@@ -157,7 +159,7 @@ async fn owner_topic_delete_redacts_thread_and_preserves_revisions() {
     assert_eq!(category_reply_count(&db, category_id).await, 0);
 
     let repeated = service
-        .delete(tenant_id, topic_id, owner)
+        .delete(storage, topic_id, owner)
         .await
         .expect_err("repeated topic deletion must return a typed error");
     assert!(matches!(repeated, ForumError::TopicDeleted));
@@ -167,6 +169,7 @@ async fn owner_topic_delete_redacts_thread_and_preserves_revisions() {
 async fn owner_topic_restore_rehydrates_closed_locked_solution_thread() {
     let db = setup_db().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author_id = Uuid::new_v4();
     let moderator_id = Uuid::new_v4();
     let category_id = Uuid::new_v4();
@@ -185,7 +188,7 @@ async fn owner_topic_restore_rehydrates_closed_locked_solution_thread() {
 
     let reply = reply_service
         .create(
-            tenant_id,
+            storage,
             owner.clone(),
             topic_id,
             reply_input("accepted answer"),
@@ -208,7 +211,7 @@ async fn owner_topic_restore_rehydrates_closed_locked_solution_thread() {
         .expect("topic should be locked before deletion");
 
     topic_service
-        .delete(tenant_id, topic_id, owner)
+        .delete(storage, topic_id, owner)
         .await
         .expect("topic should be soft-deleted");
 
@@ -221,7 +224,7 @@ async fn owner_topic_restore_rehydrates_closed_locked_solution_thread() {
     assert_eq!(category_reply_count(&db, category_id).await, 0);
 
     topic_service
-        .restore(tenant_id, topic_id, moderator)
+        .restore(storage, topic_id, moderator)
         .await
         .expect("topic should restore from delete snapshot");
 
@@ -241,6 +244,7 @@ async fn owner_topic_restore_rehydrates_closed_locked_solution_thread() {
 async fn owner_topic_restore_rejects_merged_source_topic() {
     let db = setup_db().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let actor_id = Uuid::new_v4();
     let category_id = Uuid::new_v4();
     let target_topic_id = Uuid::new_v4();
@@ -276,35 +280,31 @@ async fn owner_topic_restore_rejects_merged_source_topic() {
     .await;
 
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
-    ForumTopicMergeService::new(
-        db.clone(),
-        event_bus(db.clone()),
-        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
-    )
-    .merge_topic(
-        target_topic_id,
-        admin.clone(),
-        MergeForumTopicInput {
-            operation_id,
-            source_topic_id,
-            reason: "Duplicate topic".to_string(),
-        },
-    )
-    .await
-    .expect("source topic should merge into target");
+    ForumTopicMergeService::new(db.clone(), event_bus(db.clone()), storage)
+        .merge_topic(
+            target_topic_id,
+            admin.clone(),
+            MergeForumTopicInput {
+                operation_id,
+                source_topic_id,
+                reason: "Duplicate topic".to_string(),
+            },
+        )
+        .await
+        .expect("source topic should merge into target");
 
     assert_eq!(topic_status(&db, source_topic_id).await, "archived");
     assert!(!topic_deleted(&db, source_topic_id).await);
 
     TopicService::new(db.clone(), event_bus(db.clone()))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
-        .delete(tenant_id, source_topic_id, admin.clone())
+        .delete(storage, source_topic_id, admin.clone())
         .await
         .expect("merged source topic should be explicitly soft-deletable");
 
     let restore = TopicService::new(db.clone(), event_bus(db.clone()))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
-        .restore(tenant_id, source_topic_id, admin)
+        .restore(storage, source_topic_id, admin)
         .await
         .expect_err("merged source topic must never be restored");
 
@@ -657,6 +657,7 @@ async fn topic_revision_count(db: &DatabaseConnection, topic_id: Uuid) -> i64 {
 async fn restore_rejects_mismatched_snapshot_author_without_consuming_tombstone() {
     let db = setup_db().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author_id = Uuid::new_v4();
     let other_id = Uuid::new_v4();
     let category_id = Uuid::new_v4();
@@ -670,7 +671,7 @@ async fn restore_rejects_mismatched_snapshot_author_without_consuming_tombstone(
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let reply = replies
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             topic_id,
             reply_input("restore identity"),
@@ -678,7 +679,7 @@ async fn restore_rejects_mismatched_snapshot_author_without_consuming_tombstone(
         .await
         .expect("reply");
     replies
-        .delete(tenant_id, reply.id, admin.clone())
+        .delete(storage, reply.id, admin.clone())
         .await
         .expect("delete reply");
 
@@ -690,11 +691,11 @@ async fn restore_rejects_mismatched_snapshot_author_without_consuming_tombstone(
     ] {
         if owner == "topic" {
             replies
-                .restore(tenant_id, reply.id, admin.clone())
+                .restore(storage, reply.id, admin.clone())
                 .await
                 .expect("valid reply restore");
             topics
-                .delete(tenant_id, topic_id, admin.clone())
+                .delete(storage, topic_id, admin.clone())
                 .await
                 .expect("delete thread");
         }
@@ -708,12 +709,12 @@ async fn restore_rejects_mismatched_snapshot_author_without_consuming_tombstone(
         .expect("corrupt snapshot fixture");
         if owner == "reply" {
             assert!(matches!(
-                replies.restore(tenant_id, reply.id, admin.clone()).await,
+                replies.restore(storage, reply.id, admin.clone()).await,
                 Err(ForumError::ReplyRestoreUnavailable(id)) if id == reply.id
             ));
         } else {
             assert!(matches!(
-                topics.restore(tenant_id, topic_id, admin.clone()).await,
+                topics.restore(storage, topic_id, admin.clone()).await,
                 Err(ForumError::TopicRestoreUnavailable(id)) if id == topic_id
             ));
             assert!(topic_deleted(&db, topic_id).await);
@@ -743,7 +744,7 @@ async fn restore_rejects_mismatched_snapshot_author_without_consuming_tombstone(
         .expect("repair fixture");
     }
     topics
-        .restore(tenant_id, topic_id, admin)
+        .restore(storage, topic_id, admin)
         .await
         .expect("valid thread restore");
     assert!(!reply_deleted(&db, reply.id).await);
@@ -755,6 +756,7 @@ async fn restore_rejects_mismatched_snapshot_author_without_consuming_tombstone(
 async fn reply_relocation_rejects_tombstones_before_mutation() {
     let db = setup_db().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let actor_id = Uuid::new_v4();
     let category_id = Uuid::new_v4();
     let source = Uuid::new_v4();
@@ -773,15 +775,15 @@ async fn reply_relocation_rejects_tombstones_before_mutation() {
     let replies = ReplyService::new(db.clone(), event_bus(db.clone()))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let deleted = replies
-        .create(tenant_id, admin.clone(), source, reply_input("deleted"))
+        .create(storage, admin.clone(), source, reply_input("deleted"))
         .await
         .expect("first reply");
     replies
-        .create(tenant_id, admin.clone(), source, reply_input("remaining"))
+        .create(storage, admin.clone(), source, reply_input("remaining"))
         .await
         .expect("remaining reply");
     replies
-        .delete(tenant_id, deleted.id, admin.clone())
+        .delete(storage, deleted.id, admin.clone())
         .await
         .expect("delete reply");
 
@@ -814,21 +816,17 @@ async fn reply_relocation_rejects_tombstones_before_mutation() {
         Err(ForumError::ReplyDeleted)
     ));
     assert!(matches!(
-        ForumTopicMergeService::new(
-            db.clone(),
-            event_bus(db.clone()),
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
-        )
-        .merge_topic(
-            target,
-            admin.clone(),
-            MergeForumTopicInput {
-                operation_id: Uuid::new_v4(),
-                source_topic_id: source,
-                reason: "Merge with tombstone".into(),
-            }
-        )
-        .await,
+        ForumTopicMergeService::new(db.clone(), event_bus(db.clone()), storage,)
+            .merge_topic(
+                target,
+                admin.clone(),
+                MergeForumTopicInput {
+                    operation_id: Uuid::new_v4(),
+                    source_topic_id: source,
+                    reason: "Merge with tombstone".into(),
+                }
+            )
+            .await,
         Err(ForumError::ReplyDeleted)
     ));
     assert_eq!(topic_status(&db, source).await, "open");
@@ -836,7 +834,7 @@ async fn reply_relocation_rejects_tombstones_before_mutation() {
     assert_eq!(topic_reply_count(&db, target).await, 0);
     assert!(reply_deleted(&db, deleted.id).await);
     replies
-        .restore(tenant_id, deleted.id, admin)
+        .restore(storage, deleted.id, admin)
         .await
         .expect("snapshot remains restorable");
     assert_eq!(topic_reply_count(&db, source).await, 2);

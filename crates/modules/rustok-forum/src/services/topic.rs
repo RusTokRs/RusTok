@@ -35,12 +35,11 @@ impl PreparedImportTopicInsert {
 impl TopicService {
     pub(crate) async fn prepare_import_topic(
         &self,
-        tenant_id: Uuid,
         record: &crate::import_write_preparation::ForumPreparedImportTopic,
     ) -> ForumResult<PreparedImportTopicInsert> {
-        if tenant_id.is_nil() || record.id.is_nil() || record.category_id.is_nil() {
+        if record.id.is_nil() || record.category_id.is_nil() {
             return Err(ForumError::Validation(
-                "Forum import topic preparation requires non-nil tenant, topic and category IDs"
+                "Forum import topic preparation requires non-nil topic and category IDs"
                     .to_string(),
             ));
         }
@@ -80,7 +79,7 @@ impl TopicService {
     pub(crate) async fn insert_import_topic_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         prepared: &PreparedImportTopicInsert,
         relation: &crate::import_relation_preparation::ForumPreparedImportContentRelations,
         relations: &super::mention_relation::MentionRelationService,
@@ -96,16 +95,11 @@ impl TopicService {
             ));
         }
 
-        CategoryService::ensure_exists_in_tx(
-            txn,
-            crate::services::storage_scope(tenant_id)?,
-            prepared.record.category_id,
-        )
-        .await?;
+        CategoryService::ensure_exists_in_tx(txn, storage, prepared.record.category_id).await?;
         let prepared_custom_fields = self
             .prepare_topic_custom_fields_for_create(
                 txn,
-                tenant_id,
+                storage,
                 &prepared.record.locale,
                 prepared.record.metadata.clone(),
             )
@@ -116,57 +110,55 @@ impl TopicService {
         // owner reply-insert guards can admit historical replies. The exact
         // prepared status/lock is restored by finalize_import_topic_in_tx before
         // the transaction can commit.
-        forum_topic::ActiveModel {
-            id: Set(prepared.record.id),
-            tenant_id: Set(tenant_id),
-            category_id: Set(prepared.record.category_id),
-            author_id: Set(author_id),
-            status: Set(TopicStatus::Open),
-            metadata: Set(prepared_custom_fields
-                .metadata
-                .clone()
-                .unwrap_or_else(|| serde_json::json!({}))),
-            is_pinned: Set(prepared.record.is_pinned),
-            is_locked: Set(false),
-            reply_count: Set(0),
-            created_at: Set(prepared.created_at.into()),
-            updated_at: Set(prepared.created_at.into()),
-            last_reply_at: Set(None),
-        }
-        .insert(txn)
-        .await?;
+        storage
+            .insert_legacy_on::<forum_topic::Entity>(
+                txn,
+                forum_topic::ActiveModel {
+                    id: Set(prepared.record.id),
+                    category_id: Set(prepared.record.category_id),
+                    author_id: Set(author_id),
+                    status: Set(TopicStatus::Open),
+                    metadata: Set(prepared_custom_fields
+                        .metadata
+                        .clone()
+                        .unwrap_or_else(|| serde_json::json!({}))),
+                    is_pinned: Set(prepared.record.is_pinned),
+                    is_locked: Set(false),
+                    reply_count: Set(0),
+                    created_at: Set(prepared.created_at.into()),
+                    updated_at: Set(prepared.created_at.into()),
+                    last_reply_at: Set(None),
+                    ..Default::default()
+                },
+            )
+            .await?;
 
-        super::topic_tag_lock::lock_active_topic_tag_write_in_tx(
-            txn,
-            super::storage_scope(tenant_id)?,
-            prepared.record.id,
-        )
-        .await?;
-        super::topic_tag_lock::lock_topic_tag_scopes_in_tx(
-            txn,
-            super::storage_scope(tenant_id)?,
-            &[prepared.record.id],
-        )
-        .await?;
+        super::topic_tag_lock::lock_active_topic_tag_write_in_tx(txn, storage, prepared.record.id)
+            .await?;
+        super::topic_tag_lock::lock_topic_tag_scopes_in_tx(txn, storage, &[prepared.record.id])
+            .await?;
 
-        forum_topic_translation::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            topic_id: Set(prepared.record.id),
-            tenant_id: Set(tenant_id),
-            locale: Set(prepared.record.locale.clone()),
-            title: Set(prepared.record.title.clone()),
-            slug: Set(prepared.normalized_slug.clone()),
-            body: Set(prepared.stored_body.clone()),
-            created_at: Set(prepared.created_at.into()),
-            updated_at: Set(prepared.created_at.into()),
-        }
-        .insert(txn)
-        .await?;
+        storage
+            .insert_legacy_on::<forum_topic_translation::Entity>(
+                txn,
+                forum_topic_translation::ActiveModel {
+                    id: Set(Uuid::new_v4()),
+                    topic_id: Set(prepared.record.id),
+                    locale: Set(prepared.record.locale.clone()),
+                    title: Set(prepared.record.title.clone()),
+                    slug: Set(prepared.normalized_slug.clone()),
+                    body: Set(prepared.stored_body.clone()),
+                    created_at: Set(prepared.created_at.into()),
+                    updated_at: Set(prepared.created_at.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
 
         relations
             .persist_import_admitted_in_tx(
                 txn,
-                tenant_id,
+                storage.for_adapter(),
                 relation,
                 &prepared.document,
                 author_id,
@@ -180,7 +172,7 @@ impl TopicService {
         ) {
             self.persist_topic_localized_in_tx(
                 txn,
-                tenant_id,
+                storage,
                 prepared.record.id,
                 persist_locale,
                 values,
@@ -190,29 +182,24 @@ impl TopicService {
 
         self.sync_channel_access_in_tx(
             txn,
-            tenant_id,
+            storage,
             prepared.record.id,
             prepared.record.channel_slugs.as_deref(),
         )
         .await?;
         self.sync_topic_tags_in_tx(
             txn,
-            super::storage_scope(tenant_id)?,
+            storage,
             prepared.record.id,
             &prepared.record.locale,
             &prepared.normalized_tags,
         )
         .await?;
 
-        CategoryService::adjust_counters_in_tx(
-            txn,
-            crate::services::storage_scope(tenant_id)?,
-            prepared.record.category_id,
-            1,
-            0,
-        )
-        .await?;
-        UserStatsService::adjust_topic_count_in_tx(txn, tenant_id, author_id, 1).await?;
+        CategoryService::adjust_counters_in_tx(txn, storage, prepared.record.category_id, 1, 0)
+            .await?;
+        UserStatsService::adjust_topic_count_in_tx(txn, storage.for_adapter(), author_id, 1)
+            .await?;
 
         if write_event_mode
             == crate::import_write_preparation::ForumImportWriteEventMode::EmitDomainEvents
@@ -220,7 +207,7 @@ impl TopicService {
             self.event_bus
                 .publish_in_tx(
                     txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     author_id,
                     DomainEvent::ForumTopicCreated {
                         topic_id: prepared.record.id,
@@ -237,12 +224,12 @@ impl TopicService {
 
     pub(crate) async fn finalize_import_topic_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         prepared: &PreparedImportTopicInsert,
         approved_reply_count: i32,
         last_reply_at: Option<chrono::DateTime<Utc>>,
     ) -> ForumResult<()> {
-        let topic = Self::find_topic_in_tx(txn, tenant_id, prepared.record.id).await?;
+        let topic = Self::find_topic_in_tx(txn, storage, prepared.record.id).await?;
         let mut active: forum_topic::ActiveModel = topic.into();
         active.status = Set(prepared.record.status);
         active.is_locked =
@@ -250,8 +237,16 @@ impl TopicService {
         active.reply_count = Set(approved_reply_count.max(0));
         active.last_reply_at = Set(last_reply_at.map(Into::into));
         active.updated_at = Set(prepared.created_at.into());
-        let topic = active.update(txn).await?;
-        reconcile_finalized_import_topic_aggregates_in_tx(txn, &topic).await
+        let update = forum_topic::Entity::update(active)
+            .validate()?
+            .filter(storage.predicate::<forum_topic::Entity>());
+        let topic = if txn.get_database_backend().support_returning() {
+            update.exec(txn).await?
+        } else {
+            update.exec_without_returning(txn).await?;
+            Self::find_topic_in_tx(txn, storage, prepared.record.id).await?
+        };
+        reconcile_finalized_import_topic_aggregates_in_tx(txn, storage, &topic).await
     }
 }
 
@@ -261,6 +256,7 @@ impl TopicService {
 /// separate read policy. The archived topic retains its own reply count.
 async fn reconcile_finalized_import_topic_aggregates_in_tx(
     txn: &DatabaseTransaction,
+    storage: StorageScope,
     topic: &forum_topic::Model,
 ) -> ForumResult<()> {
     if topic.status != TopicStatus::Archived {
@@ -269,19 +265,13 @@ async fn reconcile_finalized_import_topic_aggregates_in_tx(
     let reply_delta = topic.reply_count.checked_neg().ok_or_else(|| {
         ForumError::Validation("Forum imported reply counter delta overflow".to_string())
     })?;
-    CategoryService::adjust_counters_in_tx(
-        txn,
-        crate::services::storage_scope(topic.tenant_id)?,
-        topic.category_id,
-        -1,
-        reply_delta,
-    )
-    .await?;
+    CategoryService::adjust_counters_in_tx(txn, storage, topic.category_id, -1, reply_delta)
+        .await?;
     // Reconcile all affected authors, not only the topic author. Reply authors
     // may differ, and the canonical recount also preserves unrelated threads.
     UserStatsService::reconcile_topic_thread_user_stats_in_tx(
         txn,
-        topic.tenant_id,
+        storage.for_adapter(),
         topic.id,
         topic.author_id,
         None,
@@ -313,11 +303,10 @@ struct TopicResponseParts {
 }
 
 use chrono::Utc;
-use rustok_api::bound_table::PARTITION;
+use rustok_api::bound_table::{PARTITION, begin_storage_write};
 use rustok_api::impl_field_definition_source;
 use rustok_core::field_schema::field_definition_from_source;
 use sea_orm::{
-    ActiveModelTrait,
     ActiveValue::Set,
     ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait, Order, PaginatorTrait, QueryFilter, QueryOrder, Select,
@@ -481,13 +470,13 @@ impl TopicService {
     pub(crate) async fn persist_topic_localized_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         locale: &str,
         values: &Value,
     ) -> ForumResult<()> {
         let scope = FlexAttachedValueScope {
-            tenant_id,
+            tenant_id: storage.for_adapter(),
             donor: FlexDonorId("topic".into()),
             entity_id: topic_id,
         };
@@ -540,19 +529,19 @@ impl TopicService {
     #[instrument(skip(self, security))]
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         locale: &str,
     ) -> ForumResult<TopicResponse> {
-        self.get_with_locale_fallback(tenant_id, security, topic_id, locale, None)
+        self.get_with_locale_fallback(storage, security, topic_id, locale, None)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn get_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         locale: &str,
@@ -565,56 +554,47 @@ impl TopicService {
         // topic and receive `is_deleted = true`; ordinary readers that must not see
         // deleted topics go through `find_topic` instead.
         let txn = super::revision::begin_localized_quote_read(&self.db).await?;
-        let topic = Self::find_topic_in_tx_including_deleted(&txn, tenant_id, topic_id).await?;
-        let is_deleted = Self::is_topic_deleted(&txn, tenant_id, topic_id)
+        let topic = Self::find_topic_in_tx_including_deleted(&txn, storage, topic_id).await?;
+        let is_deleted = Self::is_topic_deleted(&txn, storage, topic_id)
             .await?
             .ok_or(ForumError::TopicNotFound(topic_id))?;
         let metadata = self
             .resolve_topic_metadata_in(
                 &txn,
-                tenant_id,
+                storage,
                 topic.id,
                 &topic.metadata,
                 &locale,
                 fallback_locale.as_deref(),
             )
             .await?;
-        let translations = self.load_translations(&txn, tenant_id, topic_id).await?;
+        let translations = self.load_translations(&txn, storage, topic_id).await?;
         let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
             &txn,
-            tenant_id,
+            storage,
             crate::mentions::ForumContentTargetKind::Topic,
             &[topic_id],
         )
         .await?;
         let saved_quote_references = super::revision::saved_quote_references_in(
             &txn,
-            tenant_id,
+            storage,
             crate::mentions::ForumContentTargetKind::Topic,
             &quote_revision_ids,
         )
         .await?;
         txn.commit().await?;
-        let channel_slugs = self.load_channel_slugs(tenant_id, topic_id).await?;
+        let channel_slugs = self.load_channel_slugs(storage, topic_id).await?;
         let tag_terms = self
-            .load_topic_tag_terms(
-                super::storage_scope(tenant_id)?,
-                topic.id,
-                &locale,
-                fallback_locale.as_deref(),
-            )
+            .load_topic_tag_terms(storage, topic.id, &locale, fallback_locale.as_deref())
             .await?;
-        let solution_reply_id = self.load_solution_reply_id(tenant_id, topic_id).await?;
+        let solution_reply_id = self.load_solution_reply_id(storage, topic_id).await?;
         let vote_summary = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
-            .topic_vote_summary(super::storage_scope(tenant_id)?, topic_id, security.user_id)
+            .topic_vote_summary(storage, topic_id, security.user_id)
             .await?;
         let is_subscribed = SubscriptionService::new(self.db.clone())
-            .topic_subscription_flags(
-                super::storage_scope(tenant_id)?,
-                &[topic_id],
-                security.user_id,
-            )
+            .topic_subscription_flags(storage, &[topic_id], security.user_id)
             .await?
             .get(&topic_id)
             .copied()
@@ -643,28 +623,28 @@ impl TopicService {
     /// tombstone so the delete transaction can be inverted.
     pub(crate) async fn find_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<forum_topic::Model> {
-        Self::find_topic_raw(&self.db, tenant_id, topic_id, true).await
+        Self::find_topic_raw(&self.db, storage, topic_id, true).await
     }
 
     pub(crate) async fn find_topic_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<forum_topic::Model> {
-        Self::find_topic_raw(txn, tenant_id, topic_id, true).await
+        Self::find_topic_raw(txn, storage, topic_id, true).await
     }
 
     /// Transactional read that ignores the `deleted_at` tombstone. Reserved for
     /// the restore operation.
     pub(crate) async fn find_topic_in_tx_including_deleted(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<forum_topic::Model> {
-        Self::find_topic_raw(txn, tenant_id, topic_id, false).await
+        Self::find_topic_raw(txn, storage, topic_id, false).await
     }
 
     /// Loads a topic row by primary key. When `exclude_deleted` is set, the
@@ -675,67 +655,50 @@ impl TopicService {
     /// SQL, consistent with the other soft-delete helpers in this module.
     async fn find_topic_raw<C: ConnectionTrait + std::marker::Send + std::marker::Sync>(
         db: &C,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         exclude_deleted: bool,
     ) -> ForumResult<forum_topic::Model> {
-        let backend = db.get_database_backend();
-        let columns = "id, tenant_id, category_id, author_id, status, metadata, is_pinned, \
-                       is_locked, reply_count, created_at, updated_at, last_reply_at";
-        let (sql, values) = match backend {
-            DatabaseBackend::Postgres => {
-                let mut statement =
-                    format!("SELECT {columns} FROM forum_topics WHERE tenant_id = $1 AND id = $2",);
-                if exclude_deleted {
-                    statement.push_str(" AND deleted_at IS NULL");
-                }
-                (statement, vec![tenant_id.into(), topic_id.into()])
-            }
-            _ => {
-                let mut statement =
-                    format!("SELECT {columns} FROM forum_topics WHERE tenant_id = ?1 AND id = ?2",);
-                if exclude_deleted {
-                    statement.push_str(" AND deleted_at IS NULL");
-                }
-                (statement, vec![tenant_id.into(), topic_id.into()])
-            }
+        let query = if exclude_deleted {
+            live_topic_rows(storage)
+        } else {
+            storage.rows::<forum_topic::Entity>()
         };
-        let stmt = Statement::from_sql_and_values(backend, sql, values);
-        let model = forum_topic::Entity::find()
-            .from_raw_sql(stmt)
+        query
+            .filter(forum_topic::Column::Id.eq(topic_id))
             .one(db)
-            .await?;
-        model.ok_or(ForumError::TopicNotFound(topic_id))
+            .await?
+            .ok_or(ForumError::TopicNotFound(topic_id))
     }
 
     /// Embedded owner read for attached values on the caller's snapshot.
     pub(crate) async fn read_flex_attached_values_on(
         db: &DatabaseTransaction,
         port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         preferred_locale: &str,
         tenant_default_locale: &str,
     ) -> Result<Option<Value>, rustok_core::field_schema::FlexError> {
         use rustok_core::field_schema::FlexError;
         let topic = forum_topic::Entity::find_by_id(topic_id)
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<forum_topic::Entity>())
             .one(db)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?
             .ok_or(FlexError::NotFound(topic_id))?;
-        if Self::is_topic_deleted(db, tenant_id, topic_id)
+        if Self::is_topic_deleted(db, storage, topic_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?
             != Some(false)
         {
             return Err(FlexError::NotFound(topic_id));
         }
-        let schema = load_topic_custom_fields_schema(db, tenant_id)
+        let schema = load_topic_custom_fields_schema(db, storage)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
         let scope = FlexAttachedBatchScope {
-            tenant_id,
+            tenant_id: storage.for_adapter(),
             donor: FlexDonorId("topic".into()),
             entity_ids: vec![topic_id],
         };
@@ -760,15 +723,12 @@ impl TopicService {
     pub(crate) async fn update_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
         port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         locale: &str,
         payload: Option<Value>,
     ) -> Result<(), rustok_core::field_schema::FlexError> {
         use rustok_core::field_schema::FlexError;
-
-        let storage = super::storage_scope(tenant_id)
-            .map_err(|error| FlexError::Database(error.to_string()))?;
         let topic = Self::find_topic_for_update_in_tx(txn, storage, topic_id)
             .await
             .map_err(|error| match error {
@@ -780,7 +740,7 @@ impl TopicService {
         let flex_fence = FieldSchemaGeneration::observe_in_tx(txn)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        let schema = load_topic_custom_fields_schema(txn, tenant_id)
+        let schema = load_topic_custom_fields_schema(txn, storage)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
         if let Some(payload) = &payload {
@@ -789,7 +749,7 @@ impl TopicService {
             )?;
         }
         let scope = FlexAttachedValueScope {
-            tenant_id,
+            tenant_id: storage.for_adapter(),
             donor: FlexDonorId("topic".into()),
             entity_id: topic_id,
         };
@@ -809,8 +769,11 @@ impl TopicService {
         let mut active: forum_topic::ActiveModel = topic.into();
         active.metadata = Set(metadata);
         active.updated_at = Set(Utc::now().into());
-        active
-            .update(txn)
+        forum_topic::Entity::update(active)
+            .validate()
+            .map_err(|error| FlexError::Database(error.to_string()))?
+            .filter(storage.predicate::<forum_topic::Entity>())
+            .exec_without_returning(txn)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
         if let (Some(locale), Some(values)) = (
@@ -833,13 +796,10 @@ impl TopicService {
     pub(crate) async fn delete_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
         port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> Result<(), rustok_core::field_schema::FlexError> {
         use rustok_core::field_schema::FlexError;
-
-        let storage = super::storage_scope(tenant_id)
-            .map_err(|error| FlexError::Database(error.to_string()))?;
         let topic = Self::find_topic_for_update_in_tx(txn, storage, topic_id)
             .await
             .map_err(|error| match error {
@@ -851,19 +811,22 @@ impl TopicService {
         let flex_fence = FieldSchemaGeneration::observe_in_tx(txn)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        let schema = load_topic_custom_fields_schema(txn, tenant_id)
+        let schema = load_topic_custom_fields_schema(txn, storage)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
         let (reserved, _) = split_donor_metadata(&schema, &topic.metadata);
         let mut active: forum_topic::ActiveModel = topic.into();
         active.metadata = Set(Value::Object(reserved));
         active.updated_at = Set(Utc::now().into());
-        active
-            .update(txn)
+        forum_topic::Entity::update(active)
+            .validate()
+            .map_err(|error| FlexError::Database(error.to_string()))?
+            .filter(storage.predicate::<forum_topic::Entity>())
+            .exec_without_returning(txn)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
         let scope = FlexAttachedValueScope {
-            tenant_id,
+            tenant_id: storage.for_adapter(),
             donor: FlexDonorId("topic".into()),
             entity_id: topic_id,
         };
@@ -908,7 +871,7 @@ impl TopicService {
         };
 
         if txn.execute_raw(statement).await?.rows_affected() != 1 {
-            if Self::is_topic_deleted(txn, storage.for_adapter(), topic_id).await? == Some(true) {
+            if Self::is_topic_deleted(txn, storage, topic_id).await? == Some(true) {
                 return Err(ForumError::TopicDeleted);
             }
             return Err(ForumError::TopicNotFound(topic_id));
@@ -922,7 +885,7 @@ impl TopicService {
 
     pub(crate) async fn claim_topic_update_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         expected_updated_at: chrono::DateTime<chrono::FixedOffset>,
     ) -> ForumResult<chrono::DateTime<chrono::Utc>> {
@@ -930,9 +893,11 @@ impl TopicService {
         let statement = match txn.get_database_backend() {
             DatabaseBackend::Postgres => Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "UPDATE forum_topics SET updated_at = $3 WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL AND updated_at = $4",
+                format!(
+                    "UPDATE forum_topics SET updated_at = $3 WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL AND updated_at = $4"
+                ),
                 vec![
-                    tenant_id.into(),
+                    storage.for_adapter().into(),
                     topic_id.into(),
                     claimed_at.fixed_offset().into(),
                     expected_updated_at.into(),
@@ -940,9 +905,11 @@ impl TopicService {
             ),
             DatabaseBackend::Sqlite => Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                "UPDATE forum_topics SET updated_at = ?3 WHERE tenant_id = ?1 AND id = ?2 AND deleted_at IS NULL AND updated_at = ?4",
+                format!(
+                    "UPDATE forum_topics SET updated_at = ?3 WHERE {PARTITION} = ?1 AND id = ?2 AND deleted_at IS NULL AND updated_at = ?4"
+                ),
                 vec![
-                    tenant_id.into(),
+                    storage.for_adapter().into(),
                     topic_id.into(),
                     claimed_at.fixed_offset().into(),
                     expected_updated_at.into(),
@@ -964,18 +931,18 @@ impl TopicService {
 
     pub(crate) async fn adjust_reply_count_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         delta: i32,
     ) -> ForumResult<forum_topic::Model> {
         if delta == 0 {
-            return Self::find_topic_in_tx(txn, tenant_id, topic_id).await;
+            return Self::find_topic_in_tx(txn, storage, topic_id).await;
         }
 
         let now = Utc::now();
         use sea_orm::sea_query::ExprTrait;
         let mut query = forum_topic::Entity::update_many()
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<forum_topic::Entity>())
             .filter(forum_topic::Column::Id.eq(topic_id))
             .filter(forum_topic::Column::ReplyCount.gte(0));
 
@@ -1001,7 +968,7 @@ impl TopicService {
             .exec(txn)
             .await?;
         if updated.rows_affected != 1 {
-            if Self::find_topic_in_tx(txn, tenant_id, topic_id)
+            if Self::find_topic_in_tx(txn, storage, topic_id)
                 .await?
                 .reply_count
                 < 0
@@ -1021,8 +988,8 @@ impl TopicService {
         // own timestamp (starter import, restore after moderation) moves the topic
         // to a recency the data does not support, which skews the fixed
         // recent-activity order and the keyset cursor built on it.
-        let last_reply_at = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        let last_reply_at = storage
+            .rows::<forum_reply::Entity>()
             .filter(forum_reply::Column::TopicId.eq(topic_id))
             .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
             .order_by_desc(forum_reply::Column::CreatedAt)
@@ -1030,75 +997,88 @@ impl TopicService {
             .await?
             .map(|reply| reply.created_at);
 
-        let topic = Self::find_topic_in_tx(txn, tenant_id, topic_id).await?;
+        let topic = Self::find_topic_in_tx(txn, storage, topic_id).await?;
         let mut active: forum_topic::ActiveModel = topic.into();
         active.last_reply_at = Set(last_reply_at);
         active.updated_at = Set(now.into());
-        Ok(active.update(txn).await?)
+        let update = forum_topic::Entity::update(active)
+            .validate()?
+            .filter(storage.predicate::<forum_topic::Entity>());
+        if txn.get_database_backend().support_returning() {
+            return Ok(update.exec(txn).await?);
+        }
+        update.exec_without_returning(txn).await?;
+        Self::find_topic_in_tx(txn, storage, topic_id).await
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn set_pinned_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         is_pinned: bool,
     ) -> ForumResult<()> {
-        let topic =
-            Self::find_topic_for_update_in_tx(txn, super::storage_scope(tenant_id)?, topic_id)
-                .await?;
+        let topic = Self::find_topic_for_update_in_tx(txn, storage, topic_id).await?;
         let mut active: forum_topic::ActiveModel = topic.into();
         active.is_pinned = Set(is_pinned);
         active.updated_at = Set(Utc::now().into());
-        active.update(txn).await?;
+        forum_topic::Entity::update(active)
+            .validate()?
+            .filter(storage.predicate::<forum_topic::Entity>())
+            .exec_without_returning(txn)
+            .await?;
         Ok(())
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn set_locked_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         is_locked: bool,
     ) -> ForumResult<()> {
-        let topic =
-            Self::find_topic_for_update_in_tx(txn, super::storage_scope(tenant_id)?, topic_id)
-                .await?;
+        let topic = Self::find_topic_for_update_in_tx(txn, storage, topic_id).await?;
         let mut active: forum_topic::ActiveModel = topic.into();
         active.is_locked = Set(is_locked);
         active.updated_at = Set(Utc::now().into());
-        active.update(txn).await?;
+        forum_topic::Entity::update(active)
+            .validate()?
+            .filter(storage.predicate::<forum_topic::Entity>())
+            .exec_without_returning(txn)
+            .await?;
         Ok(())
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn set_status_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         status: TopicStatus,
     ) -> ForumResult<()> {
-        let topic =
-            Self::find_topic_for_update_in_tx(txn, super::storage_scope(tenant_id)?, topic_id)
-                .await?;
+        let topic = Self::find_topic_for_update_in_tx(txn, storage, topic_id).await?;
         let mut active: forum_topic::ActiveModel = topic.into();
         active.status = Set(status);
         if status == TopicStatus::Archived {
             active.is_locked = Set(true);
         }
         active.updated_at = Set(Utc::now().into());
-        active.update(txn).await?;
+        forum_topic::Entity::update(active)
+            .validate()?
+            .filter(storage.predicate::<forum_topic::Entity>())
+            .exec_without_returning(txn)
+            .await?;
         Ok(())
     }
 
     async fn load_translations(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<Vec<forum_topic_translation::Model>> {
-        Ok(forum_topic_translation::Entity::find()
-            .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+        Ok(storage
+            .rows::<forum_topic_translation::Entity>()
             .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
             .all(txn)
             .await?)
@@ -1106,14 +1086,14 @@ impl TopicService {
 
     async fn load_translations_for_topics(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_ids: &[Uuid],
     ) -> ForumResult<Vec<forum_topic_translation::Model>> {
         if topic_ids.is_empty() {
             return Ok(Vec::new());
         }
-        Ok(forum_topic_translation::Entity::find()
-            .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+        Ok(storage
+            .rows::<forum_topic_translation::Entity>()
             .filter(forum_topic_translation::Column::TopicId.is_in(topic_ids.to_vec()))
             .all(&self.db)
             .await?)
@@ -1121,12 +1101,12 @@ impl TopicService {
 
     async fn load_translations_map_for_topics(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_ids: &[Uuid],
     ) -> ForumResult<HashMap<Uuid, Vec<forum_topic_translation::Model>>> {
         let mut map: HashMap<Uuid, Vec<forum_topic_translation::Model>> = HashMap::new();
         for translation in self
-            .load_translations_for_topics(tenant_id, topic_ids)
+            .load_translations_for_topics(storage, topic_ids)
             .await?
         {
             map.entry(translation.topic_id)
@@ -1138,11 +1118,11 @@ impl TopicService {
 
     async fn load_channel_slugs(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<Vec<String>> {
-        Ok(forum_topic_channel_access::Entity::find()
-            .filter(forum_topic_channel_access::Column::TenantId.eq(tenant_id))
+        Ok(storage
+            .rows::<forum_topic_channel_access::Entity>()
             .filter(forum_topic_channel_access::Column::TopicId.eq(topic_id))
             .order_by_asc(forum_topic_channel_access::Column::ChannelSlug)
             .all(&self.db)
@@ -1154,10 +1134,10 @@ impl TopicService {
 
     async fn load_solution_reply_id(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<Option<Uuid>> {
-        Ok(crate::services::storage_scope(tenant_id)?
+        Ok(storage
             .rows::<forum_solution::Entity>()
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .one(&self.db)
@@ -1252,19 +1232,23 @@ impl TopicService {
 
     pub(super) async fn is_topic_deleted<C: ConnectionTrait>(
         db: &C,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<Option<bool>> {
         let statement = match db.get_database_backend() {
             DatabaseBackend::Postgres => Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "SELECT deleted_at IS NOT NULL AS is_deleted FROM forum_topics WHERE tenant_id = $1 AND id = $2",
-                vec![tenant_id.into(), topic_id.into()],
+                format!(
+                    "SELECT deleted_at IS NOT NULL AS is_deleted FROM forum_topics WHERE {PARTITION} = $1 AND id = $2"
+                ),
+                vec![storage.for_adapter().into(), topic_id.into()],
             ),
             DatabaseBackend::Sqlite => Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                "SELECT deleted_at IS NOT NULL AS is_deleted FROM forum_topics WHERE tenant_id = ?1 AND id = ?2",
-                vec![tenant_id.into(), topic_id.into()],
+                format!(
+                    "SELECT deleted_at IS NOT NULL AS is_deleted FROM forum_topics WHERE {PARTITION} = ?1 AND id = ?2"
+                ),
+                vec![storage.for_adapter().into(), topic_id.into()],
             ),
             backend => {
                 return Err(ForumError::Validation(format!(
@@ -1281,7 +1265,7 @@ impl TopicService {
 
     async fn load_deleted_topic_ids(
         db: &impl ConnectionTrait,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_ids: &[Uuid],
     ) -> ForumResult<HashSet<Uuid>> {
         if topic_ids.is_empty() {
@@ -1307,11 +1291,11 @@ impl TopicService {
             }
         };
         let sql = format!(
-            "SELECT id FROM forum_topics WHERE tenant_id = {} AND deleted_at IS NOT NULL AND id IN ({})",
+            "SELECT id FROM forum_topics WHERE {PARTITION} = {} AND deleted_at IS NOT NULL AND id IN ({})",
             tenant_placeholder, placeholders
         );
         let mut values = Vec::with_capacity(topic_ids.len() + 1);
-        values.push(tenant_id.into());
+        values.push(storage.for_adapter().into());
         values.extend(topic_ids.iter().copied().map(Into::into));
 
         let statement = Statement::from_sql_and_values(backend, sql, values);
@@ -1324,14 +1308,14 @@ impl TopicService {
     }
     async fn load_solution_reply_ids_map(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_ids: &[Uuid],
     ) -> ForumResult<HashMap<Uuid, Uuid>> {
         if topic_ids.is_empty() {
             return Ok(HashMap::new());
         }
 
-        Ok(crate::services::storage_scope(tenant_id)?
+        Ok(storage
             .rows::<forum_solution::Entity>()
             .filter(forum_solution::Column::TopicId.is_in(topic_ids.to_vec()))
             .all(&self.db)
@@ -1343,14 +1327,14 @@ impl TopicService {
 
     async fn load_channel_slugs_map(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_ids: &[Uuid],
     ) -> ForumResult<HashMap<Uuid, Vec<String>>> {
         if topic_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows = forum_topic_channel_access::Entity::find()
-            .filter(forum_topic_channel_access::Column::TenantId.eq(tenant_id))
+        let rows = storage
+            .rows::<forum_topic_channel_access::Entity>()
             .filter(forum_topic_channel_access::Column::TopicId.is_in(topic_ids.to_vec()))
             .all(&self.db)
             .await?;
@@ -1367,12 +1351,12 @@ impl TopicService {
     async fn sync_channel_access_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         channel_slugs: Option<&[String]>,
     ) -> ForumResult<()> {
         forum_topic_channel_access::Entity::delete_many()
-            .filter(forum_topic_channel_access::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<forum_topic_channel_access::Entity>())
             .filter(forum_topic_channel_access::Column::TopicId.eq(topic_id))
             .exec(txn)
             .await?;
@@ -1380,13 +1364,16 @@ impl TopicService {
         let channel_slugs =
             crate::audience::normalize_channel_slugs(channel_slugs.unwrap_or(&[]).to_vec())?;
         for channel_slug in channel_slugs {
-            forum_topic_channel_access::ActiveModel {
-                tenant_id: Set(tenant_id),
-                topic_id: Set(topic_id),
-                channel_slug: Set(channel_slug),
-            }
-            .insert(txn)
-            .await?;
+            storage
+                .insert_legacy_on::<forum_topic_channel_access::Entity>(
+                    txn,
+                    forum_topic_channel_access::ActiveModel {
+                        topic_id: Set(topic_id),
+                        channel_slug: Set(channel_slug),
+                        ..Default::default()
+                    },
+                )
+                .await?;
         }
 
         Ok(())
@@ -1450,7 +1437,7 @@ impl TopicService {
 
     async fn hydrate_topic_list_items(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         viewer_user_id: Option<Uuid>,
         topics: Vec<forum_topic::Model>,
         locale: &str,
@@ -1463,7 +1450,7 @@ impl TopicService {
         let topic_ids: Vec<Uuid> = topics.iter().map(|topic| topic.id).collect();
         let mut tag_terms_by_topic = self
             .load_topic_tag_terms_map(
-                super::storage_scope(tenant_id)?,
+                storage,
                 &topic_ids,
                 locale,
                 fallback_locale,
@@ -1471,15 +1458,15 @@ impl TopicService {
             )
             .await?;
         let translations_by_topic_id = self
-            .load_translations_map_for_topics(tenant_id, &topic_ids)
+            .load_translations_map_for_topics(storage, &topic_ids)
             .await?;
-        let channels = self.load_channel_slugs_map(tenant_id, &topic_ids).await?;
+        let channels = self.load_channel_slugs_map(storage, &topic_ids).await?;
         let solution_reply_ids = self
-            .load_solution_reply_ids_map(tenant_id, &topic_ids)
+            .load_solution_reply_ids_map(storage, &topic_ids)
             .await?;
         let txn = super::revision::begin_localized_quote_read(&self.db).await?;
-        let deleted_topic_ids = Self::load_deleted_topic_ids(&txn, tenant_id, &topic_ids).await?;
-        let schema = load_topic_custom_fields_schema(&txn, tenant_id).await?;
+        let deleted_topic_ids = Self::load_deleted_topic_ids(&txn, storage, &topic_ids).await?;
+        let schema = load_topic_custom_fields_schema(&txn, storage).await?;
         let mut metadata_by_topic_id = std::collections::HashMap::new();
         let resolver =
             AttachedPayloadResolver::new(&schema, locale, fallback_locale.unwrap_or(locale));
@@ -1488,8 +1475,8 @@ impl TopicService {
             .iter()
             .any(|definition| definition.is_localized);
         for ids in topic_ids.chunks(MAX_ATTACHED_VALUES_BATCH) {
-            let rows = forum_topic::Entity::find()
-                .filter(forum_topic::Column::TenantId.eq(tenant_id))
+            let rows = storage
+                .rows::<forum_topic::Entity>()
                 .filter(forum_topic::Column::Id.is_in(ids.iter().copied()))
                 .all(&txn)
                 .await?;
@@ -1500,7 +1487,7 @@ impl TopicService {
             }
             let localized = if needs_localized {
                 let scope = FlexAttachedBatchScope {
-                    tenant_id,
+                    tenant_id: storage.for_adapter(),
                     donor: FlexDonorId("topic".into()),
                     entity_ids: ids.to_vec(),
                 };
@@ -1520,10 +1507,10 @@ impl TopicService {
         txn.commit().await?;
         let vote_summaries = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
-            .topic_vote_summaries(super::storage_scope(tenant_id)?, &topic_ids, viewer_user_id)
+            .topic_vote_summaries(storage, &topic_ids, viewer_user_id)
             .await?;
         let subscription_flags = SubscriptionService::new(self.db.clone())
-            .topic_subscription_flags(super::storage_scope(tenant_id)?, &topic_ids, viewer_user_id)
+            .topic_subscription_flags(storage, &topic_ids, viewer_user_id)
             .await?;
 
         let mut items = Vec::with_capacity(topics.len());
@@ -1598,7 +1585,7 @@ impl TopicService {
     async fn upsert_translation_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         locale: &str,
         input: TopicTranslationUpsertInput,
@@ -1606,15 +1593,15 @@ impl TopicService {
         let TopicTranslationUpsertInput { title, body } = input;
         // Only caller-supplied values are checked. A seed copied from another locale is skipped.
         let content_limits =
-            ForumContentLimits::resolve_in_tx(&self.settings, txn, tenant_id).await?;
+            ForumContentLimits::resolve_in_tx(&self.settings, txn, storage.for_adapter()).await?;
         if let Some(title) = title.as_deref() {
             content_limits.validate_title(title)?;
         }
         if let Some(body) = body.as_ref() {
             content_limits.validate_body(&project_discussion(body.clone())?.plain_text)?;
         }
-        let existing = forum_topic_translation::Entity::find()
-            .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+        let existing = storage
+            .rows::<forum_topic_translation::Entity>()
             .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
             .filter(forum_topic_translation::Column::Locale.eq(locale))
             .one(txn)
@@ -1632,11 +1619,15 @@ impl TopicService {
                     active.body = Set(serialize_discussion(body)?);
                 }
                 active.updated_at = Set(now.into());
-                active.update(txn).await?;
+                forum_topic_translation::Entity::update(active)
+                    .validate()?
+                    .filter(storage.predicate::<forum_topic_translation::Entity>())
+                    .exec_without_returning(txn)
+                    .await?;
             }
             None => {
-                let seed = forum_topic_translation::Entity::find()
-                    .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+                let seed = storage
+                    .rows::<forum_topic_translation::Entity>()
                     .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
                     .order_by_asc(forum_topic_translation::Column::CreatedAt)
                     .one(txn)
@@ -1657,19 +1648,22 @@ impl TopicService {
                         })?,
                 };
 
-                forum_topic_translation::ActiveModel {
-                    id: Set(Uuid::new_v4()),
-                    topic_id: Set(topic_id),
-                    tenant_id: Set(tenant_id),
-                    locale: Set(locale.to_string()),
-                    title: Set(title),
-                    slug: Set(seed.and_then(|translation| translation.slug)),
-                    body: Set(stored_body),
-                    created_at: Set(now.into()),
-                    updated_at: Set(now.into()),
-                }
-                .insert(txn)
-                .await?;
+                storage
+                    .insert_legacy_on::<forum_topic_translation::Entity>(
+                        txn,
+                        forum_topic_translation::ActiveModel {
+                            id: Set(Uuid::new_v4()),
+                            topic_id: Set(topic_id),
+                            locale: Set(locale.to_string()),
+                            title: Set(title),
+                            slug: Set(seed.and_then(|translation| translation.slug)),
+                            body: Set(stored_body),
+                            created_at: Set(now.into()),
+                            updated_at: Set(now.into()),
+                            ..Default::default()
+                        },
+                    )
+                    .await?;
             }
         }
 
@@ -1679,11 +1673,11 @@ impl TopicService {
     pub(crate) async fn prepare_topic_custom_fields_for_create(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         locale: &str,
         payload: Value,
     ) -> ForumResult<PreparedAttachedValuesWrite> {
-        let schema = load_topic_custom_fields_schema(txn, tenant_id).await?;
+        let schema = load_topic_custom_fields_schema(txn, storage).await?;
         prepare_donor_attached_values_create(schema, &payload, locale)
             .map_err(|error| ForumError::Validation(error.to_string()))
     }
@@ -1691,13 +1685,13 @@ impl TopicService {
     async fn prepare_topic_custom_fields_for_update(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         locale: &str,
         existing_metadata: &Value,
         payload: Value,
     ) -> ForumResult<PreparedAttachedValuesWrite> {
-        let schema = load_topic_custom_fields_schema(txn, tenant_id).await?;
+        let schema = load_topic_custom_fields_schema(txn, storage).await?;
         let locale =
             canonical_locale(locale).map_err(|error| ForumError::Validation(error.to_string()))?;
         // Even a formerly localized field may have become shared; preserve its
@@ -1706,7 +1700,7 @@ impl TopicService {
             serde_json::json!({})
         } else {
             let scope = FlexAttachedValueScope {
-                tenant_id,
+                tenant_id: storage.for_adapter(),
                 donor: FlexDonorId("topic".into()),
                 entity_id: topic_id,
             };
@@ -1728,13 +1722,13 @@ impl TopicService {
     async fn resolve_topic_metadata_in(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         metadata: &Value,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<Value> {
-        let schema = load_topic_custom_fields_schema(txn, tenant_id).await?;
+        let schema = load_topic_custom_fields_schema(txn, storage).await?;
         let resolver =
             AttachedPayloadResolver::new(&schema, locale, fallback_locale.unwrap_or(locale));
         let localized = if schema
@@ -1743,7 +1737,7 @@ impl TopicService {
             .any(|definition| definition.is_localized)
         {
             let scope = FlexAttachedBatchScope {
-                tenant_id,
+                tenant_id: storage.for_adapter(),
                 donor: FlexDonorId("topic".into()),
                 entity_ids: vec![topic_id],
             };
@@ -1871,10 +1865,10 @@ fn normalize_tags(tags: &[String]) -> Vec<String> {
 
 async fn load_topic_custom_fields_schema(
     db: &impl ConnectionTrait,
-    tenant_id: Uuid,
+    storage: StorageScope,
 ) -> ForumResult<CustomFieldsSchema> {
-    let rows = topic_field_definitions_storage::Entity::find()
-        .filter(topic_field_definitions_storage::Column::TenantId.eq(tenant_id))
+    let rows = storage
+        .rows::<topic_field_definitions_storage::Entity>()
         .filter(topic_field_definitions_storage::Column::IsActive.eq(true))
         .order_by_asc(topic_field_definitions_storage::Column::Position)
         .all(db)
@@ -1897,7 +1891,7 @@ fn topic_field_definition_from_row(
 impl TopicService {
     async fn prepare_topic_relation_body_for_update(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         locale: &str,
         input: &UpdateTopicInput,
@@ -1906,8 +1900,8 @@ impl TopicService {
             return normalize_discussion(body).map(Some);
         }
 
-        let existing = forum_topic_translation::Entity::find()
-            .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+        let existing = storage
+            .rows::<forum_topic_translation::Entity>()
             .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
             .filter(forum_topic_translation::Column::Locale.eq(locale))
             .one(&self.db)
@@ -1916,8 +1910,8 @@ impl TopicService {
             return Ok(None);
         }
 
-        let seed = forum_topic_translation::Entity::find()
-            .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+        let seed = storage
+            .rows::<forum_topic_translation::Entity>()
             .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
             .order_by_asc(forum_topic_translation::Column::CreatedAt)
             .one(&self.db)
@@ -1934,17 +1928,12 @@ impl TopicService {
 
     pub(crate) async fn available_locales_for_topics(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_ids: &[Uuid],
     ) -> ForumResult<Vec<(Uuid, Vec<String>)>> {
         enforce_scope(&security, Resource::ForumTopics, Action::Manage)?;
 
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "Forum topic locale enumeration requires a non-nil tenant id".to_string(),
-            ));
-        }
         if topic_ids.len() > Self::MAX_FORUM_TOPIC_LOCALE_ENUMERATION_IDS {
             return Err(ForumError::Validation(format!(
                 "Forum topic locale enumeration is limited to {} topic IDs",
@@ -1969,8 +1958,8 @@ impl TopicService {
             }
         }
 
-        let existing = forum_topic::Entity::find()
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        let existing = storage
+            .rows::<forum_topic::Entity>()
             .filter(forum_topic::Column::Id.is_in(topic_ids.to_vec()))
             .all(&self.db)
             .await?;
@@ -1985,7 +1974,7 @@ impl TopicService {
         }
 
         let mut translations_by_topic = self
-            .load_translations_map_for_topics(tenant_id, topic_ids)
+            .load_translations_map_for_topics(storage, topic_ids)
             .await?;
         let mut result = Vec::with_capacity(topic_ids.len());
         for topic_id in topic_ids {
@@ -2021,21 +2010,21 @@ impl TopicService {
     #[instrument(skip_all)]
     pub(crate) async fn create_with_inline_relations(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         input: CreateTopicCommandInput,
     ) -> ForumResult<TopicResponse> {
         let create_audience =
             ForumTopicCreateAudienceAuthorizationService::without_facts_provider(self.db.clone())
                 .with_taxonomy_port(self.taxonomy_port.clone());
-        self.create_with_audience_authorization(tenant_id, security, None, input, &create_audience)
+        self.create_with_audience_authorization(storage, security, None, input, &create_audience)
             .await
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn create_with_audience_authorization(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: Option<PortContext>,
         input: CreateTopicCommandInput,
@@ -2043,9 +2032,14 @@ impl TopicService {
     ) -> ForumResult<TopicResponse> {
         let (input, quote_inputs) = input.into_parts();
         enforce_scope(&security, Resource::ForumTopics, Action::Create)?;
-        crate::audience::validate_create_transport_context(tenant_id, &security, context.as_ref())?;
+        crate::audience::validate_create_transport_context(
+            storage.for_adapter(),
+            &security,
+            context.as_ref(),
+        )?;
         validate_topic_title(&input.title)?;
-        let content_limits = ForumContentLimits::resolve(&self.settings, tenant_id).await?;
+        let content_limits =
+            ForumContentLimits::resolve(&self.settings, storage.for_adapter()).await?;
         content_limits.validate_title(&input.title)?;
         let locale = normalize_locale(&input.locale)?;
         let normalized_tags = normalize_tags(&input.tags);
@@ -2063,7 +2057,7 @@ impl TopicService {
         .with_mention_reader(self.mention_reader.clone());
         let prepared_relations = relation_service
             .prepare(
-                tenant_id,
+                storage.for_adapter(),
                 crate::mentions::ForumContentTarget::topic(topic_id),
                 &locale,
                 &document,
@@ -2085,36 +2079,37 @@ impl TopicService {
                 self.posting_policy_facts.as_ref(),
                 context.as_ref(),
                 &security,
-                tenant_id,
+                storage.for_adapter(),
                 content_limits.posting_policy_rules(),
             )
             .await?;
 
-        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        let txn = begin_storage_write(&self.db).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         create_audience
-            .require_in_tx(&txn, tenant_id, input.category_id, &security, context)
+            .require_in_tx(
+                &txn,
+                storage.for_adapter(),
+                input.category_id,
+                &security,
+                context,
+            )
             .await?;
-        CategoryService::ensure_exists_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            input.category_id,
-        )
-        .await?;
+        CategoryService::ensure_exists_in_tx(&txn, storage, input.category_id).await?;
         super::category_lifecycle::ensure_category_tree_target_is_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             input.category_id,
         )
         .await?;
         let transactional_limits =
-            ForumContentLimits::resolve_in_tx(&self.settings, &txn, tenant_id).await?;
+            ForumContentLimits::resolve_in_tx(&self.settings, &txn, storage.for_adapter()).await?;
         transactional_limits.validate_title(&input.title)?;
         transactional_limits.validate_body(&plain_text)?;
         super::posting_rate::enforce_new_topic_rate_in_tx(
             &txn,
-            tenant_id,
+            storage,
             &security,
             transactional_limits.new_topic_rate_limit_seconds(),
         )
@@ -2130,7 +2125,7 @@ impl TopicService {
         // through the moderation owner. See `DECISIONS/2026-10-09-forum-topic-pre-moderation.md`.
         let pre_moderation_enabled = self
             .settings
-            .module_settings_in_tx(&txn, tenant_id)
+            .module_settings_in_tx(&txn, storage.for_adapter())
             .await?
             .pre_moderation_enabled;
         let status = if pre_moderation_enabled {
@@ -2141,59 +2136,60 @@ impl TopicService {
 
         let flex_fence = FieldSchemaGeneration::observe_in_tx(&txn).await?;
         let prepared_custom_fields = self
-            .prepare_topic_custom_fields_for_create(
-                &txn,
-                tenant_id,
-                &locale,
-                input.metadata.clone(),
-            )
+            .prepare_topic_custom_fields_for_create(&txn, storage, &locale, input.metadata.clone())
             .await?;
         let now = Utc::now();
-        forum_topic::ActiveModel {
-            id: Set(topic_id),
-            tenant_id: Set(tenant_id),
-            category_id: Set(input.category_id),
-            author_id: Set(security.user_id),
-            status: Set(status),
-            metadata: Set(prepared_custom_fields
-                .metadata
-                .clone()
-                .unwrap_or_else(|| serde_json::json!({}))),
-            is_pinned: Set(false),
-            is_locked: Set(false),
-            reply_count: Set(0),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-            last_reply_at: Set(None),
-        }
-        .insert(&txn)
-        .await?;
+        storage
+            .insert_legacy_on::<forum_topic::Entity>(
+                &txn,
+                forum_topic::ActiveModel {
+                    id: Set(topic_id),
+                    category_id: Set(input.category_id),
+                    author_id: Set(security.user_id),
+                    status: Set(status),
+                    metadata: Set(prepared_custom_fields
+                        .metadata
+                        .clone()
+                        .unwrap_or_else(|| serde_json::json!({}))),
+                    is_pinned: Set(false),
+                    is_locked: Set(false),
+                    reply_count: Set(0),
+                    created_at: Set(now.into()),
+                    updated_at: Set(now.into()),
+                    last_reply_at: Set(None),
+                    ..Default::default()
+                },
+            )
+            .await?;
         super::subscription::auto_subscribe::auto_subscribe_topic_author_in_tx(
             &txn,
-            super::storage_scope(tenant_id)?,
+            storage,
             topic_id,
             security.user_id,
         )
         .await?;
-        lock_active_topic_tag_write_in_tx(&txn, super::storage_scope(tenant_id)?, topic_id).await?;
-        lock_topic_tag_scopes_in_tx(&txn, super::storage_scope(tenant_id)?, &[topic_id]).await?;
+        lock_active_topic_tag_write_in_tx(&txn, storage, topic_id).await?;
+        lock_topic_tag_scopes_in_tx(&txn, storage, &[topic_id]).await?;
 
-        forum_topic_translation::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            topic_id: Set(topic_id),
-            tenant_id: Set(tenant_id),
-            locale: Set(locale.clone()),
-            title: Set(input.title),
-            slug: Set(input
-                .slug
-                .map(|value| normalize_slug(&value))
-                .filter(|value| !value.is_empty())),
-            body: Set(stored_body),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(&txn)
-        .await?;
+        storage
+            .insert_legacy_on::<forum_topic_translation::Entity>(
+                &txn,
+                forum_topic_translation::ActiveModel {
+                    id: Set(Uuid::new_v4()),
+                    topic_id: Set(topic_id),
+                    locale: Set(locale.clone()),
+                    title: Set(input.title),
+                    slug: Set(input
+                        .slug
+                        .map(|value| normalize_slug(&value))
+                        .filter(|value| !value.is_empty())),
+                    body: Set(stored_body),
+                    created_at: Set(now.into()),
+                    updated_at: Set(now.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
 
         relation_service
             .persist_in_tx(&txn, prepared_relations)
@@ -2203,29 +2199,22 @@ impl TopicService {
             prepared_custom_fields.locale.as_deref(),
             prepared_custom_fields.localized_values.as_ref(),
         ) {
-            self.persist_topic_localized_in_tx(&txn, tenant_id, topic_id, persist_locale, values)
+            self.persist_topic_localized_in_tx(&txn, storage, topic_id, persist_locale, values)
                 .await?;
         }
 
-        self.sync_channel_access_in_tx(&txn, tenant_id, topic_id, input.channel_slugs.as_deref())
+        self.sync_channel_access_in_tx(&txn, storage, topic_id, input.channel_slugs.as_deref())
             .await?;
-        self.sync_topic_tags_in_tx(
+        self.sync_topic_tags_in_tx(&txn, storage, topic_id, &locale, &normalized_tags)
+            .await?;
+        CategoryService::adjust_counters_in_tx(&txn, storage, input.category_id, 1, 0).await?;
+        UserStatsService::adjust_topic_count_in_tx(
             &txn,
-            super::storage_scope(tenant_id)?,
-            topic_id,
-            &locale,
-            &normalized_tags,
-        )
-        .await?;
-        CategoryService::adjust_counters_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            input.category_id,
+            storage.for_adapter(),
+            security.user_id,
             1,
-            0,
         )
         .await?;
-        UserStatsService::adjust_topic_count_in_tx(&txn, tenant_id, security.user_id, 1).await?;
 
         // A held topic is not a publication. The moderation owner emits this
         // event exactly when Pending -> Open first makes it public.
@@ -2233,7 +2222,7 @@ impl TopicService {
             self.event_bus
                 .publish_in_tx(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     security.user_id,
                     DomainEvent::ForumTopicCreated {
                         topic_id,
@@ -2247,31 +2236,24 @@ impl TopicService {
         super::projection_invalidation::publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
             input.category_id,
         )
         .await?;
 
-        let persisted = Self::find_topic_in_tx(&txn, tenant_id, topic_id).await?;
-        self.resolve_topic_metadata_in(
-            &txn,
-            tenant_id,
-            topic_id,
-            &persisted.metadata,
-            &locale,
-            None,
-        )
-        .await?;
+        let persisted = Self::find_topic_in_tx(&txn, storage, topic_id).await?;
+        self.resolve_topic_metadata_in(&txn, storage, topic_id, &persisted.metadata, &locale, None)
+            .await?;
         flex_fence.verify_before_commit(&txn).await?;
         txn.commit().await?;
-        self.get(tenant_id, security, topic_id, &locale).await
+        self.get(storage, security, topic_id, &locale).await
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn update_with_inline_relations(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         input: UpdateTopicCommandInput,
@@ -2285,7 +2267,7 @@ impl TopicService {
             )
             .with_taxonomy_port(self.taxonomy_port.clone());
         let author_viewer = visibility.author_edit_viewer(
-            tenant_id,
+            storage.for_adapter(),
             &security,
             Resource::ForumTopics,
             self.quote_context.clone(),
@@ -2302,7 +2284,7 @@ impl TopicService {
         }
         let (input, quote_inputs) = input.into_parts();
         let locale = normalize_locale(&input.locale)?;
-        let topic = self.find_topic(tenant_id, topic_id).await?;
+        let topic = self.find_topic(storage, topic_id).await?;
         enforce_owned_scope(
             &security,
             Resource::ForumTopics,
@@ -2316,7 +2298,7 @@ impl TopicService {
         }
         let max_edit_window_minutes = self
             .settings
-            .module_settings(tenant_id)
+            .module_settings(storage.for_adapter())
             .await?
             .max_edit_window_minutes;
         enforce_author_edit_window(
@@ -2333,12 +2315,12 @@ impl TopicService {
             validate_normalized_topic_tags(tags)?;
         }
         let mut prepared_relation_body = self
-            .prepare_topic_relation_body_for_update(tenant_id, topic_id, &locale, &input)
+            .prepare_topic_relation_body_for_update(storage, topic_id, &locale, &input)
             .await?;
         if prepared_relation_body.is_none() && (quote_inputs.is_some() || quote_removals.is_some())
         {
-            let existing = forum_topic_translation::Entity::find()
-                .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+            let existing = storage
+                .rows::<forum_topic_translation::Entity>()
                 .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
                 .filter(forum_topic_translation::Column::Locale.eq(&locale))
                 .one(&self.db)
@@ -2362,7 +2344,7 @@ impl TopicService {
                     Some(removals) => {
                         super::relation_quote_input::resolve_inline_quote_removals(
                             &self.db,
-                            tenant_id,
+                            storage.for_adapter(),
                             source,
                             &locale,
                             editor_expectation,
@@ -2373,7 +2355,7 @@ impl TopicService {
                     None => {
                         super::relation_quote_input::resolve_inline_update_quotes(
                             &self.db,
-                            tenant_id,
+                            storage.for_adapter(),
                             source,
                             &locale,
                             quote_inputs,
@@ -2386,7 +2368,7 @@ impl TopicService {
                     Some(
                         relation_service
                             .prepare(
-                                tenant_id,
+                                storage.for_adapter(),
                                 crate::mentions::ForumContentTarget::topic(topic_id),
                                 &locale,
                                 body,
@@ -2406,11 +2388,9 @@ impl TopicService {
                 (None, None)
             };
 
-        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let locked_topic =
-            Self::find_topic_for_update_in_tx(&txn, super::storage_scope(tenant_id)?, topic_id)
-                .await?;
+        let txn = begin_storage_write(&self.db).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        let locked_topic = Self::find_topic_for_update_in_tx(&txn, storage, topic_id).await?;
         enforce_topic_engagement(
             &locked_topic,
             TopicEngagementKind::UpdateTopic,
@@ -2421,16 +2401,16 @@ impl TopicService {
         // the current topic policy while that lock and the source row are held.
         if let Some(viewer) = &author_viewer
             && !visibility
-                .is_topic_owner_visible_in_tx(&txn, tenant_id, topic_id, viewer)
+                .is_topic_owner_visible_in_tx(&txn, storage.for_adapter(), topic_id, viewer)
                 .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
         }
         let claimed_updated_at =
-            Self::claim_topic_update_in_tx(&txn, tenant_id, topic_id, expected_updated_at).await?;
+            Self::claim_topic_update_in_tx(&txn, storage, topic_id, expected_updated_at).await?;
         // The claim may wait behind another writer. Use the locked source and
         // the policy/time observed after that wait, never the preflight model.
-        let topic = Self::find_topic_in_tx(&txn, tenant_id, topic_id).await?;
+        let topic = Self::find_topic_in_tx(&txn, storage, topic_id).await?;
         enforce_owned_scope(
             &security,
             Resource::ForumTopics,
@@ -2446,7 +2426,7 @@ impl TopicService {
             topic.author_id,
             topic.created_at,
             self.settings
-                .module_settings_in_tx(&txn, tenant_id)
+                .module_settings_in_tx(&txn, storage.for_adapter())
                 .await?
                 .max_edit_window_minutes,
             Utc::now(),
@@ -2454,8 +2434,8 @@ impl TopicService {
         // A content edit in a pre-moderated tenant re-enters moderation only when
         // normalized title or body actually changes: otherwise no-op saves (or metadata/tag-only edits)
         // would falsely de-publish an already approved topic.
-        let existing_translation = forum_topic_translation::Entity::find()
-            .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+        let existing_translation = storage
+            .rows::<forum_topic_translation::Entity>()
             .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
             .filter(forum_topic_translation::Column::Locale.eq(&locale))
             .one(&txn)
@@ -2481,7 +2461,7 @@ impl TopicService {
             && content_changed
             && self
                 .settings
-                .module_settings_in_tx(&txn, tenant_id)
+                .module_settings_in_tx(&txn, storage.for_adapter())
                 .await?
                 .pre_moderation_enabled;
         // A preserve operation must use the same snapshot as the editor's
@@ -2497,7 +2477,7 @@ impl TopicService {
         if let Some(expectation) = editor_expectation.or(quote_expectation) {
             super::relation_quote_input::lock_source_and_assert_latest_in_tx(
                 &txn,
-                tenant_id,
+                storage.for_adapter(),
                 crate::mentions::ForumContentTarget::topic(topic_id),
                 &locale,
                 expectation,
@@ -2505,10 +2485,8 @@ impl TopicService {
             .await?;
         }
         if normalized_tags.is_some() {
-            lock_active_topic_tag_write_in_tx(&txn, super::storage_scope(tenant_id)?, topic_id)
-                .await?;
-            lock_topic_tag_scopes_in_tx(&txn, super::storage_scope(tenant_id)?, &[topic_id])
-                .await?;
+            lock_active_topic_tag_write_in_tx(&txn, storage, topic_id).await?;
+            lock_topic_tag_scopes_in_tx(&txn, storage, &[topic_id]).await?;
         }
         let flex_fence = if input.metadata.is_some() {
             Some(FieldSchemaGeneration::observe_in_tx(&txn).await?)
@@ -2519,7 +2497,7 @@ impl TopicService {
             Some(
                 self.prepare_topic_custom_fields_for_update(
                     &txn,
-                    tenant_id,
+                    storage,
                     topic_id,
                     &locale,
                     &topic.metadata,
@@ -2541,7 +2519,11 @@ impl TopicService {
                 .clone()
                 .unwrap_or_else(|| serde_json::json!({})));
         }
-        active.update(&txn).await?;
+        forum_topic::Entity::update(active)
+            .validate()?
+            .filter(storage.predicate::<forum_topic::Entity>())
+            .exec_without_returning(&txn)
+            .await?;
 
         if let Some(prepared_custom_fields) = prepared_custom_fields.as_ref()
             && let (Some(persist_locale), Some(values)) = (
@@ -2549,13 +2531,13 @@ impl TopicService {
                 prepared_custom_fields.localized_values.as_ref(),
             )
         {
-            self.persist_topic_localized_in_tx(&txn, tenant_id, topic_id, persist_locale, values)
+            self.persist_topic_localized_in_tx(&txn, storage, topic_id, persist_locale, values)
                 .await?;
         }
 
         self.upsert_translation_in_tx(
             &txn,
-            tenant_id,
+            storage,
             topic_id,
             &locale,
             TopicTranslationUpsertInput {
@@ -2572,23 +2554,12 @@ impl TopicService {
         }
 
         if input.channel_slugs.is_some() {
-            self.sync_channel_access_in_tx(
-                &txn,
-                tenant_id,
-                topic_id,
-                input.channel_slugs.as_deref(),
-            )
-            .await?;
+            self.sync_channel_access_in_tx(&txn, storage, topic_id, input.channel_slugs.as_deref())
+                .await?;
         }
         if let Some(tags) = normalized_tags.as_ref() {
-            self.sync_topic_tags_in_tx(
-                &txn,
-                super::storage_scope(tenant_id)?,
-                topic_id,
-                &locale,
-                tags,
-            )
-            .await?;
+            self.sync_topic_tags_in_tx(&txn, storage, topic_id, &locale, tags)
+                .await?;
         }
 
         if repend_for_moderation {
@@ -2597,7 +2568,7 @@ impl TopicService {
             self.event_bus
                 .publish_in_tx(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     security.user_id,
                     DomainEvent::ForumTopicStatusChanged {
                         topic_id,
@@ -2611,26 +2582,19 @@ impl TopicService {
         super::projection_invalidation::publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
             topic_id,
         )
         .await?;
-        let persisted = Self::find_topic_in_tx(&txn, tenant_id, topic_id).await?;
-        self.resolve_topic_metadata_in(
-            &txn,
-            tenant_id,
-            topic_id,
-            &persisted.metadata,
-            &locale,
-            None,
-        )
-        .await?;
+        let persisted = Self::find_topic_in_tx(&txn, storage, topic_id).await?;
+        self.resolve_topic_metadata_in(&txn, storage, topic_id, &persisted.metadata, &locale, None)
+            .await?;
         if let Some(fence) = flex_fence {
             fence.verify_before_commit(&txn).await?;
         }
         txn.commit().await?;
-        self.get(tenant_id, security, topic_id, &locale).await
+        self.get(storage, security, topic_id, &locale).await
     }
 }
 
@@ -2649,7 +2613,7 @@ impl TopicService {
     #[instrument(skip(self, security, filter, hidden_category_ids))]
     pub(crate) async fn list_with_locale_fallback_and_hidden_categories(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         mut filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
@@ -2664,16 +2628,13 @@ impl TopicService {
         let locale = normalize_locale(&locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
 
-        let mut select =
-            forum_topic::Entity::find().filter(forum_topic::Column::TenantId.eq(tenant_id));
+        let mut select = storage.rows::<forum_topic::Entity>();
         if let Some(category_id) = filter.category_id {
             select = select.filter(forum_topic::Column::CategoryId.eq(category_id));
         }
         if let Some(tag_id) = filter.tag_id {
-            select = select.filter(
-                forum_topic::Column::Id
-                    .in_subquery(topic_tag_subquery(super::storage_scope(tenant_id)?, tag_id)),
-            );
+            select = select
+                .filter(forum_topic::Column::Id.in_subquery(topic_tag_subquery(storage, tag_id)));
         }
         if let Some(status) = filter.status {
             select = select.filter(forum_topic::Column::Status.eq(status));
@@ -2685,7 +2646,7 @@ impl TopicService {
         select = select.filter(topic_owner_read_condition(&security));
 
         let scope = filter.cursor_scope(
-            tenant_id,
+            storage,
             security.user_id,
             &locale,
             fallback_locale.as_deref(),
@@ -2695,7 +2656,7 @@ impl TopicService {
         self.fetch_localized_topic_page(
             select,
             &filter,
-            tenant_id,
+            storage,
             security.user_id,
             (&locale, fallback_locale.as_deref()),
             scope,
@@ -2706,7 +2667,7 @@ impl TopicService {
     #[instrument(skip(self, security, filter, hidden_category_ids))]
     pub(crate) async fn list_storefront_visible_with_locale_fallback_and_hidden_categories(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         mut filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
@@ -2722,35 +2683,37 @@ impl TopicService {
         let locale = normalize_locale(&locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
 
-        let mut select = forum_topic::Entity::find()
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        let mut select = storage
+            .rows::<forum_topic::Entity>()
             .filter(forum_topic::Column::Status.eq(TopicStatus::Open));
         if let Some(category_id) = filter.category_id {
             select = select.filter(forum_topic::Column::CategoryId.eq(category_id));
         }
         if let Some(tag_id) = filter.tag_id {
-            select = select.filter(
-                forum_topic::Column::Id
-                    .in_subquery(topic_tag_subquery(super::storage_scope(tenant_id)?, tag_id)),
-            );
+            select = select
+                .filter(forum_topic::Column::Id.in_subquery(topic_tag_subquery(storage, tag_id)));
         }
         if !hidden_category_ids.is_empty() {
             select = select
                 .filter(forum_topic::Column::CategoryId.is_not_in(hidden_category_ids.to_vec()));
         }
-        select = apply_tenant_scoped_storefront_channel_filter(select, tenant_id, channel_slug);
+        let cursor_channel = normalize_public_channel_slug(channel_slug);
+        select = super::topic_visibility::apply_storefront_channel_filter(
+            select,
+            storage,
+            cursor_channel.as_deref(),
+        );
         let show_locked_topics_in_lists = self
             .settings
-            .module_settings(tenant_id)
+            .module_settings(storage.for_adapter())
             .await?
             .show_locked_topics_in_lists;
         if !show_locked_topics_in_lists {
             select = select.filter(forum_topic::Column::IsLocked.eq(false));
         }
 
-        let cursor_channel = normalize_public_channel_slug(channel_slug);
         let scope = filter.cursor_scope(
-            tenant_id,
+            storage,
             security.user_id,
             &locale,
             fallback_locale.as_deref(),
@@ -2760,7 +2723,7 @@ impl TopicService {
         self.fetch_localized_topic_page(
             select,
             &filter,
-            tenant_id,
+            storage,
             security.user_id,
             (&locale, fallback_locale.as_deref()),
             scope,
@@ -2773,7 +2736,7 @@ impl TopicService {
         &self,
         select: Select<forum_topic::Entity>,
         filter: &ListTopicsFilter,
-        tenant_id: Uuid,
+        storage: StorageScope,
         viewer_id: Option<Uuid>,
         locale: (&str, Option<&str>),
         scope: [u8; 32],
@@ -2781,7 +2744,7 @@ impl TopicService {
         if filter.search.is_none() && !filter.solved_only {
             let page = self.fetch_topic_keyset_page(select, filter, scope).await?;
             let mut items = self
-                .hydrate_topic_list_items(tenant_id, viewer_id, page.items, locale.0, locale.1)
+                .hydrate_topic_list_items(storage, viewer_id, page.items, locale.0, locale.1)
                 .await?;
             for topic in &mut items {
                 if let Some(key) = topic.sort_key.as_mut() {
@@ -2802,7 +2765,7 @@ impl TopicService {
                 .fetch_topic_keyset_page(select.clone(), &candidate, scope)
                 .await?;
             let hydrated = self
-                .hydrate_topic_list_items(tenant_id, viewer_id, page.items, locale.0, locale.1)
+                .hydrate_topic_list_items(storage, viewer_id, page.items, locale.0, locale.1)
                 .await?;
             for mut topic in hydrated {
                 if !filter.matches_selection(&topic) {
@@ -2958,53 +2921,12 @@ pub(crate) fn topic_list_after_condition(after: &TopicListCursor) -> Condition {
     )
 }
 
-fn apply_tenant_scoped_storefront_channel_filter(
-    select: Select<forum_topic::Entity>,
-    tenant_id: Uuid,
-    channel_slug: Option<&str>,
-) -> Select<forum_topic::Entity> {
-    let unrestricted =
-        forum_topic::Column::Id.not_in_subquery(tenant_topic_channel_access_subquery(tenant_id));
-    let condition = match normalize_public_channel_slug(channel_slug) {
-        Some(channel_slug) => {
-            Condition::any()
-                .add(unrestricted)
-                .add(forum_topic::Column::Id.in_subquery(
-                    matching_tenant_topic_channel_access_subquery(tenant_id, &channel_slug),
-                ))
-        }
-        None => Condition::all().add(unrestricted),
-    };
-
-    select.filter(condition)
-}
-
 fn topic_tag_subquery(storage: StorageScope, tag_id: Uuid) -> SelectStatement {
     Query::select()
         .column(forum_topic_tag::Column::TopicId)
         .from(forum_topic_tag::Entity)
         .and_where(storage.predicate::<forum_topic_tag::Entity>())
         .and_where(forum_topic_tag::Column::TermId.eq(tag_id))
-        .to_owned()
-}
-
-fn tenant_topic_channel_access_subquery(tenant_id: Uuid) -> SelectStatement {
-    Query::select()
-        .column(forum_topic_channel_access::Column::TopicId)
-        .from(forum_topic_channel_access::Entity)
-        .and_where(forum_topic_channel_access::Column::TenantId.eq(tenant_id))
-        .to_owned()
-}
-
-fn matching_tenant_topic_channel_access_subquery(
-    tenant_id: Uuid,
-    channel_slug: &str,
-) -> SelectStatement {
-    Query::select()
-        .column(forum_topic_channel_access::Column::TopicId)
-        .from(forum_topic_channel_access::Entity)
-        .and_where(forum_topic_channel_access::Column::TenantId.eq(tenant_id))
-        .and_where(forum_topic_channel_access::Column::ChannelSlug.eq(channel_slug))
         .to_owned()
 }
 
@@ -3037,13 +2959,13 @@ impl TopicService {
     /// Ordered widget candidate query. Ordering is applied before pagination; the id tiebreaker
     /// keeps offsets stable across scan batches.
     fn widget_topic_candidates(
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Option<Uuid>,
         include_pinned: bool,
         sort: &str,
     ) -> ForumResult<Select<forum_topic::Entity>> {
-        let mut select = forum_topic::Entity::find()
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        let mut select = storage
+            .rows::<forum_topic::Entity>()
             .filter(forum_topic::Column::Status.eq(TopicStatus::Open));
         if let Some(category_id) = category_id {
             select = select.filter(forum_topic::Column::CategoryId.eq(category_id));
@@ -3098,7 +3020,7 @@ impl TopicService {
     #[instrument(skip(self, security, context, visibility, query, fallback_locale))]
     pub(crate) async fn list_widget_preview_owner_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: rustok_api::PortContext,
         visibility: &crate::services::ForumTopicAudienceVisibilityService,
@@ -3114,12 +3036,12 @@ impl TopicService {
             crate::services::ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         let show_locked_topics_in_lists = self
             .settings
-            .module_settings(tenant_id)
+            .module_settings(storage.for_adapter())
             .await?
             .show_locked_topics_in_lists;
 
         let candidates = Self::widget_topic_candidates(
-            tenant_id,
+            storage,
             query.category_id,
             query.include_pinned,
             query.sort,
@@ -3142,7 +3064,12 @@ impl TopicService {
                     continue;
                 }
                 if !visibility
-                    .is_topic_visible(tenant_id, topic.id, channel_slug.as_deref(), &viewer)
+                    .is_topic_visible(
+                        storage.for_adapter(),
+                        topic.id,
+                        channel_slug.as_deref(),
+                        &viewer,
+                    )
                     .await?
                 {
                     continue;
@@ -3156,7 +3083,7 @@ impl TopicService {
 
         let items = self
             .hydrate_topic_list_items(
-                tenant_id,
+                storage,
                 security.user_id,
                 selected,
                 &locale,

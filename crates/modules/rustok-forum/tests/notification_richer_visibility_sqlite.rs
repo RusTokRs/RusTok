@@ -79,7 +79,7 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let topic_narrowed = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             topic_input(category.id, "Topic narrowing", "topic-narrowing"),
         )
@@ -87,7 +87,7 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
         .expect("topic-narrowing fixture should be created");
     let category_narrowed = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             topic_input(category.id, "Category narrowing", "category-narrowing"),
         )
@@ -286,7 +286,7 @@ async fn notification_public_description_and_stale_audience_obey_private_tenant_
     let topic = TopicService::new(db.clone(), event_bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author,
             topic_input(category.id, "Privacy switch", "privacy-switch-topic"),
         )

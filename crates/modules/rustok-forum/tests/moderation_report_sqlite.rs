@@ -200,7 +200,7 @@ async fn seed_topic_and_reply(
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(test_settings_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -219,7 +219,7 @@ async fn seed_topic_and_reply(
     let reply = ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(test_settings_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             replier.clone(),
             topic.id,
             CreateReplyInput {
@@ -469,7 +469,11 @@ async fn archived_and_deleted_topics_cannot_be_reported_through_hidden_subjects(
 
     TopicService::new(db.clone(), event_bus)
         .with_settings_providers(test_settings_providers())
-        .delete(tenant_id, topic_id, admin.clone())
+        .delete(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            admin.clone(),
+        )
         .await
         .expect("admin should be able to delete the archived topic");
     assert!(matches!(

@@ -88,6 +88,12 @@ impl PostService {
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
     ) -> BlogResult<PostResponse> {
+        if self.publication_locales.as_ref().is_some_and(|policy| {
+            channel_slug
+                .is_none_or(|slug| !policy.matches_publication(storage.for_adapter(), slug, locale))
+        }) {
+            return Err(BlogError::PostNotFound(post_id));
+        }
         if post_id.is_nil() {
             return Err(BlogError::validation("Post ID must not be nil"));
         }
@@ -220,6 +226,12 @@ impl PostService {
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
     ) -> BlogResult<Option<PostResponse>> {
+        if self.publication_locales.as_ref().is_some_and(|policy| {
+            channel_slug
+                .is_none_or(|slug| !policy.matches_publication(storage.for_adapter(), slug, locale))
+        }) {
+            return Ok(None);
+        }
         enforce_scope(&security, Resource::BlogPosts, Action::Read)?;
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
@@ -270,7 +282,7 @@ impl PostService {
             return Ok(None);
         }
         let translations = self.load_translations(storage, post.id).await?;
-        let response = self
+        let response = match self
             .build_post_response(
                 storage,
                 post,
@@ -279,7 +291,14 @@ impl PostService {
                 &locale,
                 fallback_locale.as_deref(),
             )
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(BlogError::PostNotFound(_)) if self.publication_locales.is_some() => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
         if !can_read_this_post
             && !self
                 .public_response_is_current(storage, &response, channel_slug)

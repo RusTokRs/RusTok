@@ -386,7 +386,7 @@ async fn run_translation_moderation_proof(db: &DatabaseConnection) -> TestResult
     let bus = event_bus(db.clone());
     TopicService::new(db.clone(), bus.clone())
         .update(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
             fixture.topic_id,
             admin_security(fixture.admin_id),
             UpdateTopicInput {
@@ -635,7 +635,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
     let bus = event_bus(db.clone());
     let topic = TopicService::new(db.clone(), bus.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             customer_security(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -653,7 +653,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
         .await?;
     let reply = ReplyService::new(db.clone(), bus)
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             customer_security(),
             topic.id,
             CreateReplyInput {

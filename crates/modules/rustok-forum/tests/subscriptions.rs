@@ -107,7 +107,7 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
 
     let topic = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -168,14 +168,19 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
     assert!(categories[0].is_subscribed);
 
     let topic_after_subscribe = topic_service
-        .get(tenant_id, viewer.clone(), topic.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            viewer.clone(),
+            topic.id,
+            "en",
+        )
         .await
         .expect("topic should load for viewer");
     assert!(topic_after_subscribe.is_subscribed);
 
     let page = topic_service
         .list(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             viewer.clone(),
             ListTopicsFilter {
                 search: None,
@@ -207,7 +212,12 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
     assert!(!category_for_other.is_subscribed);
 
     let topic_for_other = topic_service
-        .get(tenant_id, other_viewer, topic.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            other_viewer,
+            topic.id,
+            "en",
+        )
         .await
         .expect("topic should load for another viewer");
     assert!(!topic_for_other.is_subscribed);
@@ -242,7 +252,12 @@ async fn category_and_topic_subscriptions_round_trip_through_read_paths() {
     assert!(!category_after_clear.is_subscribed);
 
     let topic_after_clear = topic_service
-        .get(tenant_id, viewer, topic.id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            viewer,
+            topic.id,
+            "en",
+        )
         .await
         .expect("topic should load after clear");
     assert!(!topic_after_clear.is_subscribed);
@@ -277,7 +292,7 @@ async fn subscriptions_require_authenticated_user_context() {
         .expect("category should be created");
     let topic = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -452,7 +467,7 @@ async fn topic_subscription_get_hides_denied_and_absent_topics_equally() {
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),

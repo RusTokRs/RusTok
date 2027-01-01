@@ -308,6 +308,8 @@ async fn seed_category_without_translation(
                 moderated: false,
                 topic_count: 0,
                 reply_count: 0,
+                created_at: chrono::Utc::now().into(),
+                updated_at: chrono::Utc::now().into(),
             }],
         )
         .await?;

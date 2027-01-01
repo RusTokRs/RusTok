@@ -67,6 +67,7 @@ async fn setup() -> (DatabaseConnection, TransactionalEventBus, Uuid) {
 #[tokio::test]
 async fn user_stats_track_topic_reply_and_solution_lifecycle() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
@@ -81,7 +82,7 @@ async fn user_stats_track_topic_reply_and_solution_lifecycle() {
 
     let category = category_service
         .create(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            storage,
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -100,7 +101,7 @@ async fn user_stats_track_topic_reply_and_solution_lifecycle() {
 
     let topic = topic_service
         .create(
-            tenant_id,
+            storage,
             topic_author.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -130,7 +131,7 @@ async fn user_stats_track_topic_reply_and_solution_lifecycle() {
 
     let reply = reply_service
         .create(
-            tenant_id,
+            storage,
             reply_author.clone(),
             topic.id,
             CreateReplyInput {
@@ -170,7 +171,7 @@ async fn user_stats_track_topic_reply_and_solution_lifecycle() {
     assert_eq!(reply_author_after_solution.solution_count, 1);
 
     topic_service
-        .delete(tenant_id, topic.id, admin.clone())
+        .delete(storage, topic.id, admin.clone())
         .await
         .expect("topic should be deleted");
 

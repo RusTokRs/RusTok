@@ -505,7 +505,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
     let topics = TopicService::new(db.clone(), bus);
     let topic_one = topics
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             customer_security(),
             topic_input(
                 category.id,
@@ -516,7 +516,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
         .await?;
     let topic_two = topics
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             customer_security(),
             topic_input(
                 category.id,

@@ -539,7 +539,7 @@ async fn forum_06_locked_topic_rejects_reply_creation() -> TestResult<()> {
             .with_settings_providers(posting_cooldown::zero_cooldown_providers());
         let result = service
             .create(
-                seed.tenant_id,
+                rustok_api::StorageScope::try_from(seed.tenant_id).expect("fixture storage"),
                 customer_security(),
                 seed.topic_id,
                 reply_input("locked reply"),
@@ -567,7 +567,7 @@ async fn forum_06_pending_reply_does_not_change_public_counters() -> TestResult<
             .with_settings_providers(posting_cooldown::zero_cooldown_providers());
         let reply = service
             .create(
-                seed.tenant_id,
+                rustok_api::StorageScope::try_from(seed.tenant_id).expect("fixture storage"),
                 customer_security(),
                 seed.topic_id,
                 reply_input("pending reply"),
@@ -621,7 +621,7 @@ async fn forum_06_pending_reply_does_not_emit_public_replied_event() -> TestResu
             .with_settings_providers(posting_cooldown::zero_cooldown_providers());
         service
             .create(
-                seed.tenant_id,
+                rustok_api::StorageScope::try_from(seed.tenant_id).expect("fixture storage"),
                 customer_security(),
                 seed.topic_id,
                 reply_input("pending event"),
@@ -808,7 +808,7 @@ async fn create_concurrent_replies(
             barrier.wait().await;
             service
                 .create(
-                    seed.tenant_id,
+                    rustok_api::StorageScope::try_from(seed.tenant_id).expect("fixture storage"),
                     customer_security(),
                     seed.topic_id,
                     reply_input(&format!("concurrent reply {index}")),

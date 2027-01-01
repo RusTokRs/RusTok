@@ -11,6 +11,14 @@ replay test](testing.md#first-test). It uses the owner router and a local fixtur
 - [Published ports](../ports/README.md) — read an article from another component or prepare and save an editorial draft.
 - [REST and GraphQL](publishing.md#calling-the-api) — find the schemas and use the correct entry point.
 
+## Public SEO language context
+
+Public post SEO by ID/slug consumes the host-provided exact Channel language
+admission. The owner post response selects only existing translations in
+the configured chain, filters alternate locale inventory and rechecks the
+exact active Channel identity and published version. Independent editorial
+translations are unchanged.
+
 ## Features and clients
 
 - [Publishing](publishing.md) — localized edits, preview credentials, scheduling, channel visibility and historical routes.

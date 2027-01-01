@@ -123,7 +123,7 @@ async fn create_fixture(
     let source_topic_id = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -142,7 +142,7 @@ async fn create_fixture(
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let external_parent_id = replies
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             source_topic_id,
             CreateReplyInput {
@@ -155,7 +155,7 @@ async fn create_fixture(
         .id;
     let branch_root_id = replies
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             source_topic_id,
             CreateReplyInput {
@@ -168,7 +168,7 @@ async fn create_fixture(
         .id;
     let branch_child_id = replies
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             source_topic_id,
             CreateReplyInput {

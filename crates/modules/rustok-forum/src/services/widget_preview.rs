@@ -220,7 +220,7 @@ impl ForumWidgetPreviewService {
             .with_taxonomy_port(self.taxonomy_port.clone())
             .with_settings_providers(self.settings.clone())
             .list_widget_preview_owner_visible(
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security,
                 audience.clone(),
                 &visibility,
@@ -267,7 +267,7 @@ impl ForumWidgetPreviewService {
         let topic = self
             .topic_audience_read_service()
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security.clone(),
                 context.clone(),
                 topic_id,
@@ -280,7 +280,7 @@ impl ForumWidgetPreviewService {
             let page = self
                 .reply_audience_read_service()
                 .list_authenticated_storefront_visible_with_audience_context(
-                    tenant_id,
+                    crate::services::storage_scope(tenant_id)?,
                     security,
                     context,
                     topic_id,
@@ -327,7 +327,7 @@ impl ForumWidgetPreviewService {
         let page = self
             .reply_audience_read_service()
             .list_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 security,
                 audience.clone(),
                 topic_id,

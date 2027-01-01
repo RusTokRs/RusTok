@@ -365,7 +365,12 @@ async fn composed_audience_reader_uses_provider_metadata_and_propagates_hierarch
         .with_settings_providers(settings.clone())
         .with_taxonomy_port(Arc::new(port.clone()));
     let category = service
-        .get_public_storefront_visible_with_locale_fallback(port.tenant, port.category, "en", None)
+        .get_public_storefront_visible_with_locale_fallback(
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+            port.category,
+            "en",
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(category.name, "Provider category");
@@ -376,10 +381,49 @@ async fn composed_audience_reader_uses_provider_metadata_and_propagates_hierarch
         .with_settings_providers(settings)
         .with_taxonomy_port(Arc::new(port.clone()));
     let error = service
-        .get_public_storefront_visible_with_locale_fallback(port.tenant, port.category, "en", None)
+        .get_public_storefront_visible_with_locale_fallback(
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+            port.category,
+            "en",
+            None,
+        )
         .await
         .unwrap_err();
     assert!(matches!(error, ForumError::CapabilityFailure { .. }));
+}
+
+#[tokio::test]
+async fn category_audience_reader_rejects_foreign_viewer_before_selected_provider() {
+    let port = TestTaxonomy::new();
+    let (db, _) = fixture(&port, true).await;
+    let reader =
+        ForumCategoryAudienceReadService::new(db).with_taxonomy_port(Arc::new(port.clone()));
+    let storage = StorageScope::try_from(port.tenant).expect("fixture storage");
+    let user = Uuid::new_v4();
+    let security = rustok_core::SecurityContext::from_permission_snapshot(
+        Some(user),
+        &[Permission::FORUM_CATEGORIES_READ],
+    );
+    let context = rustok_api::PortContext::new(
+        Uuid::new_v4().to_string(),
+        rustok_api::PortActor::user(user.to_string()),
+        "en",
+        "foreign-category-audience",
+    );
+    let error = reader
+        .get_authenticated_owner_visible_with_audience_context(
+            storage,
+            security,
+            context,
+            port.category,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, ForumError::Validation(message) if message.contains("does not match the request"))
+    );
+    assert!(port.calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

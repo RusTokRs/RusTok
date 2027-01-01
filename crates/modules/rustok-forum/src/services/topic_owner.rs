@@ -1,12 +1,15 @@
 use chrono::Utc;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, Statement, TransactionTrait,
+    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, Statement,
 };
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::{Action, PortContext, Resource, StorageScope, bound_table::begin_storage_write};
+use rustok_api::{
+    Action, PortContext, Resource, StorageScope,
+    bound_table::{PARTITION, begin_storage_write},
+};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
@@ -115,20 +118,20 @@ impl TopicService {
 
     pub async fn get_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<TopicResponse> {
         self.inner
-            .get_with_locale_fallback(tenant_id, security, topic_id, locale, fallback_locale)
+            .get_with_locale_fallback(storage, security, topic_id, locale, fallback_locale)
             .await
     }
 
     pub(crate) async fn list_with_locale_fallback_and_hidden_categories(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
@@ -136,7 +139,7 @@ impl TopicService {
     ) -> ForumResult<TopicPage<TopicListItem>> {
         self.inner
             .list_with_locale_fallback_and_hidden_categories(
-                tenant_id,
+                storage,
                 security,
                 filter,
                 fallback_locale,
@@ -147,7 +150,7 @@ impl TopicService {
 
     pub(crate) async fn list_widget_preview_owner_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         visibility: &super::topic_audience_visibility::ForumTopicAudienceVisibilityService,
@@ -156,7 +159,7 @@ impl TopicService {
     ) -> ForumResult<(Vec<TopicListItem>, u64)> {
         self.inner
             .list_widget_preview_owner_visible(
-                tenant_id,
+                storage,
                 security,
                 context,
                 visibility,
@@ -168,7 +171,7 @@ impl TopicService {
 
     pub(crate) async fn list_storefront_visible_with_locale_fallback_and_hidden_categories(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
@@ -177,7 +180,7 @@ impl TopicService {
     ) -> ForumResult<TopicPage<TopicListItem>> {
         self.inner
             .list_storefront_visible_with_locale_fallback_and_hidden_categories(
-                tenant_id,
+                storage,
                 security,
                 filter,
                 fallback_locale,
@@ -250,56 +253,54 @@ impl TopicService {
     #[instrument(skip(self, security))]
     pub async fn delete(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation("tenant_id must not be nil".into()));
-        }
         if topic_id.is_nil() {
             return Err(ForumError::Validation("topic_id must not be nil".into()));
         }
-        let existing = self.inner.find_topic(tenant_id, topic_id).await?;
+        let existing = self.inner.find_topic(storage, topic_id).await?;
         enforce_owned_scope(
             &security,
             Resource::ForumTopics,
             Action::Delete,
             existing.author_id,
         )?;
-        let settings = self.settings.module_settings(tenant_id).await?;
+        let settings = self.settings.module_settings(storage.for_adapter()).await?;
         enforce_author_deletion_policy(
             &security,
             Resource::ForumTopics,
             settings.allow_user_content_deletion,
         )?;
 
-        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
-        lock_topic_delete_tenant_in_tx(&txn, tenant_id).await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        ForumTopicRouteTombstoneVisibilityService::lock_category_scope_in_tx(&txn, tenant_id)
-            .await?;
-        claim_topic_delete_in_tx(&txn, tenant_id, topic_id).await?;
+        let txn = begin_storage_write(&self.db).await?;
+        lock_topic_delete_scope_in_tx(&txn, storage).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        claim_topic_delete_in_tx(&txn, storage, topic_id).await?;
         ForumTopicRouteTombstoneVisibilityService::lock_topic_audience_scope_in_tx(
-            &txn, tenant_id, topic_id,
+            &txn, storage, topic_id,
         )
         .await?;
-        let topic = topic::TopicService::find_topic_in_tx(&txn, tenant_id, topic_id).await?;
+        let topic = topic::TopicService::find_topic_in_tx(&txn, storage, topic_id).await?;
         enforce_owned_scope(
             &security,
             Resource::ForumTopics,
             Action::Delete,
             topic.author_id,
         )?;
-        let settings = self.settings.module_settings_in_tx(&txn, tenant_id).await?;
+        let settings = self
+            .settings
+            .module_settings_in_tx(&txn, storage.for_adapter())
+            .await?;
         let delete_reason = enforce_author_deletion_policy(
             &security,
             Resource::ForumTopics,
             settings.allow_user_content_deletion,
         )?;
 
-        let public_reply_count = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        let public_reply_count = storage
+            .rows::<forum_reply::Entity>()
             .filter(forum_reply::Column::TopicId.eq(topic_id))
             .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
             .count(&txn)
@@ -308,14 +309,15 @@ impl TopicService {
             ForumError::Validation("Forum reply count exceeds supported range".to_string())
         })?;
 
-        let solution = crate::services::storage_scope(tenant_id)?
+        let solution = storage
             .rows::<forum_solution::Entity>()
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .one(&txn)
             .await?;
         let solution_author_id = match &solution {
-            Some(solution) => forum_reply::Entity::find_by_id(solution.reply_id)
-                .filter(forum_reply::Column::TenantId.eq(tenant_id))
+            Some(solution) => storage
+                .rows::<forum_reply::Entity>()
+                .filter(forum_reply::Column::Id.eq(solution.reply_id))
                 .filter(forum_reply::Column::TopicId.eq(topic_id))
                 .one(&txn)
                 .await?
@@ -325,40 +327,39 @@ impl TopicService {
 
         record_topic_delete_snapshot_in_tx(
             &txn,
-            tenant_id,
+            storage,
             &topic,
             solution.as_ref(),
+            solution_author_id,
             delete_reason,
         )
         .await?;
         ForumTopicRouteTombstoneVisibilityService::record_locked_delete_snapshot_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            tenant_id,
+            storage,
             &topic,
         )
         .await?;
         ForumTopicRouteService::record_delete_tombstones_in_tx(
             &txn,
-            super::storage_scope(tenant_id)?,
+            storage,
             topic_id,
             FORUM_TOPIC_DELETED_ROUTE_REASON,
         )
         .await?;
 
         forum_solution::Entity::delete_many()
-            .filter(
-                crate::services::storage_scope(tenant_id)?.predicate::<forum_solution::Entity>(),
-            )
+            .filter(storage.predicate::<forum_solution::Entity>())
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .exec(&txn)
             .await?;
 
-        mark_topic_thread_deleted_in_tx(&txn, tenant_id, topic_id).await?;
+        mark_topic_thread_deleted_in_tx(&txn, storage, topic_id).await?;
 
         UserStatsService::reconcile_topic_thread_user_stats_in_tx(
             &txn,
-            tenant_id,
+            storage.for_adapter(),
             topic_id,
             topic.author_id,
             solution_author_id,
@@ -372,7 +373,7 @@ impl TopicService {
         if topic.status != TopicStatus::Archived {
             CategoryService::adjust_counters_in_tx(
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 topic.category_id,
                 -1,
                 -public_reply_count,
@@ -381,7 +382,7 @@ impl TopicService {
             self.event_bus
                 .publish_in_tx(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     security.user_id,
                     DomainEvent::ForumTopicStatusChanged {
                         topic_id,
@@ -395,7 +396,7 @@ impl TopicService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
             topic_id,
         )
@@ -403,7 +404,7 @@ impl TopicService {
         publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
             topic.category_id,
         )
@@ -421,25 +422,20 @@ impl TopicService {
     #[instrument(skip(self, security))]
     pub async fn restore(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation("tenant_id must not be nil".into()));
-        }
         if topic_id.is_nil() {
             return Err(ForumError::Validation("topic_id must not be nil".into()));
         }
         enforce_scope(&security, Resource::ForumTopics, Action::Manage)?;
 
-        let txn = self.db.begin().await?;
-        lock_topic_delete_tenant_in_tx(&txn, tenant_id).await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        ForumTopicRouteTombstoneVisibilityService::lock_category_scope_in_tx(&txn, tenant_id)
-            .await?;
+        let txn = begin_storage_write(&self.db).await?;
+        lock_topic_delete_scope_in_tx(&txn, storage).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         ForumTopicRouteTombstoneVisibilityService::lock_topic_audience_scope_in_tx(
-            &txn, tenant_id, topic_id,
+            &txn, storage, topic_id,
         )
         .await?;
 
@@ -447,10 +443,10 @@ impl TopicService {
         // read the soft-deleted (archived + deleted_at set) row, so it uses the
         // variant that does not filter the tombstone.
         let topic =
-            topic::TopicService::find_topic_in_tx_including_deleted(&txn, tenant_id, topic_id)
+            topic::TopicService::find_topic_in_tx_including_deleted(&txn, storage, topic_id)
                 .await?;
-        if forum_topic_merge_operation::Entity::find()
-            .filter(forum_topic_merge_operation::Column::TenantId.eq(tenant_id))
+        if storage
+            .rows::<forum_topic_merge_operation::Entity>()
             .filter(forum_topic_merge_operation::Column::SourceTopicId.eq(topic_id))
             .one(&txn)
             .await?
@@ -461,23 +457,24 @@ impl TopicService {
         ensure_category_restore_target_is_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             topic.category_id,
         )
         .await?;
-        if topic::TopicService::is_topic_deleted(&txn, tenant_id, topic_id).await? != Some(true) {
+        if topic::TopicService::is_topic_deleted(&txn, storage, topic_id).await? != Some(true) {
             return Err(ForumError::TopicRestoreUnavailable(topic_id));
         }
 
-        let snapshot = load_topic_delete_snapshot_in_tx(&txn, tenant_id, topic_id)
+        let snapshot = load_topic_delete_snapshot_in_tx(&txn, storage, topic_id)
             .await?
             .ok_or(ForumError::TopicRestoreUnavailable(topic_id))?;
         let reply_snapshots =
-            load_topic_reply_delete_snapshots_in_tx(&txn, tenant_id, topic_id).await?;
+            load_topic_reply_delete_snapshots_in_tx(&txn, storage, topic_id).await?;
 
         for reply_snapshot in &reply_snapshots {
-            let reply = forum_reply::Entity::find_by_id(reply_snapshot.reply_id)
-                .filter(forum_reply::Column::TenantId.eq(tenant_id))
+            let reply = storage
+                .rows::<forum_reply::Entity>()
+                .filter(forum_reply::Column::Id.eq(reply_snapshot.reply_id))
                 .filter(forum_reply::Column::TopicId.eq(topic_id))
                 .one(&txn)
                 .await?
@@ -512,18 +509,14 @@ impl TopicService {
             return Err(ForumError::TopicRestoreUnavailable(topic_id));
         }
 
-        unarchive_topic_for_restore_in_tx(&txn, tenant_id, topic_id, &snapshot).await?;
+        unarchive_topic_for_restore_in_tx(&txn, storage, topic_id, &snapshot).await?;
         // The parent restoration write acquires its row before the solution
         // scope, which must precede child writes and historical solution replay.
-        super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
-            &txn,
-            crate::services::storage_scope(tenant_id)?,
-            &[topic_id],
-        )
-        .await?;
+        super::topic_solution_lock::lock_topic_solution_scopes_in_tx(&txn, storage, &[topic_id])
+            .await?;
 
         for reply_snapshot in &reply_snapshots {
-            restore_reply_from_delete_snapshot_in_tx(&txn, tenant_id, topic_id, reply_snapshot)
+            restore_reply_from_delete_snapshot_in_tx(&txn, storage, topic_id, reply_snapshot)
                 .await?;
 
             if snapshot.previous_status != TopicStatus::Archived
@@ -531,7 +524,7 @@ impl TopicService {
             {
                 UserStatsService::adjust_reply_count_in_tx(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     reply_snapshot.author_id,
                     1,
                 )
@@ -547,7 +540,7 @@ impl TopicService {
                 .parse::<chrono::DateTime<chrono::FixedOffset>>()
                 .map_err(|_| ForumError::TopicRestoreUnavailable(topic_id))?;
 
-            crate::services::storage_scope(tenant_id)?
+            storage
                 .insert_on::<forum_solution::Entity>(
                     &txn,
                     [forum_solution::Model {
@@ -562,7 +555,7 @@ impl TopicService {
             if snapshot.previous_status != TopicStatus::Archived {
                 UserStatsService::adjust_solution_count_in_tx(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     snapshot.solution_author_id,
                     1,
                 )
@@ -570,24 +563,30 @@ impl TopicService {
             }
         }
 
-        let public_reply_count = count_approved_replies_in_tx(&txn, tenant_id, topic_id).await?;
+        let public_reply_count = count_approved_replies_in_tx(&txn, storage, topic_id).await?;
         if public_reply_count > i32::MAX as i64 {
             return Err(ForumError::Validation(
                 "Forum reply count exceeds supported range".to_string(),
             ));
         }
 
-        finalize_topic_restore_in_tx(&txn, tenant_id, topic_id, public_reply_count as i32).await?;
+        finalize_topic_restore_in_tx(&txn, storage, topic_id, public_reply_count as i32).await?;
 
         // Counter invariant: only a topic restored to a non-`Archived` status
         // re-enters the public aggregates. Restoring a topic that had been
         // archived before its delete must not duplicate the contribution that
         // the archive transition already released.
         if snapshot.previous_status != TopicStatus::Archived {
-            UserStatsService::adjust_topic_count_in_tx(&txn, tenant_id, topic.author_id, 1).await?;
+            UserStatsService::adjust_topic_count_in_tx(
+                &txn,
+                storage.for_adapter(),
+                topic.author_id,
+                1,
+            )
+            .await?;
             CategoryService::adjust_counters_in_tx(
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 topic.category_id,
                 1,
                 public_reply_count as i32,
@@ -599,7 +598,7 @@ impl TopicService {
             self.event_bus
                 .publish_in_tx(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     security.user_id,
                     DomainEvent::ForumTopicStatusChanged {
                         topic_id,
@@ -614,7 +613,7 @@ impl TopicService {
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
             topic_id,
         )
@@ -622,13 +621,13 @@ impl TopicService {
         publish_forum_category_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
             topic.category_id,
         )
         .await?;
 
-        clear_topic_delete_snapshots_in_tx(&txn, tenant_id, topic_id).await?;
+        clear_topic_delete_snapshots_in_tx(&txn, storage, topic_id).await?;
 
         txn.commit().await?;
         Ok(())
@@ -636,10 +635,10 @@ impl TopicService {
 
     pub(crate) async fn find_topic_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<crate::entities::forum_topic::Model> {
-        topic::TopicService::find_topic_in_tx(txn, tenant_id, topic_id).await
+        topic::TopicService::find_topic_in_tx(txn, storage, topic_id).await
     }
 
     pub(crate) async fn find_topic_for_update_in_tx(
@@ -652,41 +651,41 @@ impl TopicService {
 
     pub(crate) async fn adjust_reply_count_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         delta: i32,
     ) -> ForumResult<crate::entities::forum_topic::Model> {
-        topic::TopicService::adjust_reply_count_in_tx(txn, tenant_id, topic_id, delta).await
+        topic::TopicService::adjust_reply_count_in_tx(txn, storage, topic_id, delta).await
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn set_pinned_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         is_pinned: bool,
     ) -> ForumResult<()> {
-        topic::TopicService::set_pinned_in_tx(txn, tenant_id, topic_id, is_pinned).await
+        topic::TopicService::set_pinned_in_tx(txn, storage, topic_id, is_pinned).await
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn set_locked_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         is_locked: bool,
     ) -> ForumResult<()> {
-        topic::TopicService::set_locked_in_tx(txn, tenant_id, topic_id, is_locked).await
+        topic::TopicService::set_locked_in_tx(txn, storage, topic_id, is_locked).await
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn set_status_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         status: TopicStatus,
     ) -> ForumResult<()> {
-        topic::TopicService::set_status_in_tx(txn, tenant_id, topic_id, status).await
+        topic::TopicService::set_status_in_tx(txn, storage, topic_id, status).await
     }
 }
 
@@ -709,35 +708,28 @@ struct ReplyDeleteSnapshot {
 
 async fn record_topic_delete_snapshot_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic: &forum_topic::Model,
     solution: Option<&forum_solution::Model>,
+    solution_author_id: Option<Uuid>,
     reason: DeleteSnapshotReason,
 ) -> ForumResult<()> {
-    let solution_author_id = match solution {
-        Some(solution) => forum_reply::Entity::find_by_id(solution.reply_id)
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
-            .filter(forum_reply::Column::TopicId.eq(topic.id))
-            .one(txn)
-            .await?
-            .and_then(|reply| reply.author_id),
-        None => None,
-    };
-
     let solution_marked_at = solution.map(|solution| solution.marked_at.to_rfc3339());
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             INSERT INTO forum_topic_delete_snapshots (
-                tenant_id, topic_id, previous_status, previous_is_locked,
+                {PARTITION}, topic_id, previous_status, previous_is_locked,
                 solution_reply_id, solution_author_id,
                 solution_marked_by_user_id, solution_marked_at, reason, created_at
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP)
-            "#,
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic.id.into(),
                 topic.status.to_string().into(),
                 topic.is_locked.into(),
@@ -750,16 +742,18 @@ async fn record_topic_delete_snapshot_in_tx(
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             INSERT INTO forum_topic_delete_snapshots (
-                tenant_id, topic_id, previous_status, previous_is_locked,
+                {PARTITION}, topic_id, previous_status, previous_is_locked,
                 solution_reply_id, solution_author_id,
                 solution_marked_by_user_id, solution_marked_at, reason, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            "#,
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic.id.into(),
                 topic.status.to_string().into(),
                 topic.is_locked.into(),
@@ -781,33 +775,45 @@ async fn record_topic_delete_snapshot_in_tx(
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             INSERT INTO forum_topic_reply_delete_snapshots (
-                tenant_id, topic_id, reply_id, author_id, previous_status, reason
+                {PARTITION}, topic_id, reply_id, author_id, previous_status, reason
             )
-            SELECT tenant_id, topic_id, id, author_id, status, $3
+            SELECT {PARTITION}, topic_id, id, author_id, status, $3
             FROM forum_replies
-            WHERE tenant_id = $1
+            WHERE {PARTITION} = $1
               AND topic_id = $2
               AND deleted_at IS NULL
               AND status <> 'deleted'
-            "#,
-            vec![tenant_id.into(), topic.id.into(), reason.as_str().into()],
+            "#
+            ),
+            vec![
+                storage.for_adapter().into(),
+                topic.id.into(),
+                reason.as_str().into(),
+            ],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             INSERT INTO forum_topic_reply_delete_snapshots (
-                tenant_id, topic_id, reply_id, author_id, previous_status, reason
+                {PARTITION}, topic_id, reply_id, author_id, previous_status, reason
             )
-            SELECT tenant_id, topic_id, id, author_id, status, ?
+            SELECT {PARTITION}, topic_id, id, author_id, status, ?
             FROM forum_replies
-            WHERE tenant_id = ?
+            WHERE {PARTITION} = ?
               AND topic_id = ?
               AND deleted_at IS NULL
               AND status <> 'deleted'
-            "#,
-            vec![reason.as_str().into(), tenant_id.into(), topic.id.into()],
+            "#
+            ),
+            vec![
+                reason.as_str().into(),
+                storage.for_adapter().into(),
+                topic.id.into(),
+            ],
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -821,31 +827,35 @@ async fn record_topic_delete_snapshot_in_tx(
 
 async fn load_topic_delete_snapshot_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<Option<TopicDeleteSnapshot>> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT previous_status, previous_is_locked,
                    solution_reply_id, solution_author_id,
                    solution_marked_by_user_id, solution_marked_at
             FROM forum_topic_delete_snapshots
-            WHERE tenant_id = $1 AND topic_id = $2
-            "#,
-            vec![tenant_id.into(), topic_id.into()],
+            WHERE {PARTITION} = $1 AND topic_id = $2
+            "#
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             SELECT previous_status, previous_is_locked,
                    solution_reply_id, solution_author_id,
                    solution_marked_by_user_id, solution_marked_at
             FROM forum_topic_delete_snapshots
-            WHERE tenant_id = ? AND topic_id = ?
-            "#,
-            vec![tenant_id.into(), topic_id.into()],
+            WHERE {PARTITION} = ? AND topic_id = ?
+            "#
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -872,29 +882,33 @@ async fn load_topic_delete_snapshot_in_tx(
 
 async fn load_topic_reply_delete_snapshots_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<Vec<ReplyDeleteSnapshot>> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT reply_id, author_id, previous_status
             FROM forum_topic_reply_delete_snapshots
-            WHERE tenant_id = $1 AND topic_id = $2
+            WHERE {PARTITION} = $1 AND topic_id = $2
             ORDER BY reply_id
-            "#,
-            vec![tenant_id.into(), topic_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             SELECT reply_id, author_id, previous_status
             FROM forum_topic_reply_delete_snapshots
-            WHERE tenant_id = ? AND topic_id = ?
+            WHERE {PARTITION} = ? AND topic_id = ?
             ORDER BY reply_id
-            "#,
-            vec![tenant_id.into(), topic_id.into()],
+            "#
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -921,20 +935,22 @@ async fn load_topic_reply_delete_snapshots_in_tx(
 
 async fn restore_reply_from_delete_snapshot_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     snapshot: &ReplyDeleteSnapshot,
 ) -> ForumResult<()> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             UPDATE forum_replies
             SET status = $3, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
-            WHERE tenant_id = $1 AND topic_id = $2 AND id = $4 AND deleted_at IS NOT NULL
-            "#,
+            WHERE {PARTITION} = $1 AND topic_id = $2 AND id = $4 AND deleted_at IS NOT NULL
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
                 snapshot.previous_status.to_string().into(),
                 snapshot.reply_id.into(),
@@ -942,14 +958,16 @@ async fn restore_reply_from_delete_snapshot_in_tx(
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             UPDATE forum_replies
             SET status = ?, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
-            WHERE tenant_id = ? AND topic_id = ? AND id = ? AND deleted_at IS NOT NULL
-            "#,
+            WHERE {PARTITION} = ? AND topic_id = ? AND id = ? AND deleted_at IS NOT NULL
+            "#
+            ),
             vec![
                 snapshot.previous_status.to_string().into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
                 snapshot.reply_id.into(),
             ],
@@ -969,19 +987,23 @@ async fn restore_reply_from_delete_snapshot_in_tx(
 
 async fn count_approved_replies_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<i64> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "SELECT COUNT(*) AS reply_count FROM forum_replies WHERE tenant_id = $1 AND topic_id = $2 AND status = 'approved' AND deleted_at IS NULL",
-            vec![tenant_id.into(), topic_id.into()],
+            format!(
+                "SELECT COUNT(*) AS reply_count FROM forum_replies WHERE {PARTITION} = $1 AND topic_id = $2 AND status = 'approved' AND deleted_at IS NULL"
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "SELECT COUNT(*) AS reply_count FROM forum_replies WHERE tenant_id = ? AND topic_id = ? AND status = 'approved' AND deleted_at IS NULL",
-            vec![tenant_id.into(), topic_id.into()],
+            format!(
+                "SELECT COUNT(*) AS reply_count FROM forum_replies WHERE {PARTITION} = ? AND topic_id = ? AND status = 'approved' AND deleted_at IS NULL"
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -998,20 +1020,22 @@ async fn count_approved_replies_in_tx(
 
 async fn unarchive_topic_for_restore_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     snapshot: &TopicDeleteSnapshot,
 ) -> ForumResult<()> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             UPDATE forum_topics
             SET status = $3, is_locked = $4, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
-            WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NOT NULL
-            "#,
+            WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NOT NULL
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
                 snapshot.previous_status.to_string().into(),
                 snapshot.previous_is_locked.into(),
@@ -1019,15 +1043,17 @@ async fn unarchive_topic_for_restore_in_tx(
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             UPDATE forum_topics
             SET status = ?, is_locked = ?, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
-            WHERE tenant_id = ? AND id = ? AND deleted_at IS NOT NULL
-            "#,
+            WHERE {PARTITION} = ? AND id = ? AND deleted_at IS NOT NULL
+            "#
+            ),
             vec![
                 snapshot.previous_status.to_string().into(),
                 snapshot.previous_is_locked.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
             ],
         ),
@@ -1046,50 +1072,58 @@ async fn unarchive_topic_for_restore_in_tx(
 
 async fn finalize_topic_restore_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     reply_count: i32,
 ) -> ForumResult<()> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             UPDATE forum_topics
             SET reply_count = $3,
                 last_reply_at = (
                     SELECT MAX(created_at)
                     FROM forum_replies
-                    WHERE tenant_id = $1
+                    WHERE {PARTITION} = $1
                       AND topic_id = $2
                       AND status = 'approved'
                       AND deleted_at IS NULL
                 ),
                 updated_at = CURRENT_TIMESTAMP
-            WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL
-            "#,
-            vec![tenant_id.into(), topic_id.into(), reply_count.into()],
+            WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL
+            "#
+            ),
+            vec![
+                storage.for_adapter().into(),
+                topic_id.into(),
+                reply_count.into(),
+            ],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             UPDATE forum_topics
             SET reply_count = ?,
                 last_reply_at = (
                     SELECT MAX(created_at)
                     FROM forum_replies
-                    WHERE tenant_id = ?
+                    WHERE {PARTITION} = ?
                       AND topic_id = ?
                       AND status = 'approved'
                       AND deleted_at IS NULL
                 ),
                 updated_at = CURRENT_TIMESTAMP
-            WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL
-            "#,
+            WHERE {PARTITION} = ? AND id = ? AND deleted_at IS NULL
+            "#
+            ),
             vec![
                 reply_count.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
             ],
         ),
@@ -1108,32 +1142,40 @@ async fn finalize_topic_restore_in_tx(
 
 async fn clear_topic_delete_snapshots_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<()> {
     let statements = match txn.get_database_backend() {
         DatabaseBackend::Postgres => vec![
             Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "DELETE FROM forum_topic_reply_delete_snapshots WHERE tenant_id = $1 AND topic_id = $2",
-                vec![tenant_id.into(), topic_id.into()],
+                format!(
+                    "DELETE FROM forum_topic_reply_delete_snapshots WHERE {PARTITION} = $1 AND topic_id = $2"
+                ),
+                vec![storage.for_adapter().into(), topic_id.into()],
             ),
             Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "DELETE FROM forum_topic_delete_snapshots WHERE tenant_id = $1 AND topic_id = $2",
-                vec![tenant_id.into(), topic_id.into()],
+                format!(
+                    "DELETE FROM forum_topic_delete_snapshots WHERE {PARTITION} = $1 AND topic_id = $2"
+                ),
+                vec![storage.for_adapter().into(), topic_id.into()],
             ),
         ],
         DatabaseBackend::Sqlite => vec![
             Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                "DELETE FROM forum_topic_reply_delete_snapshots WHERE tenant_id = ? AND topic_id = ?",
-                vec![tenant_id.into(), topic_id.into()],
+                format!(
+                    "DELETE FROM forum_topic_reply_delete_snapshots WHERE {PARTITION} = ? AND topic_id = ?"
+                ),
+                vec![storage.for_adapter().into(), topic_id.into()],
             ),
             Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                "DELETE FROM forum_topic_delete_snapshots WHERE tenant_id = ? AND topic_id = ?",
-                vec![tenant_id.into(), topic_id.into()],
+                format!(
+                    "DELETE FROM forum_topic_delete_snapshots WHERE {PARTITION} = ? AND topic_id = ?"
+                ),
+                vec![storage.for_adapter().into(), topic_id.into()],
             ),
         ],
         backend => {
@@ -1149,23 +1191,19 @@ async fn clear_topic_delete_snapshots_in_tx(
     Ok(())
 }
 
-async fn lock_topic_delete_tenant_in_tx(
+async fn lock_topic_delete_scope_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
 ) -> ForumResult<()> {
     match txn.get_database_backend() {
         DatabaseBackend::Postgres => {
-            for (scope, seed) in [
-                (format!("forum-topic-delete:{tenant_id}"), 23_i32),
-                (tenant_id.to_string(), 0_i32),
-            ] {
-                txn.execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))",
-                    vec![scope.into(), seed.into()],
-                ))
-                .await?;
-            }
+            let key = format!("forum-topic-delete:{}", storage.for_adapter());
+            txn.execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 23))",
+                [key.into()],
+            ))
+            .await?;
             Ok(())
         }
         DatabaseBackend::Sqlite => Ok(()),
@@ -1177,23 +1215,27 @@ async fn lock_topic_delete_tenant_in_tx(
 
 async fn claim_topic_delete_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<()> {
     let stmt = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "UPDATE forum_topics \
+            format!(
+                "UPDATE forum_topics \
              SET updated_at = updated_at \
-             WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
-            vec![tenant_id.into(), topic_id.into()],
+             WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL"
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         _ => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "UPDATE forum_topics \
+            format!(
+                "UPDATE forum_topics \
              SET updated_at = updated_at \
-             WHERE tenant_id = ?1 AND id = ?2 AND deleted_at IS NULL",
-            vec![tenant_id.into(), topic_id.into()],
+             WHERE {PARTITION} = ?1 AND id = ?2 AND deleted_at IS NULL"
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
     };
     let result = txn.execute_raw(stmt).await?;
@@ -1205,23 +1247,27 @@ async fn claim_topic_delete_in_tx(
 
 async fn mark_topic_thread_deleted_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<()> {
     let update_replies_stmt = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "UPDATE forum_replies \
+            format!(
+                "UPDATE forum_replies \
              SET status = 'deleted', deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP \
-             WHERE tenant_id = $1 AND topic_id = $2 AND deleted_at IS NULL",
-            vec![tenant_id.into(), topic_id.into()],
+             WHERE {PARTITION} = $1 AND topic_id = $2 AND deleted_at IS NULL"
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         _ => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "UPDATE forum_replies \
+            format!(
+                "UPDATE forum_replies \
              SET status = 'deleted', deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP \
-             WHERE tenant_id = ?1 AND topic_id = ?2 AND deleted_at IS NULL",
-            vec![tenant_id.into(), topic_id.into()],
+             WHERE {PARTITION} = ?1 AND topic_id = ?2 AND deleted_at IS NULL"
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
     };
     txn.execute_raw(update_replies_stmt).await?;
@@ -1229,19 +1275,23 @@ async fn mark_topic_thread_deleted_in_tx(
     let update_topics_stmt = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "UPDATE forum_topics \
+            format!(
+                "UPDATE forum_topics \
              SET status = 'archived', is_locked = TRUE, reply_count = 0, last_reply_at = NULL, \
                  deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP \
-             WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
-            vec![tenant_id.into(), topic_id.into()],
+             WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL"
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
         _ => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "UPDATE forum_topics \
+            format!(
+                "UPDATE forum_topics \
              SET status = 'archived', is_locked = TRUE, reply_count = 0, last_reply_at = NULL, \
                  deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP \
-             WHERE tenant_id = ?1 AND id = ?2 AND deleted_at IS NULL",
-            vec![tenant_id.into(), topic_id.into()],
+             WHERE {PARTITION} = ?1 AND id = ?2 AND deleted_at IS NULL"
+            ),
+            vec![storage.for_adapter().into(), topic_id.into()],
         ),
     };
     let result = txn.execute_raw(update_topics_stmt).await?;
@@ -1251,7 +1301,7 @@ async fn mark_topic_thread_deleted_in_tx(
     Ok(())
 }
 
-use super::{category_audience, category_visibility, topic_audience, topic_audience_lock};
+use super::{category_visibility, topic_audience, topic_audience_lock};
 
 #[path = "topic_route_tombstone_visibility.rs"]
 pub mod route_tombstone_visibility;
@@ -1261,13 +1311,13 @@ use crate::dto::{CreateTopicCommandInput, UpdateTopicCommandInput};
 impl TopicService {
     pub(crate) async fn available_locales_for_topics(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_ids: &[Uuid],
     ) -> ForumResult<Vec<(Uuid, Vec<String>)>> {
         enforce_scope(&security, Resource::ForumTopics, Action::Manage)?;
         self.inner
-            .available_locales_for_topics(tenant_id, security, topic_ids)
+            .available_locales_for_topics(storage, security, topic_ids)
             .await
     }
 
@@ -1277,44 +1327,38 @@ impl TopicService {
     #[instrument(skip(self, security, input))]
     pub async fn create_command(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         input: CreateTopicCommandInput,
     ) -> ForumResult<TopicResponse> {
         self.inner
-            .create_with_inline_relations(tenant_id, security, input)
+            .create_with_inline_relations(storage, security, input)
             .await
     }
 
     pub(crate) async fn create_with_audience_authorization(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: Option<PortContext>,
         input: CreateTopicCommandInput,
         create_audience: &ForumTopicCreateAudienceAuthorizationService,
     ) -> ForumResult<TopicResponse> {
         self.inner
-            .create_with_audience_authorization(
-                tenant_id,
-                security,
-                context,
-                input,
-                create_audience,
-            )
+            .create_with_audience_authorization(storage, security, context, input, create_audience)
             .await
     }
 
     #[instrument(skip(self, security, input))]
     pub async fn update_command(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         input: UpdateTopicCommandInput,
     ) -> ForumResult<TopicResponse> {
         self.inner
-            .update_with_inline_relations(tenant_id, topic_id, security, input)
+            .update_with_inline_relations(storage, topic_id, security, input)
             .await
     }
 }

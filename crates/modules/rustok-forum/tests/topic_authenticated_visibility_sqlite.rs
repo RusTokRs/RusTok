@@ -103,7 +103,7 @@ async fn create_topic(
     TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: "en".into(),
@@ -193,7 +193,11 @@ async fn inherited_authenticated_categories_filter_before_storefront_pagination(
         ForumTopicVisibilityScope::storefront_for_viewer(None, true).expect("authenticated scope");
     assert_eq!(
         visibility
-            .filter_visible_topic_ids(tenant_id, &[restricted_topic, public_topic], &public_scope,)
+            .filter_visible_topic_ids(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                &[restricted_topic, public_topic],
+                &public_scope,
+            )
             .await
             .expect("public exact visibility should resolve"),
         vec![public_topic]
@@ -201,7 +205,7 @@ async fn inherited_authenticated_categories_filter_before_storefront_pagination(
     assert_eq!(
         visibility
             .filter_visible_topic_ids(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 &[restricted_topic, public_topic],
                 &authenticated_scope,
             )
@@ -214,7 +218,7 @@ async fn inherited_authenticated_categories_filter_before_storefront_pagination(
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let page = topics
         .list_storefront_visible_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             public.clone(),
             topic_filter(None),
             Some("en"),
@@ -234,7 +238,7 @@ async fn inherited_authenticated_categories_filter_before_storefront_pagination(
 
     let page = topics
         .list_storefront_visible_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             authenticated.clone(),
             topic_filter(None),
             Some("en"),
@@ -254,7 +258,7 @@ async fn inherited_authenticated_categories_filter_before_storefront_pagination(
 
     let page = topics
         .list_storefront_visible_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             public.clone(),
             topic_filter(Some(restricted_child)),
             Some("en"),
@@ -268,7 +272,7 @@ async fn inherited_authenticated_categories_filter_before_storefront_pagination(
 
     let page = topics
         .list_storefront_visible_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             authenticated.clone(),
             topic_filter(Some(restricted_child)),
             Some("en"),
@@ -283,7 +287,7 @@ async fn inherited_authenticated_categories_filter_before_storefront_pagination(
     assert!(
         topics
             .get_storefront_visible_with_locale_fallback(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 public,
                 restricted_topic,
                 "en",
@@ -297,7 +301,7 @@ async fn inherited_authenticated_categories_filter_before_storefront_pagination(
     assert!(
         topics
             .get_storefront_visible_with_locale_fallback(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 authenticated,
                 restricted_topic,
                 "en",

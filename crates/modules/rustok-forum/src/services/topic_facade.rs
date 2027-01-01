@@ -166,24 +166,24 @@ impl TopicService {
     #[instrument(skip_all)]
     pub async fn create(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         input: CreateTopicInput,
     ) -> ForumResult<TopicResponse> {
-        self.create_command_with_optional_audience_context(tenant_id, security, None, input.into())
+        self.create_command_with_optional_audience_context(storage, security, None, input.into())
             .await
     }
 
     #[instrument(skip_all)]
     pub async fn create_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         input: CreateTopicInput,
     ) -> ForumResult<TopicResponse> {
         self.create_command_with_optional_audience_context(
-            tenant_id,
+            storage,
             security,
             Some(context),
             input.into(),
@@ -194,34 +194,29 @@ impl TopicService {
     #[instrument(skip_all)]
     pub async fn create_command(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         input: CreateTopicCommandInput,
     ) -> ForumResult<TopicResponse> {
-        self.create_command_with_optional_audience_context(tenant_id, security, None, input)
+        self.create_command_with_optional_audience_context(storage, security, None, input)
             .await
     }
 
     #[instrument(skip_all)]
     pub async fn create_command_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         input: CreateTopicCommandInput,
     ) -> ForumResult<TopicResponse> {
-        self.create_command_with_optional_audience_context(
-            tenant_id,
-            security,
-            Some(context),
-            input,
-        )
-        .await
+        self.create_command_with_optional_audience_context(storage, security, Some(context), input)
+            .await
     }
 
     async fn create_command_with_optional_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: Option<PortContext>,
         input: CreateTopicCommandInput,
@@ -229,7 +224,7 @@ impl TopicService {
         let response = self
             .inner
             .create_with_audience_authorization(
-                tenant_id,
+                storage,
                 security,
                 context,
                 input,
@@ -262,7 +257,7 @@ impl TopicService {
         let visible = ForumTopicVisibilityService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
             .is_topic_category_visible_to_viewer(
-                storage.for_adapter(),
+                storage,
                 resolution.canonical_topic_id,
                 !security.is_public_read(),
             )
@@ -275,25 +270,25 @@ impl TopicService {
 
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         locale: &str,
     ) -> ForumResult<TopicResponse> {
-        self.get_with_locale_fallback(tenant_id, security, topic_id, locale, None)
+        self.get_with_locale_fallback(storage, security, topic_id, locale, None)
             .await
     }
 
     pub async fn get_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<TopicResponse> {
         self.get_with_canonical_resolution_and_locale_fallback(
-            tenant_id,
+            storage,
             security,
             topic_id,
             locale,
@@ -305,20 +300,19 @@ impl TopicService {
 
     pub async fn get_with_canonical_resolution_and_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<(ForumTopicCanonicalResolution, TopicResponse)> {
-        let storage = super::storage_scope(tenant_id)?;
         let resolution = self
             .resolve_canonical_topic_for_security(storage, &security, topic_id)
             .await?;
         let response = self
             .inner
             .get_with_locale_fallback(
-                tenant_id,
+                storage,
                 security.clone(),
                 resolution.canonical_topic_id,
                 locale,
@@ -338,7 +332,7 @@ impl TopicService {
 
     pub(crate) async fn list_widget_preview_owner_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         visibility: &super::topic_audience_visibility::ForumTopicAudienceVisibilityService,
@@ -347,7 +341,7 @@ impl TopicService {
     ) -> ForumResult<(Vec<TopicListItem>, u64)> {
         self.inner
             .list_widget_preview_owner_visible(
-                tenant_id,
+                storage,
                 security,
                 context,
                 visibility,
@@ -359,7 +353,7 @@ impl TopicService {
 
     pub async fn get_storefront_visible_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         locale: &str,
@@ -370,7 +364,7 @@ impl TopicService {
             channel_slug,
             !security.is_public_read(),
         )?;
-        let storage = super::storage_scope(tenant_id)?;
+
         let resolution = match self
             .resolve_canonical_topic_for_security(storage, &security, topic_id)
             .await
@@ -382,7 +376,7 @@ impl TopicService {
         let topic = match self
             .inner
             .get_with_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 resolution.canonical_topic_id,
                 locale,
@@ -396,7 +390,7 @@ impl TopicService {
         };
         if !ForumTopicVisibilityService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .is_topic_visible(tenant_id, resolution.canonical_topic_id, &scope)
+            .is_topic_visible(storage, resolution.canonical_topic_id, &scope)
             .await?
         {
             return Ok(None);
@@ -407,26 +401,26 @@ impl TopicService {
     #[instrument(skip_all)]
     pub async fn update(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         input: UpdateTopicInput,
     ) -> ForumResult<TopicResponse> {
-        self.update_command(tenant_id, topic_id, security, input.into())
+        self.update_command(storage, topic_id, security, input.into())
             .await
     }
 
     #[instrument(skip_all)]
     pub async fn update_command(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
         input: UpdateTopicCommandInput,
     ) -> ForumResult<TopicResponse> {
         let response = self
             .inner
-            .update_command(tenant_id, topic_id, security, input)
+            .update_command(storage, topic_id, security, input)
             .await?;
         require_localized_topic_response(response)
     }
@@ -446,35 +440,35 @@ impl TopicService {
     #[instrument(skip_all)]
     pub async fn delete(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.inner.delete(tenant_id, topic_id, security).await
+        self.inner.delete(storage, topic_id, security).await
     }
 
     pub async fn restore(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        self.inner.restore(tenant_id, topic_id, security).await
+        self.inner.restore(storage, topic_id, security).await
     }
 
     pub async fn list(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         filter: ListTopicsFilter,
     ) -> ForumResult<TopicPage<TopicListItem>> {
-        self.list_with_locale_fallback(tenant_id, security, filter, None)
+        self.list_with_locale_fallback(storage, security, filter, None)
             .await
     }
 
     pub async fn list_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
@@ -483,12 +477,12 @@ impl TopicService {
         let visibility = ForumTopicVisibilityService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone());
         let hidden_category_ids = visibility
-            .hidden_category_ids_for_viewer(tenant_id, !security.is_public_read())
+            .hidden_category_ids_for_viewer(storage, !security.is_public_read())
             .await?;
         let page = self
             .inner
             .list_with_locale_fallback_and_hidden_categories(
-                tenant_id,
+                storage,
                 security,
                 filter,
                 fallback_locale,
@@ -500,7 +494,7 @@ impl TopicService {
 
     pub async fn list_storefront_visible_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
@@ -513,12 +507,12 @@ impl TopicService {
         let visibility = ForumTopicVisibilityService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone());
         let hidden_category_ids = visibility
-            .hidden_category_ids_for_scope(tenant_id, &scope)
+            .hidden_category_ids_for_scope(storage, &scope)
             .await?;
         let page = self
             .inner
             .list_storefront_visible_with_locale_fallback_and_hidden_categories(
-                tenant_id,
+                storage,
                 security,
                 filter,
                 fallback_locale,
@@ -528,7 +522,7 @@ impl TopicService {
             .await?;
         let candidate_ids = page.items.iter().map(|topic| topic.id).collect::<Vec<_>>();
         let visible_ids = visibility
-            .filter_visible_topic_ids(tenant_id, &candidate_ids, &scope)
+            .filter_visible_topic_ids(storage, &candidate_ids, &scope)
             .await?;
         if visible_ids != candidate_ids {
             return Err(ForumError::Internal(rustok_core::Error::External(
@@ -541,17 +535,17 @@ impl TopicService {
 
     pub(crate) async fn find_topic_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<forum_topic::Model> {
-        topic_owner::TopicService::find_topic_in_tx(txn, tenant_id, topic_id).await
+        topic_owner::TopicService::find_topic_in_tx(txn, storage, topic_id).await
     }
 
     /// Read attached values through the owner without exposing private models.
     pub async fn read_flex_attached_values_on(
         db: &DatabaseTransaction,
         port: &dyn flex_ports::FlexAttachedValuesTransactionPort<DatabaseTransaction>,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         preferred_locale: &str,
         tenant_default_locale: &str,
@@ -559,7 +553,7 @@ impl TopicService {
         super::topic::TopicService::read_flex_attached_values_on(
             db,
             port,
-            tenant_id,
+            storage,
             topic_id,
             preferred_locale,
             tenant_default_locale,
@@ -572,13 +566,13 @@ impl TopicService {
     pub async fn update_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
         port: &dyn flex_ports::FlexAttachedValuesTransactionPort<DatabaseTransaction>,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         locale: &str,
         payload: Option<serde_json::Value>,
     ) -> Result<(), rustok_core::field_schema::FlexError> {
         super::topic::TopicService::update_flex_attached_values_in_tx(
-            txn, port, tenant_id, topic_id, locale, payload,
+            txn, port, storage, topic_id, locale, payload,
         )
         .await
     }
@@ -587,13 +581,11 @@ impl TopicService {
     pub async fn delete_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
         port: &dyn flex_ports::FlexAttachedValuesTransactionPort<DatabaseTransaction>,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> Result<(), rustok_core::field_schema::FlexError> {
-        super::topic::TopicService::delete_flex_attached_values_in_tx(
-            txn, port, tenant_id, topic_id,
-        )
-        .await
+        super::topic::TopicService::delete_flex_attached_values_in_tx(txn, port, storage, topic_id)
+            .await
     }
 
     pub(crate) async fn find_topic_for_update_in_tx(
@@ -606,41 +598,41 @@ impl TopicService {
 
     pub(crate) async fn adjust_reply_count_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         delta: i32,
     ) -> ForumResult<forum_topic::Model> {
-        topic_owner::TopicService::adjust_reply_count_in_tx(txn, tenant_id, topic_id, delta).await
+        topic_owner::TopicService::adjust_reply_count_in_tx(txn, storage, topic_id, delta).await
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn set_pinned_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         is_pinned: bool,
     ) -> ForumResult<()> {
-        topic_owner::TopicService::set_pinned_in_tx(txn, tenant_id, topic_id, is_pinned).await
+        topic_owner::TopicService::set_pinned_in_tx(txn, storage, topic_id, is_pinned).await
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn set_locked_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         is_locked: bool,
     ) -> ForumResult<()> {
-        topic_owner::TopicService::set_locked_in_tx(txn, tenant_id, topic_id, is_locked).await
+        topic_owner::TopicService::set_locked_in_tx(txn, storage, topic_id, is_locked).await
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn set_status_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         status: TopicStatus,
     ) -> ForumResult<()> {
-        topic_owner::TopicService::set_status_in_tx(txn, tenant_id, topic_id, status).await
+        topic_owner::TopicService::set_status_in_tx(txn, storage, topic_id, status).await
     }
 }
 
@@ -676,7 +668,7 @@ impl TopicService {
 
     pub async fn available_locales_for_topics(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_ids: &[Uuid],
     ) -> ForumResult<Vec<(Uuid, Vec<String>)>> {
@@ -687,7 +679,7 @@ impl TopicService {
         }
         enforce_scope(&security, Resource::ForumTopics, Action::Manage)?;
         self.inner
-            .available_locales_for_topics(tenant_id, security, topic_ids)
+            .available_locales_for_topics(storage, security, topic_ids)
             .await
     }
 }

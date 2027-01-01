@@ -30,7 +30,7 @@ async fn sqlite_enforces_unique_positive_reply_positions() -> TestResult<()> {
     for index in 0..3 {
         service
             .create(
-                seed.tenant_id,
+                rustok_api::StorageScope::try_from(seed.tenant_id).expect("fixture storage"),
                 customer_security(),
                 seed.topic_id,
                 reply_input(&format!("reply {index}")),

@@ -344,7 +344,7 @@ async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visi
         TopicService::new(db.clone(), event_bus.clone()).with_taxonomy_port(forum_taxonomy);
     let page = topic_service
         .list(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             SecurityContext::system(),
             ListTopicsFilter {
                 per_page: 20,

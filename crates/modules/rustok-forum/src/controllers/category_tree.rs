@@ -93,7 +93,7 @@ pub async fn get_category_tree(
     let started_at = Instant::now();
     let tree = service
         .tree_authenticated_owner_visible_with_audience_context(
-            tenant.id,
+            super::engagement_storage(&tenant, &auth)?,
             forum_security(&auth),
             context,
             query,

@@ -73,11 +73,11 @@ for (const marker of [
 }
 
 const selectedRead = owner.slice(owner.indexOf("async fn get_visible(")).replace(/\s+/g, " ");
-const initialAdmission = ".admit_exact_read(tenant_id, topic_id, Some(&scope), viewer)";
+const initialAdmission = ".admit_exact_read(storage.for_adapter(), topic_id, Some(&scope), viewer)";
 const hydration = ".get_with_canonical_resolution_and_locale_fallback(";
 requireOrder(
   selectedRead,
-  ".validate_viewer_context(tenant_id, viewer)",
+  ".validate_viewer_context(storage.for_adapter(), viewer)",
   initialAdmission,
   "viewer context must validate before exact visibility evaluation",
 );

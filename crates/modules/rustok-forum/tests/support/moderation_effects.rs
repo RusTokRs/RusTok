@@ -164,7 +164,7 @@ async fn exercise(db: &DatabaseConnection, events: TransactionalEventBus) {
                 let topic = make_topic(&topics, tenant, &admin, category, "trusted-effect").await;
                 let reply = replies
                     .create(
-                        tenant,
+                        rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
                         author.clone(),
                         topic,
                         reply_input("trusted original body", None),

@@ -70,7 +70,7 @@ impl ForumContentQuery {
         let page = runtime
             .category_audience_read_service(db.clone())
             .list_authenticated_owner_visible_with_audience_context(
-                tenant_id,
+                storage,
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
                 audience_context,
                 page_number,
@@ -168,7 +168,7 @@ impl ForumContentQuery {
         let started_at = Instant::now();
         let page = audience_service
             .list_authenticated_owner_visible_with_audience_context(
-                tenant_id,
+                storage,
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
                 audience_context,
                 filter,
@@ -242,7 +242,7 @@ impl ForumContentQuery {
         let service = forum_runtime(ctx).category_audience_read_service(db.clone());
         let category = match service
             .get_authenticated_owner_visible_with_audience_context(
-                tenant_id,
+                storage,
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
                 audience_context,
                 id,
@@ -288,7 +288,7 @@ impl ForumContentQuery {
             .topic_audience_read_service(db.clone(), event_bus.clone());
         let topic = match service
             .get_authenticated_owner_visible_with_audience_context(
-                tenant_id,
+                storage,
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
                 audience_context,
                 id,
@@ -360,7 +360,7 @@ impl ForumContentQuery {
         let started_at = Instant::now();
         let page = service
             .list_response_authenticated_owner_visible_with_audience_context(
-                tenant_id,
+                storage,
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
                 audience_context,
                 topic_id,
@@ -479,7 +479,7 @@ impl ForumContentQuery {
             )?;
             service
                 .list_authenticated_storefront_visible_with_audience_context(
-                    tenant_id,
+                    storage,
                     SecurityContext::from_permission_snapshot(
                         Some(auth.user_id),
                         &auth.permissions,
@@ -493,7 +493,7 @@ impl ForumContentQuery {
         } else {
             service
                 .list_public_storefront_visible_with_locale_fallback(
-                    tenant_id,
+                    storage,
                     &locale,
                     page_number,
                     per_page,
@@ -576,7 +576,7 @@ impl ForumContentQuery {
             )?;
             service
                 .tree_authenticated_owner_visible_with_audience_context(
-                    tenant_id,
+                    storage,
                     SecurityContext::from_permission_snapshot(
                         Some(auth.user_id),
                         &auth.permissions,
@@ -591,7 +591,7 @@ impl ForumContentQuery {
         } else {
             service
                 .tree_public_storefront_visible_with_locale_fallback(
-                    tenant_id,
+                    storage,
                     locale.as_str(),
                     Some(default_locale),
                 )
@@ -671,7 +671,7 @@ impl ForumContentQuery {
             )?;
             service
                 .list_authenticated_storefront_visible_with_audience_context(
-                    tenant_id,
+                    storage,
                     SecurityContext::from_permission_snapshot(
                         Some(auth.user_id),
                         &auth.permissions,
@@ -686,7 +686,7 @@ impl ForumContentQuery {
         } else {
             service
                 .list_public_storefront_visible_with_locale_fallback(
-                    tenant_id,
+                    storage,
                     topic_id,
                     filter,
                     Some(default_locale),

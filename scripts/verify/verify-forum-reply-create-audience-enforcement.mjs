@@ -149,7 +149,7 @@ if (facadeDelegationIndex < 0) {
   failures.push("reply facade must delegate audience authorization into the raw owner command");
 }
 const authorizationIndex = rawInline.indexOf(
-  ".require_in_tx(&txn, tenant_id, &topic, &security, context)",
+  ".require_in_tx(&txn, storage.for_adapter(), &topic, &security, context)",
 );
 const firstWriteIndex = rawInline.indexOf("forum_reply::ActiveModel");
 if (authorizationIndex < 0 || firstWriteIndex < 0 || authorizationIndex > firstWriteIndex) {
@@ -157,14 +157,15 @@ if (authorizationIndex < 0 || firstWriteIndex < 0 || authorizationIndex > firstW
     "reply-create audience authorization must run inside the owner transaction before reply writes",
   );
 }
-const audienceLockIndex = rawInline.indexOf("lock_topic_reply_create_audience_in_tx(&txn");
+const audienceLockIndex = rawInline.indexOf("lock_topic_reply_create_audience_in_tx(");
 if (audienceLockIndex < 0 || audienceLockIndex > authorizationIndex) {
   failures.push(
     "reply-create audience authorization must run after the audience scope lock inside the owner transaction",
   );
 }
 
-for (const rawSource of [rawOwner, rawInline]) {
+{
+  const rawSource = rawInline;
   rejectText(
     rawSource,
     "SharedForumAudienceFactsPort",

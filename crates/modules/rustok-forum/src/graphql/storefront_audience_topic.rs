@@ -129,7 +129,7 @@ async fn load_storefront_audience_topic(
         )?;
         service
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                storage,
                 security,
                 audience_context,
                 id,
@@ -139,7 +139,7 @@ async fn load_storefront_audience_topic(
     } else {
         service
             .get_public_storefront_visible_with_locale_fallback(
-                tenant_id,
+                storage,
                 id,
                 locale.as_str(),
                 Some(default_locale),

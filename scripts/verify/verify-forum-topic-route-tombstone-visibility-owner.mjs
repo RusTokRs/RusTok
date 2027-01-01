@@ -106,12 +106,12 @@ requireText(source.migrationsMod, "m20261209_000049_version_forum_route_delete_v
 requireOrder(
   source.topicOwner,
   [
-    "ForumTopicRouteTombstoneVisibilityService::lock_category_scope_in_tx(",
-    "claim_topic_delete_in_tx(&txn, tenant_id, topic_id).await?",
+    "lock_category_tree_in_tx(&txn, storage.for_adapter()).await?",
+    "claim_topic_delete_in_tx(&txn, storage, topic_id).await?",
     "ForumTopicRouteTombstoneVisibilityService::lock_topic_audience_scope_in_tx(",
     "ForumTopicRouteTombstoneVisibilityService::record_locked_delete_snapshot_in_tx(",
     "ForumTopicRouteService::record_delete_tombstones_in_tx(",
-    "mark_topic_thread_deleted_in_tx(&txn, tenant_id, topic_id).await?",
+    "mark_topic_thread_deleted_in_tx(&txn, storage, topic_id).await?",
   ],
   paths.topicOwner,
 );
@@ -136,10 +136,9 @@ requireText(
 );
 
 for (const marker of [
-  "lock_category_tree_in_tx(txn, tenant_id).await",
-  "lock_topic_audience_scopes_in_tx(txn, tenant_id, &[topic_id]).await",
-  "is_category_public_to_anonymous_with_port( port, txn, txn.into(), tenant_id, topic.category_id, )",
-  "load_policy_for_topic_with_port(port, txn, txn.into(), tenant_id, topic)",
+  "lock_topic_audience_scopes_in_tx(txn, storage.for_adapter(), &[topic_id]).await",
+  "is_category_public_to_anonymous_with_port( port, txn, txn.into(), storage, topic.category_id, )",
+  "load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), topic)",
   "ForumAudienceEvaluator::decide(",
   "SecurityContext::public_read()",
   "topic.status == TopicStatus::Open",

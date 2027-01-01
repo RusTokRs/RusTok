@@ -106,7 +106,7 @@ async fn create_topic(
     TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: "en".into(),
@@ -152,6 +152,7 @@ async fn reply_counts(db: &DatabaseConnection) -> (u64, u64) {
 async fn topic_reply_create_layer_narrows_categories_and_clears_locally() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let policy_admin_id = Uuid::new_v4();
     let allowed_admin_id = Uuid::new_v4();
     let other_admin_id = Uuid::new_v4();
@@ -241,12 +242,7 @@ async fn topic_reply_create_layer_narrows_categories_and_clears_locally() {
     let replies = ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     replies
-        .create(
-            tenant_id,
-            allowed_admin,
-            topic,
-            reply_input("allowed-admin"),
-        )
+        .create(storage, allowed_admin, topic, reply_input("allowed-admin"))
         .await
         .expect("actor matching category and topic layers should reply");
 
@@ -254,7 +250,7 @@ async fn topic_reply_create_layer_narrows_categories_and_clears_locally() {
     assert!(matches!(
         replies
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 other_admin.clone(),
                 topic,
                 reply_input("topic-denied"),
@@ -285,7 +281,7 @@ async fn topic_reply_create_layer_narrows_categories_and_clears_locally() {
 
     replies
         .create(
-            tenant_id,
+            storage,
             other_admin,
             topic,
             reply_input("after-topic-clear"),

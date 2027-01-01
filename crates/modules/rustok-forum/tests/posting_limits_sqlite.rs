@@ -168,6 +168,7 @@ fn assert_validation<T: std::fmt::Debug>(result: Result<T, ForumError>, what: &s
 #[tokio::test]
 async fn topic_title_and_body_follow_tenant_limits_on_create() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     set_forum_module_settings(
@@ -190,7 +191,7 @@ async fn topic_title_and_body_follow_tenant_limits_on_create() {
 
     let too_short = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "ab", "short", "Body"),
         )
@@ -199,7 +200,7 @@ async fn topic_title_and_body_follow_tenant_limits_on_create() {
 
     let too_long = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, &repeat_char('a', 11), "long", "Body"),
         )
@@ -208,7 +209,7 @@ async fn topic_title_and_body_follow_tenant_limits_on_create() {
 
     let body_too_short = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "Valid", "body-short", "a"),
         )
@@ -217,7 +218,7 @@ async fn topic_title_and_body_follow_tenant_limits_on_create() {
 
     let body_too_long = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "Valid", "body-long", &repeat_char('b', 21)),
         )
@@ -227,7 +228,7 @@ async fn topic_title_and_body_follow_tenant_limits_on_create() {
     // Surrounding whitespace is not counted, so "  abc  " is three characters.
     topics
         .create(
-            tenant_id,
+            storage,
             author,
             topic_input(category.id, "  abc  ", "trimmed", "ok"),
         )
@@ -238,6 +239,7 @@ async fn topic_title_and_body_follow_tenant_limits_on_create() {
 #[tokio::test]
 async fn reply_body_follows_tenant_limits_on_create_and_update() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let author = author_security(Uuid::new_v4());
     set_forum_module_settings(
@@ -255,7 +257,7 @@ async fn reply_body_follows_tenant_limits_on_create_and_update() {
         create_category(&CategoryService::new(db.clone()), tenant_id, admin, false).await;
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "Topic", "topic", "Body"),
         )
@@ -266,7 +268,7 @@ async fn reply_body_follows_tenant_limits_on_create_and_update() {
 
     let short_reply = replies
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic.id,
             CreateReplyInput {
@@ -280,7 +282,7 @@ async fn reply_body_follows_tenant_limits_on_create_and_update() {
 
     let reply = replies
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic.id,
             CreateReplyInput {
@@ -294,7 +296,7 @@ async fn reply_body_follows_tenant_limits_on_create_and_update() {
 
     let long_update = replies
         .update(
-            tenant_id,
+            storage,
             reply.id,
             author.clone(),
             UpdateReplyInput {
@@ -309,7 +311,7 @@ async fn reply_body_follows_tenant_limits_on_create_and_update() {
 
     replies
         .update(
-            tenant_id,
+            storage,
             reply.id,
             author,
             UpdateReplyInput {
@@ -324,6 +326,7 @@ async fn reply_body_follows_tenant_limits_on_create_and_update() {
 #[tokio::test]
 async fn transactional_content_and_cooldown_settings_override_stale_preflight() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let author = author_security(Uuid::new_v4());
     let other = author_security(Uuid::new_v4());
@@ -350,7 +353,7 @@ async fn transactional_content_and_cooldown_settings_override_stale_preflight() 
 
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "Topic", "topic", "Body"),
         )
@@ -362,7 +365,7 @@ async fn transactional_content_and_cooldown_settings_override_stale_preflight() 
         parent_reply_id: None,
     };
     let reply = replies
-        .create(tenant_id, author.clone(), topic.id, reply_input("First"))
+        .create(storage, author.clone(), topic.id, reply_input("First"))
         .await
         .expect("first valid reply should be admitted");
 
@@ -370,7 +373,7 @@ async fn transactional_content_and_cooldown_settings_override_stale_preflight() 
     assert_validation(
         topics
             .create(
-                tenant_id,
+                storage,
                 other.clone(),
                 topic_input(category.id, "Long title", "long-title", "Body"),
             )
@@ -380,7 +383,7 @@ async fn transactional_content_and_cooldown_settings_override_stale_preflight() 
     assert_validation(
         topics
             .create(
-                tenant_id,
+                storage,
                 other.clone(),
                 topic_input(category.id, "Valid", "long-body", "Long body"),
             )
@@ -389,14 +392,14 @@ async fn transactional_content_and_cooldown_settings_override_stale_preflight() 
     );
     assert_validation(
         replies
-            .create(tenant_id, other, topic.id, reply_input("Long body"))
+            .create(storage, other, topic.id, reply_input("Long body"))
             .await,
         "transactional reply body limit",
     );
     assert_validation(
         replies
             .update(
-                tenant_id,
+                storage,
                 reply.id,
                 author.clone(),
                 reply_content_update("Long body"),
@@ -407,7 +410,7 @@ async fn transactional_content_and_cooldown_settings_override_stale_preflight() 
     assert_rate_limited(
         topics
             .create(
-                tenant_id,
+                storage,
                 author.clone(),
                 topic_input(category.id, "Second", "second", "Body"),
             )
@@ -416,7 +419,7 @@ async fn transactional_content_and_cooldown_settings_override_stale_preflight() 
     );
     assert_rate_limited(
         replies
-            .create(tenant_id, author, topic.id, reply_input("Second"))
+            .create(storage, author, topic.id, reply_input("Second"))
             .await,
         "transactional reply cooldown",
     );
@@ -426,6 +429,7 @@ async fn transactional_content_and_cooldown_settings_override_stale_preflight() 
 #[tokio::test]
 async fn topic_update_checks_only_the_title_and_body_it_supplies() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let author = author_security(Uuid::new_v4());
     set_forum_module_settings(
@@ -447,7 +451,7 @@ async fn topic_update_checks_only_the_title_and_body_it_supplies() {
         .with_settings_providers(test_settings_providers(db.clone()));
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "Topic", "update-me", "Body"),
         )
@@ -466,7 +470,7 @@ async fn topic_update_checks_only_the_title_and_body_it_supplies() {
 
     let short_title = topics
         .update(
-            tenant_id,
+            storage,
             topic.id,
             author.clone(),
             update(Some("x".to_string()), None),
@@ -476,7 +480,7 @@ async fn topic_update_checks_only_the_title_and_body_it_supplies() {
 
     let long_body = topics
         .update(
-            tenant_id,
+            storage,
             topic.id,
             author.clone(),
             update(
@@ -491,7 +495,7 @@ async fn topic_update_checks_only_the_title_and_body_it_supplies() {
 
     topics
         .update(
-            tenant_id,
+            storage,
             topic.id,
             author,
             update(Some("Renamed".to_string()), None),
@@ -503,6 +507,7 @@ async fn topic_update_checks_only_the_title_and_body_it_supplies() {
 #[tokio::test]
 async fn zero_maximum_is_unlimited_and_inconsistent_limits_fail() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let category =
@@ -522,7 +527,7 @@ async fn zero_maximum_is_unlimited_and_inconsistent_limits_fail() {
     .await;
     topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(
                 category.id,
@@ -546,7 +551,7 @@ async fn zero_maximum_is_unlimited_and_inconsistent_limits_fail() {
     .await;
     let inconsistent = topics
         .create(
-            tenant_id,
+            storage,
             author,
             topic_input(category.id, "Valid", "inconsistent", "Body"),
         )
@@ -566,6 +571,7 @@ fn assert_rate_limited<T: std::fmt::Debug>(result: Result<T, ForumError>, what: 
 #[tokio::test]
 async fn topic_rate_limit_blocks_the_same_author_within_the_interval() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let other = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
@@ -585,7 +591,7 @@ async fn topic_rate_limit_blocks_the_same_author_within_the_interval() {
 
     topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "First", "first", "Body"),
         )
@@ -595,7 +601,7 @@ async fn topic_rate_limit_blocks_the_same_author_within_the_interval() {
     let retry = assert_rate_limited(
         topics
             .create(
-                tenant_id,
+                storage,
                 author,
                 topic_input(category.id, "Second", "second", "Body"),
             )
@@ -609,7 +615,7 @@ async fn topic_rate_limit_blocks_the_same_author_within_the_interval() {
 
     topics
         .create(
-            tenant_id,
+            storage,
             other,
             topic_input(category.id, "Other", "other", "Body"),
         )
@@ -620,6 +626,7 @@ async fn topic_rate_limit_blocks_the_same_author_within_the_interval() {
 #[tokio::test]
 async fn reply_rate_limit_is_independent_of_the_topic_limit() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let other = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
@@ -641,7 +648,7 @@ async fn reply_rate_limit_is_independent_of_the_topic_limit() {
 
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "Topic", "topic", "Body"),
         )
@@ -649,7 +656,7 @@ async fn reply_rate_limit_is_independent_of_the_topic_limit() {
         .expect("a disabled topic limit should accept consecutive topics");
     topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "Again", "again", "Body"),
         )
@@ -663,7 +670,7 @@ async fn reply_rate_limit_is_independent_of_the_topic_limit() {
     };
     replies
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic.id,
             reply_input("First reply"),
@@ -673,14 +680,14 @@ async fn reply_rate_limit_is_independent_of_the_topic_limit() {
 
     let retry = assert_rate_limited(
         replies
-            .create(tenant_id, author, topic.id, reply_input("Second reply"))
+            .create(storage, author, topic.id, reply_input("Second reply"))
             .await,
         "a second reply inside the interval",
     );
     assert!((3591..=3600).contains(&retry), "got {retry}");
 
     replies
-        .create(tenant_id, other, topic.id, reply_input("Other reply"))
+        .create(storage, other, topic.id, reply_input("Other reply"))
         .await
         .expect("another author is not limited by this author's replies");
 }
@@ -706,6 +713,7 @@ fn reply_content_update(text: &str) -> UpdateReplyInput {
 #[tokio::test]
 async fn author_edit_window_closes_for_topic_and_reply_updates_but_not_for_moderators() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let manager = SecurityContext::new(UserRole::Manager, Some(Uuid::new_v4()));
     set_forum_module_settings(
@@ -733,7 +741,7 @@ async fn author_edit_window_closes_for_topic_and_reply_updates_but_not_for_moder
     let author = author_security(Uuid::new_v4());
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "Topic", "window-topic", "Body"),
         )
@@ -741,7 +749,7 @@ async fn author_edit_window_closes_for_topic_and_reply_updates_but_not_for_moder
         .expect("topic should be created");
     let reply = replies
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic.id,
             CreateReplyInput {
@@ -755,7 +763,7 @@ async fn author_edit_window_closes_for_topic_and_reply_updates_but_not_for_moder
 
     topics
         .update(
-            tenant_id,
+            storage,
             topic.id,
             author.clone(),
             topic_title_update("Edited inside"),
@@ -764,7 +772,7 @@ async fn author_edit_window_closes_for_topic_and_reply_updates_but_not_for_moder
         .expect("an author update inside the window should be accepted");
     replies
         .update(
-            tenant_id,
+            storage,
             reply.id,
             author.clone(),
             reply_content_update("Edited inside"),
@@ -778,7 +786,7 @@ async fn author_edit_window_closes_for_topic_and_reply_updates_but_not_for_moder
     assert_validation(
         topics
             .update(
-                tenant_id,
+                storage,
                 topic.id,
                 author.clone(),
                 topic_title_update("Too late"),
@@ -789,7 +797,7 @@ async fn author_edit_window_closes_for_topic_and_reply_updates_but_not_for_moder
     assert_validation(
         replies
             .update(
-                tenant_id,
+                storage,
                 reply.id,
                 author.clone(),
                 reply_content_update("Too late"),
@@ -798,7 +806,7 @@ async fn author_edit_window_closes_for_topic_and_reply_updates_but_not_for_moder
         "reply update after the author window",
     );
     let stored = topics
-        .get(tenant_id, admin.clone(), topic.id, "en")
+        .get(storage, admin.clone(), topic.id, "en")
         .await
         .expect("topic should be readable");
     assert_eq!(
@@ -808,7 +816,7 @@ async fn author_edit_window_closes_for_topic_and_reply_updates_but_not_for_moder
 
     topics
         .update(
-            tenant_id,
+            storage,
             topic.id,
             manager.clone(),
             topic_title_update("Moderated"),
@@ -817,7 +825,7 @@ async fn author_edit_window_closes_for_topic_and_reply_updates_but_not_for_moder
         .expect("a moderator is not limited by the author window");
     replies
         .update(
-            tenant_id,
+            storage,
             reply.id,
             manager,
             reply_content_update("Moderated"),
@@ -829,6 +837,7 @@ async fn author_edit_window_closes_for_topic_and_reply_updates_but_not_for_moder
 #[tokio::test]
 async fn zero_edit_window_leaves_author_edits_open() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     set_forum_module_settings(
         &db,
@@ -850,7 +859,7 @@ async fn zero_edit_window_leaves_author_edits_open() {
     let author = author_security(Uuid::new_v4());
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "Topic", "unlimited-topic", "Body"),
         )
@@ -858,7 +867,7 @@ async fn zero_edit_window_leaves_author_edits_open() {
         .expect("topic should be created");
     let reply = replies
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic.id,
             CreateReplyInput {
@@ -875,7 +884,7 @@ async fn zero_edit_window_leaves_author_edits_open() {
 
     topics
         .update(
-            tenant_id,
+            storage,
             topic.id,
             author.clone(),
             topic_title_update("Still open"),
@@ -884,7 +893,7 @@ async fn zero_edit_window_leaves_author_edits_open() {
         .expect("a zero window must not close the author's topic edit");
     replies
         .update(
-            tenant_id,
+            storage,
             reply.id,
             author,
             reply_content_update("Still open"),
@@ -901,7 +910,7 @@ async fn storefront_ids(
 ) -> Vec<Uuid> {
     topics
         .list_storefront_visible_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             reader.clone(),
             ListTopicsFilter {
                 search: None,
@@ -928,6 +937,7 @@ async fn storefront_ids(
 #[tokio::test]
 async fn locked_topics_are_hidden_from_storefront_lists_only_when_the_setting_is_off() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     set_forum_module_settings(
         &db,
@@ -946,7 +956,7 @@ async fn locked_topics_are_hidden_from_storefront_lists_only_when_the_setting_is
     let author = author_security(Uuid::new_v4());
     let open_topic = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "Open", "open-topic", "Body"),
         )
@@ -954,7 +964,7 @@ async fn locked_topics_are_hidden_from_storefront_lists_only_when_the_setting_is
         .expect("open topic should be created");
     let locked_topic = topics
         .create(
-            tenant_id,
+            storage,
             author,
             topic_input(category.id, "Locked", "locked-topic", "Body"),
         )
@@ -1002,6 +1012,7 @@ async fn stored_reply_status(db: &DatabaseConnection, reply_id: Uuid) -> ReplySt
 #[tokio::test]
 async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     set_forum_module_settings(
         &db,
@@ -1026,7 +1037,7 @@ async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
     // Create the topic before pre-moderation is on: a held topic accepts no replies.
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             topic_input(category.id, "Held replies", "held-replies", "Body"),
         )
@@ -1046,7 +1057,7 @@ async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
     let author = author_security(Uuid::new_v4());
     let reply = replies
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic.id,
             CreateReplyInput {
@@ -1072,13 +1083,13 @@ async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
     };
     for reader in [author.clone(), admin.clone()] {
         let selected = replies
-            .get(tenant_id, reader.clone(), reply.id, "en")
+            .get(storage, reader.clone(), reply.id, "en")
             .await
             .expect("authorized reader must see the held reply body");
         assert_eq!(selected.content_plain_text, "Held");
         let page = replies
             .list_response_for_topic_with_locale_fallback(
-                tenant_id,
+                storage,
                 reader,
                 topic.id,
                 filter.clone(),
@@ -1092,12 +1103,12 @@ async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
     let outsider = author_security(Uuid::new_v4());
     for reader in [outsider, SecurityContext::public_read()] {
         assert!(matches!(
-            replies.get(tenant_id, reader.clone(), reply.id, "en").await,
+            replies.get(rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), reader.clone(), reply.id, "en").await,
             Err(ForumError::ReplyNotFound(id)) if id == reply.id
         ));
         let page = replies
             .list_response_for_topic_with_locale_fallback(
-                tenant_id,
+                storage,
                 reader,
                 topic.id,
                 filter.clone(),
@@ -1117,7 +1128,7 @@ async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
         ReplyStatus::Approved
     );
     let published = replies
-        .get(tenant_id, SecurityContext::public_read(), reply.id, "en")
+        .get(storage, SecurityContext::public_read(), reply.id, "en")
         .await
         .expect("approved reply must be readable publicly");
     assert_eq!(published.content_plain_text, "Held");
@@ -1135,6 +1146,7 @@ async fn stored_topic_status(db: &DatabaseConnection, topic_id: Uuid) -> TopicSt
 #[tokio::test]
 async fn pre_moderation_holds_new_topics_until_a_moderator_approves_them() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     set_forum_module_settings(
         &db,
@@ -1161,7 +1173,7 @@ async fn pre_moderation_holds_new_topics_until_a_moderator_approves_them() {
 
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic_input(category.id, "Held topic", "held-topic", "Body"),
         )
@@ -1183,7 +1195,7 @@ async fn pre_moderation_holds_new_topics_until_a_moderator_approves_them() {
 
     let reply = replies
         .create(
-            tenant_id,
+            storage,
             author_security(Uuid::new_v4()),
             topic.id,
             CreateReplyInput {
@@ -1219,7 +1231,7 @@ async fn listed_reply_ids(
 ) -> Vec<Uuid> {
     replies
         .list_for_topic_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             topic_id,
             ListRepliesFilter {
@@ -1240,6 +1252,7 @@ async fn listed_reply_ids(
 #[tokio::test]
 async fn held_replies_are_listed_only_to_their_author_and_moderators() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     set_forum_module_settings(
         &db,
@@ -1262,7 +1275,7 @@ async fn held_replies_are_listed_only_to_their_author_and_moderators() {
     // The topic is created while pre-moderation is off, so only the reply is held.
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             topic_input(category.id, "Held reply list", "held-reply-list", "Body"),
         )
@@ -1284,7 +1297,7 @@ async fn held_replies_are_listed_only_to_their_author_and_moderators() {
     let other_customer = author_security(Uuid::new_v4());
     let reply = replies
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic.id,
             CreateReplyInput {
@@ -1323,6 +1336,7 @@ async fn held_replies_are_listed_only_to_their_author_and_moderators() {
 #[tokio::test]
 async fn new_replies_are_published_immediately_when_pre_moderation_is_off() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     set_forum_module_settings(
         &db,
@@ -1346,7 +1360,7 @@ async fn new_replies_are_published_immediately_when_pre_moderation_is_off() {
         .with_settings_providers(test_settings_providers(db.clone()));
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             admin,
             topic_input(category.id, "Open replies", "open-replies", "Body"),
         )
@@ -1355,7 +1369,7 @@ async fn new_replies_are_published_immediately_when_pre_moderation_is_off() {
 
     let reply = replies
         .create(
-            tenant_id,
+            storage,
             author_security(Uuid::new_v4()),
             topic.id,
             CreateReplyInput {
@@ -1437,6 +1451,7 @@ async fn posting_policy_create_windows_reject_stale_preflight_observations() {
     use rustok_forum::ForumPostingPolicyFactKind;
 
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author_id = Uuid::new_v4();
     let category = create_category(
         &CategoryService::new(db.clone()),
@@ -1475,7 +1490,7 @@ async fn posting_policy_create_windows_reject_stale_preflight_observations() {
         .with_posting_policy_facts(composer);
     let topic = topics
         .create_with_audience_context(
-            tenant_id,
+            storage,
             author_security(author_id),
             posting_policy_context(tenant_id, author_id),
             topic_input(category.id, "First topic", "first-topic", "Body"),
@@ -1484,7 +1499,7 @@ async fn posting_policy_create_windows_reject_stale_preflight_observations() {
         .expect("first topic is within its window");
     replies
         .create_with_audience_context(
-            tenant_id,
+            storage,
             author_security(author_id),
             topic.id,
             posting_policy_context(tenant_id, author_id),
@@ -1498,7 +1513,7 @@ async fn posting_policy_create_windows_reject_stale_preflight_observations() {
         assert_rate_limited(
             topics
                 .create_with_audience_context(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     author_security(author_id),
                     posting_policy_context(tenant_id, author_id),
                     topic_input(category.id, "Second topic", "second-topic", "Body"),
@@ -1512,7 +1527,7 @@ async fn posting_policy_create_windows_reject_stale_preflight_observations() {
         assert_rate_limited(
             replies
                 .create_with_audience_context(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     author_security(author_id),
                     topic.id,
                     posting_policy_context(tenant_id, author_id),
@@ -1593,6 +1608,7 @@ async fn posting_policy_database_snapshot(db: &DatabaseConnection) -> Vec<(Strin
 #[tokio::test]
 async fn posting_policy_topic_window_uses_persisted_facts_and_denial_changes_nothing() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author_id = Uuid::new_v4();
     let other_id = Uuid::new_v4();
     let category = create_category(
@@ -1617,7 +1633,7 @@ async fn posting_policy_topic_window_uses_persisted_facts_and_denial_changes_not
         .with_posting_policy_facts(create_window_composer(&db));
     let first = topics
         .create_with_audience_context(
-            tenant_id,
+            storage,
             author_security(author_id),
             posting_policy_context(tenant_id, author_id),
             topic_input(category.id, "First window topic", "window-first", "Body"),
@@ -1629,7 +1645,7 @@ async fn posting_policy_topic_window_uses_persisted_facts_and_denial_changes_not
     let retry = assert_rate_limited(
         topics
             .create_with_audience_context(
-                tenant_id,
+                storage,
                 author_security(author_id),
                 posting_policy_context(tenant_id, author_id),
                 topic_input(category.id, "Denied window topic", "window-denied", "Body"),
@@ -1642,7 +1658,7 @@ async fn posting_policy_topic_window_uses_persisted_facts_and_denial_changes_not
 
     topics
         .create_with_audience_context(
-            tenant_id,
+            storage,
             author_security(other_id),
             posting_policy_context(tenant_id, other_id),
             topic_input(category.id, "Other author", "window-other", "Body"),
@@ -1652,7 +1668,7 @@ async fn posting_policy_topic_window_uses_persisted_facts_and_denial_changes_not
     backdate_topic(&db, first.id, 61).await;
     topics
         .create_with_audience_context(
-            tenant_id,
+            storage,
             author_security(author_id),
             posting_policy_context(tenant_id, author_id),
             topic_input(category.id, "After window", "window-expired", "Body"),
@@ -1664,6 +1680,7 @@ async fn posting_policy_topic_window_uses_persisted_facts_and_denial_changes_not
 #[tokio::test]
 async fn posting_policy_reply_window_uses_persisted_facts_and_denial_changes_nothing() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author_id = Uuid::new_v4();
     let other_id = Uuid::new_v4();
     let category = create_category(
@@ -1691,7 +1708,7 @@ async fn posting_policy_reply_window_uses_persisted_facts_and_denial_changes_not
         .with_posting_policy_facts(create_window_composer(&db));
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             author_security(author_id),
             topic_input(category.id, "Reply window", "reply-window", "Body"),
         )
@@ -1699,7 +1716,7 @@ async fn posting_policy_reply_window_uses_persisted_facts_and_denial_changes_not
         .expect("a reply rule does not require facts for a topic create");
     let first = replies
         .create_with_audience_context(
-            tenant_id,
+            storage,
             author_security(author_id),
             topic.id,
             posting_policy_context(tenant_id, author_id),
@@ -1711,7 +1728,7 @@ async fn posting_policy_reply_window_uses_persisted_facts_and_denial_changes_not
     let retry = assert_rate_limited(
         replies
             .create_with_audience_context(
-                tenant_id,
+                storage,
                 author_security(author_id),
                 topic.id,
                 posting_policy_context(tenant_id, author_id),
@@ -1724,7 +1741,7 @@ async fn posting_policy_reply_window_uses_persisted_facts_and_denial_changes_not
     assert_eq!(posting_policy_database_snapshot(&db).await, before);
     replies
         .create_with_audience_context(
-            tenant_id,
+            storage,
             author_security(other_id),
             topic.id,
             posting_policy_context(tenant_id, other_id),
@@ -1735,7 +1752,7 @@ async fn posting_policy_reply_window_uses_persisted_facts_and_denial_changes_not
     backdate_reply(&db, first.id, 61).await;
     replies
         .create_with_audience_context(
-            tenant_id,
+            storage,
             author_security(author_id),
             topic.id,
             posting_policy_context(tenant_id, author_id),
@@ -1748,6 +1765,7 @@ async fn posting_policy_reply_window_uses_persisted_facts_and_denial_changes_not
 #[tokio::test]
 async fn posting_policy_missing_dependencies_cannot_bypass_create_owners() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author_id = Uuid::new_v4();
     let category = create_category(
         &CategoryService::new(db.clone()),
@@ -1758,7 +1776,7 @@ async fn posting_policy_missing_dependencies_cannot_bypass_create_owners() {
     .await;
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .create(
-            tenant_id,
+            storage,
             SecurityContext::system(),
             topic_input(category.id, "Parent", "window-parent", "Body"),
         )
@@ -1793,12 +1811,12 @@ async fn posting_policy_missing_dependencies_cannot_bypass_create_owners() {
         let input = topic_input(category.id, "Must not persist", "window-no-bypass", "Body");
         let topic_result = if missing == "context" {
             topics
-                .create(tenant_id, author_security(author_id), input)
+                .create(storage, author_security(author_id), input)
                 .await
         } else {
             topics
                 .create_with_audience_context(
-                    tenant_id,
+                    storage,
                     author_security(author_id),
                     posting_policy_context(tenant_id, author_id),
                     input,
@@ -1813,7 +1831,7 @@ async fn posting_policy_missing_dependencies_cannot_bypass_create_owners() {
         let reply_result = if missing == "context" {
             replies
                 .create(
-                    tenant_id,
+                    storage,
                     author_security(author_id),
                     topic.id,
                     posting_policy_reply_input(),
@@ -1822,7 +1840,7 @@ async fn posting_policy_missing_dependencies_cannot_bypass_create_owners() {
         } else {
             replies
                 .create_with_audience_context(
-                    tenant_id,
+                    storage,
                     author_security(author_id),
                     topic.id,
                     posting_policy_context(tenant_id, author_id),

@@ -110,7 +110,7 @@ async fn d1_replacement_wins_before_stale_d2_preserve_on_postgres() -> TestResul
                 .with_settings_providers(posting_cooldown::zero_cooldown_providers());
             match service
                 .update(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     reply_id,
                     d2_security,
                     UpdateReplyInput {
@@ -252,7 +252,7 @@ async fn soft_deleted_reply_rejects_d1_and_d2_without_mutating_relation_history(
             .with_settings_providers(posting_cooldown::zero_cooldown_providers());
         reply_service
             .delete(
-                fixture.tenant_id,
+                rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
                 fixture.reply_id,
                 security.clone(),
             )
@@ -294,7 +294,7 @@ async fn soft_deleted_reply_rejects_d1_and_d2_without_mutating_relation_history(
 
         let d2_error = reply_service
             .update(
-                fixture.tenant_id,
+                rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
                 fixture.reply_id,
                 security,
                 UpdateReplyInput {
@@ -362,7 +362,7 @@ async fn mention_owner_event_commits_with_notifications_not_composed() -> TestRe
         let topic = TopicService::new(context.db.clone(), event_bus(context.db.clone()))
             .with_settings_providers(posting_cooldown::zero_cooldown_providers())
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security.clone(),
                 CreateTopicInput {
                     locale: LOCALE.to_string(),
@@ -379,7 +379,7 @@ async fn mention_owner_event_commits_with_notifications_not_composed() -> TestRe
         let reply = ReplyService::new(context.db.clone(), event_bus(context.db.clone()))
             .with_settings_providers(posting_cooldown::zero_cooldown_providers())
             .create_command(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security,
                 topic.id,
                 CreateReplyCommandInput {
@@ -452,6 +452,7 @@ async fn mention_owner_event_commits_with_notifications_not_composed() -> TestRe
 
 async fn create_quote_fixture(context: &PostgresForumTestDb) -> TestResult<QuoteFixture> {
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let category_id = Uuid::new_v4();
     let author_id = Uuid::new_v4();
     seed_category(&context.db, tenant_id, category_id).await?;
@@ -460,7 +461,7 @@ async fn create_quote_fixture(context: &PostgresForumTestDb) -> TestResult<Quote
     let topic = TopicService::new(context.db.clone(), event_bus(context.db.clone()))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            storage,
             security.clone(),
             CreateTopicInput {
                 locale: LOCALE.to_string(),
@@ -480,7 +481,7 @@ async fn create_quote_fixture(context: &PostgresForumTestDb) -> TestResult<Quote
     let reply = ReplyService::new(context.db.clone(), event_bus(context.db.clone()))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create_command(
-            tenant_id,
+            storage,
             security,
             topic.id,
             CreateReplyCommandInput {
@@ -794,7 +795,7 @@ async fn stale_topic_editor_cannot_replace_newer_localized_body_or_quotes() -> T
 
         let saved = service
             .update_command(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 topic_id,
                 security.clone(),
                 UpdateTopicCommandInput {
@@ -815,7 +816,7 @@ async fn stale_topic_editor_cannot_replace_newer_localized_body_or_quotes() -> T
         for quotes in [None, Some(Vec::new())] {
             let error = service
                 .update_command(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     topic_id,
                     security.clone(),
                     UpdateTopicCommandInput {
@@ -832,7 +833,12 @@ async fn stale_topic_editor_cannot_replace_newer_localized_body_or_quotes() -> T
             assert!(error.is_retryable());
         }
         let current = service
-            .get(tenant_id, security.clone(), topic_id, LOCALE)
+            .get(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                security.clone(),
+                topic_id,
+                LOCALE,
+            )
             .await?;
         assert_eq!(
             current.quote_revision_id.as_deref(),
@@ -843,7 +849,7 @@ async fn stale_topic_editor_cannot_replace_newer_localized_body_or_quotes() -> T
         // A missing locale is an explicit expectation, not an unrestricted write.
         let new_locale = service
             .update_command(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 topic_id,
                 security.clone(),
                 UpdateTopicCommandInput {
@@ -859,7 +865,7 @@ async fn stale_topic_editor_cannot_replace_newer_localized_body_or_quotes() -> T
             .await?;
         let error = service
             .update_command(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 topic_id,
                 security.clone(),
                 UpdateTopicCommandInput {
@@ -875,7 +881,14 @@ async fn stale_topic_editor_cannot_replace_newer_localized_body_or_quotes() -> T
             .await
             .expect_err("a second missing-locale editor must conflict");
         assert_eq!(error.stable_code(), "FORUM_RELATION_REVISION_CONFLICT");
-        let current = service.get(tenant_id, security, topic_id, "ru").await?;
+        let current = service
+            .get(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                security,
+                topic_id,
+                "ru",
+            )
+            .await?;
         assert_eq!(current.quote_revision_id, new_locale.quote_revision_id);
         assert_eq!(current.body_plain_text, "Russian body");
         Ok(())
@@ -897,7 +910,12 @@ async fn topic_editor_removes_only_selected_saved_quotes_on_postgres() -> TestRe
         let service = TopicService::new(context.db.clone(), event_bus(context.db.clone()))
             .with_settings_providers(posting_cooldown::zero_cooldown_providers());
         let target = service
-            .get(tenant_id, security.clone(), fixture.topic_id, LOCALE)
+            .get(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                security.clone(),
+                fixture.topic_id,
+                LOCALE,
+            )
             .await?;
         let reply_revision =
             latest_relation_revision_id(&context.db, tenant_id, "reply", fixture.reply_id).await?;
@@ -926,7 +944,11 @@ async fn topic_editor_removes_only_selected_saved_quotes_on_postgres() -> TestRe
             },
         ];
         let source = service
-            .create_command(tenant_id, security.clone(), create)
+            .create_command(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                security.clone(),
+                create,
+            )
             .await?;
         let original = source.quote_revision_id.clone().expect("source revision");
         assert_eq!(source.saved_quotes.len(), 2);
@@ -949,7 +971,7 @@ async fn topic_editor_removes_only_selected_saved_quotes_on_postgres() -> TestRe
         ] {
             let error = service
                 .update_command(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     source.id,
                     security.clone(),
                     UpdateTopicCommandInput {
@@ -970,7 +992,7 @@ async fn topic_editor_removes_only_selected_saved_quotes_on_postgres() -> TestRe
 
         let saved = service
             .update_command(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 source.id,
                 security.clone(),
                 UpdateTopicCommandInput {
@@ -992,7 +1014,7 @@ async fn topic_editor_removes_only_selected_saved_quotes_on_postgres() -> TestRe
 
         let error = service
             .update_command(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 source.id,
                 security.clone(),
                 UpdateTopicCommandInput {
@@ -1008,7 +1030,7 @@ async fn topic_editor_removes_only_selected_saved_quotes_on_postgres() -> TestRe
 
         let cleared = service
             .update_command(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 source.id,
                 security,
                 UpdateTopicCommandInput {

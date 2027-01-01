@@ -98,6 +98,7 @@ async fn create_category(
 #[tokio::test]
 async fn topic_author_controls_solution_and_authorized_read_models() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
@@ -114,7 +115,7 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
     let category = create_category(&category_service, tenant_id, admin, false).await;
     let topic = topic_service
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -224,7 +225,7 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
     ));
     let reply = reply_service
         .create(
-            tenant_id,
+            storage,
             non_author.clone(),
             topic.id,
             CreateReplyInput {
@@ -244,7 +245,7 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
         assert!(matches!(error, ForumError::Forbidden(_)));
     }
     let unchanged = topic_service
-        .get(tenant_id, author.clone(), topic.id, "en")
+        .get(storage, author.clone(), topic.id, "en")
         .await
         .expect("topic should load after refusing unauthorized writes");
     assert_eq!(unchanged.solution_reply_id, None);
@@ -263,14 +264,14 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
     }
 
     let topic_after_mark = topic_service
-        .get(tenant_id, author.clone(), topic.id, "en")
+        .get(storage, author.clone(), topic.id, "en")
         .await
         .expect("topic should load");
     assert_eq!(topic_after_mark.solution_reply_id, Some(reply.id));
 
     let page = topic_service
         .list(
-            tenant_id,
+            storage,
             author.clone(),
             ListTopicsFilter {
                 search: None,
@@ -291,14 +292,14 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
     assert_eq!(topics[0].solution_reply_id, Some(reply.id));
 
     let reply_after_mark = reply_service
-        .get(tenant_id, author.clone(), reply.id, "en")
+        .get(storage, author.clone(), reply.id, "en")
         .await
         .expect("reply should load");
     assert!(reply_after_mark.is_solution);
 
     let replies_page = reply_service
         .list_response_for_topic_with_locale_fallback(
-            tenant_id,
+            storage,
             author.clone(),
             topic.id,
             ListRepliesFilter {
@@ -324,7 +325,7 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
     };
     let replacement = reply_service
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic.id,
             CreateReplyInput {
@@ -351,7 +352,7 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
         .expect("stale clear is acknowledged without removing the replacement");
     assert!(!stale_clear);
     let after_stale_clear = topic_service
-        .get(tenant_id, author.clone(), topic.id, "en")
+        .get(storage, author.clone(), topic.id, "en")
         .await
         .expect("topic should load after stale clear");
     assert_eq!(after_stale_clear.solution_reply_id, Some(replacement.id));
@@ -368,13 +369,13 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
     assert!(cleared);
 
     let topic_after_clear = topic_service
-        .get(tenant_id, author.clone(), topic.id, "en")
+        .get(storage, author.clone(), topic.id, "en")
         .await
         .expect("topic should load after clear");
     assert_eq!(topic_after_clear.solution_reply_id, None);
 
     let reply_after_clear = reply_service
-        .get(tenant_id, author, replacement.id, "en")
+        .get(storage, author, replacement.id, "en")
         .await
         .expect("reply should load after clear");
     assert!(!reply_after_clear.is_solution);
@@ -383,6 +384,7 @@ async fn topic_author_controls_solution_and_authorized_read_models() {
 #[tokio::test]
 async fn pending_reply_cannot_be_marked_as_solution() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
@@ -397,7 +399,7 @@ async fn pending_reply_cannot_be_marked_as_solution() {
     let category = create_category(&category_service, tenant_id, admin, true).await;
     let topic = topic_service
         .create(
-            tenant_id,
+            storage,
             customer.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -414,7 +416,7 @@ async fn pending_reply_cannot_be_marked_as_solution() {
         .expect("topic should be created");
     let reply = reply_service
         .create(
-            tenant_id,
+            storage,
             customer,
             topic.id,
             CreateReplyInput {

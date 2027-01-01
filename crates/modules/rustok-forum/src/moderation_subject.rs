@@ -213,15 +213,24 @@ async fn apply_inside_transaction(
                 effective_until: None,
             },
         ) => {
-            let topic = TopicService::find_topic_in_tx(transaction, tenant_id, command.subject.id)
-                .await
-                .map_err(forum_error)?;
+            let topic = TopicService::find_topic_in_tx(
+                transaction,
+                rustok_api::StorageScope::try_from(tenant_id)?,
+                command.subject.id,
+            )
+            .await
+            .map_err(forum_error)?;
             if topic.is_locked {
                 false
             } else {
-                TopicService::set_locked_in_tx(transaction, tenant_id, command.subject.id, true)
-                    .await
-                    .map_err(forum_error)?;
+                TopicService::set_locked_in_tx(
+                    transaction,
+                    rustok_api::StorageScope::try_from(tenant_id)?,
+                    command.subject.id,
+                    true,
+                )
+                .await
+                .map_err(forum_error)?;
                 publish_forum_topic_projection_on_postgres_in_tx(
                     Some(event_bus),
                     transaction,
@@ -359,7 +368,12 @@ async fn apply_reply_non_public_status_effect_in_tx(
     reply_id: Uuid,
     target: ReplyStatus,
 ) -> ForumResult<bool> {
-    let reply = ReplyService::find_reply_in_tx(transaction, tenant_id, reply_id).await?;
+    let reply = ReplyService::find_reply_in_tx(
+        transaction,
+        crate::services::storage_scope(tenant_id)?,
+        reply_id,
+    )
+    .await?;
     if reply.status == target {
         return Ok(false);
     }
@@ -367,10 +381,24 @@ async fn apply_reply_non_public_status_effect_in_tx(
     reply.status.validate_transition(&target)?;
     let topic_id = reply.topic_id;
     let old_status = reply.status.to_string();
-    ReplyService::set_status_in_tx(transaction, tenant_id, reply_id, target).await?;
+    ReplyService::set_status_in_tx(
+        transaction,
+        crate::services::storage_scope(tenant_id)?,
+        reply_id,
+        target,
+    )
+    .await?;
 
     let changed_category_id = if reply.status == ReplyStatus::Approved {
-        Some(apply_publication_change_in_tx(transaction, tenant_id, &reply, false).await?)
+        Some(
+            apply_publication_change_in_tx(
+                transaction,
+                crate::services::storage_scope(tenant_id)?,
+                &reply,
+                false,
+            )
+            .await?,
+        )
     } else {
         None
     };
@@ -419,9 +447,10 @@ async fn apply_reply_removed_effect_in_tx(
     actor_id: Option<Uuid>,
     reply_id: Uuid,
 ) -> ForumResult<bool> {
+    let storage = crate::services::storage_scope(tenant_id)?;
     let outcome = ReplyService::remove_in_tx(
         transaction,
-        tenant_id,
+        storage,
         reply_id,
         DeleteSnapshotReason::Moderation,
     )
@@ -446,7 +475,7 @@ async fn apply_reply_removed_effect_in_tx(
         publish_forum_category_projection_on_postgres_in_tx(
             Some(event_bus),
             transaction,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             actor_id,
             outcome.category_id,
         )
@@ -456,7 +485,7 @@ async fn apply_reply_removed_effect_in_tx(
         publish_forum_topic_projection_on_postgres_in_tx(
             Some(event_bus),
             transaction,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             actor_id,
             outcome.topic_id,
         )
@@ -587,9 +616,13 @@ async fn lock_active_subject_and_revision(
         }
     }
     if kind == ModerationSubjectKind::ForumPost {
-        let reply = ReplyService::find_reply_in_tx(transaction, tenant_id, subject_id)
-            .await
-            .map_err(forum_error)?;
+        let reply = ReplyService::find_reply_in_tx(
+            transaction,
+            rustok_api::StorageScope::try_from(tenant_id)?,
+            subject_id,
+        )
+        .await
+        .map_err(forum_error)?;
         if reply.topic_id != parent_topic_id {
             return Err(PortError::conflict(
                 "forum.moderation_subject_parent_changed",

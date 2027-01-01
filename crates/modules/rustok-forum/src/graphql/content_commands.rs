@@ -107,7 +107,7 @@ impl ForumContentCommandMutation {
         let topic = runtime
             .topic_service(db.clone(), event_bus.clone())
             .create_command_with_audience_context(
-                tenant_id,
+                storage,
                 security(auth),
                 audience_context,
                 CreateTopicCommandInput {
@@ -161,7 +161,7 @@ impl ForumContentCommandMutation {
             .topic_service(db.clone(), event_bus.clone())
             .with_quote_audience_context(quote_context)
             .update_command(
-                tenant_id,
+                storage,
                 topic_id,
                 security(auth),
                 UpdateTopicCommandInput {
@@ -213,7 +213,7 @@ impl ForumContentCommandMutation {
         let reply = runtime
             .reply_service(db.clone(), event_bus.clone())
             .create_command_with_audience_context(
-                tenant_id,
+                storage,
                 security(auth),
                 topic_id,
                 audience_context,
@@ -263,7 +263,7 @@ impl ForumContentCommandMutation {
             .reply_service(db.clone(), event_bus.clone())
             .with_quote_audience_context(quote_context)
             .update_command(
-                tenant_id,
+                storage,
                 reply_id,
                 security(auth),
                 UpdateReplyCommandInput {

@@ -118,6 +118,7 @@ async fn create_category(
 #[tokio::test]
 async fn visible_topic_summary_and_current_mark_share_owner_policy() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let reader = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let anonymous = SecurityContext::new(UserRole::Customer, None);
@@ -126,7 +127,7 @@ async fn visible_topic_summary_and_current_mark_share_owner_policy() {
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -144,7 +145,7 @@ async fn visible_topic_summary_and_current_mark_share_owner_policy() {
     ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            storage,
             author,
             topic.id,
             CreateReplyInput {
@@ -236,7 +237,7 @@ async fn channel_restricted_topic_cannot_be_enriched_or_marked_outside_its_chann
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author,
             CreateTopicInput {
                 locale: "en".into(),
@@ -348,7 +349,7 @@ async fn unread_only_skips_read_and_hidden_topics_without_sparse_pages_or_raw_cu
         let slug = format!("unread-page-{index}");
         let topic = writer
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 author.clone(),
                 CreateTopicInput {
                     locale: "en".into(),

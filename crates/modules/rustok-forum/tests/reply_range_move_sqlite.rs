@@ -127,7 +127,7 @@ async fn create_topic(
     Ok(TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -156,7 +156,7 @@ async fn create_reply(
     Ok(ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             topic_id,
             CreateReplyInput {

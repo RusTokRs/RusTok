@@ -2,7 +2,7 @@
 use super::*;
 use crate::entities::{forum_category, forum_user_stat};
 use rustok_core::MigrationSource;
-use sea_orm::{ConnectOptions, Database, TransactionTrait};
+use sea_orm::{ActiveModelTrait, ConnectOptions, Database, TransactionTrait};
 use sea_orm_migration::SchemaManager;
 
 #[tokio::test]
@@ -105,9 +105,14 @@ async fn finalized_import_reconciles_archived_thread_but_keeps_nonarchived_count
             .insert(&txn)
             .await
             .unwrap();
-            TopicService::adjust_reply_count_in_tx(&txn, tenant, id, 1)
-                .await
-                .unwrap();
+            TopicService::adjust_reply_count_in_tx(
+                &txn,
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                id,
+                1,
+            )
+            .await
+            .unwrap();
             CategoryService::adjust_counters_in_tx(
                 &txn,
                 crate::services::storage_scope(tenant).unwrap(),
@@ -121,17 +126,24 @@ async fn finalized_import_reconciles_archived_thread_but_keeps_nonarchived_count
                 .await
                 .unwrap();
         }
-        let mut active: forum_topic::ActiveModel =
-            TopicService::find_topic_in_tx(&txn, tenant, topic_id)
-                .await
-                .unwrap()
-                .into();
+        let mut active: forum_topic::ActiveModel = TopicService::find_topic_in_tx(
+            &txn,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            topic_id,
+        )
+        .await
+        .unwrap()
+        .into();
         active.status = Set(status);
         active.is_locked = Set(status == TopicStatus::Archived);
         let topic = active.update(&txn).await.unwrap();
-        reconcile_finalized_import_topic_aggregates_in_tx(&txn, &topic)
-            .await
-            .unwrap();
+        reconcile_finalized_import_topic_aggregates_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant).unwrap(),
+            &topic,
+        )
+        .await
+        .unwrap();
         txn.commit().await.unwrap();
 
         let counted = if status == TopicStatus::Archived {

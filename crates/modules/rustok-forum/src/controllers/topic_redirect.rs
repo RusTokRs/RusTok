@@ -101,7 +101,7 @@ pub(crate) async fn redirect_merged_topic(
     .map_err(super::map_forum_error)?;
     let canonical_topic = super::topics::topic_audience_read_service(&runtime)
         .get_authenticated_owner_visible_with_audience_context(
-            tenant.id,
+            storage,
             security,
             audience_context,
             resolution.canonical_topic_id,
@@ -253,7 +253,7 @@ mod tests {
     ) -> TestResult<Uuid> {
         Ok(TopicService::new(db.clone(), event_bus.clone())
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security,
                 CreateTopicInput {
                     locale: "en".to_string(),

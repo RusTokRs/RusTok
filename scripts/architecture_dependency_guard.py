@@ -352,6 +352,10 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
         "services/topic_merge.rs", "services/topic_merge_follow_up_reconciliation.rs",
         "graphql/topic_merge_mutation.rs", "graphql/topic_slug_rename_mutation.rs",
         "graphql/topic_route_query.rs", "services/topic_route.rs",
+        "services/topic_route_tombstone_visibility.rs", "services/topic_visibility.rs",
+        "services/topic_audience_read.rs", "services/topic_audience_list.rs",
+        "services/reply_audience_read.rs", "services/reply.rs", "services/reply_facade.rs",
+        "services/posting_rate.rs", "services/reply_publication.rs",
         "services/topic_canonical_resolution.rs",
         "graphql/category_route_query.rs", "services/category_route.rs",
         "graphql/category_lifecycle_mutation.rs", "services/category_lifecycle.rs",
@@ -360,6 +364,7 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
         "services/category.rs", "services/category_owner.rs",
         "services/category_command.rs", "services/category_policy.rs",
         "services/category_visibility.rs", "services/category_taxonomy_read.rs",
+        "services/category_audience_read.rs", "services/public_discovery.rs",
         "services/category_taxonomy_tree_read.rs", "services/category_taxonomy_sync.rs",
         "graphql/category_command_mutation.rs", "graphql/category_policy.rs",
     )

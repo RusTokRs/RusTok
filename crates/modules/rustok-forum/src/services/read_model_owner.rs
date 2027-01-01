@@ -94,7 +94,11 @@ impl ForumReadModelService {
             ForumCategoryAudienceVisibilityService::without_facts_provider(self.db.clone())
                 .with_taxonomy_port(self.taxonomy_port.clone())
                 .with_settings_providers(self.settings.clone());
-        if !viewer.is_authenticated() && !visibility.anonymous_reading_allowed(tenant_id).await? {
+        if !viewer.is_authenticated()
+            && !visibility
+                .anonymous_reading_allowed(crate::services::storage_scope(tenant_id)?)
+                .await?
+        {
             return Ok(CategoryCursorPage {
                 items: Vec::new(),
                 next_cursor: None,
@@ -170,7 +174,11 @@ impl ForumReadModelService {
         let mut admitted = Vec::with_capacity(limit + 1);
         for row in rows {
             if visibility
-                .is_category_visible(tenant_id, row.owner.id, &viewer)
+                .is_category_visible(
+                    crate::services::storage_scope(tenant_id)?,
+                    row.owner.id,
+                    &viewer,
+                )
                 .await?
             {
                 admitted.push(row);
@@ -221,7 +229,7 @@ impl ForumReadModelService {
                 .collect::<HashMap<_, _>>();
             for id in &admitted_ids {
                 if !visibility
-                    .is_category_visible(tenant_id, *id, &viewer)
+                    .is_category_visible(crate::services::storage_scope(tenant_id)?, *id, &viewer)
                     .await?
                 {
                     // Do not identify a category that is no longer visible.
@@ -735,7 +743,12 @@ impl ForumReadModelService {
             .filter(Expr::cust("deleted_at IS NULL"))
             .filter(topic_owner_read_condition(security));
         if let Some(scope) = scope.as_ref() {
-            base = apply_storefront_visibility(base, tenant_id, scope, &hidden_category_ids);
+            base = apply_storefront_visibility(
+                base,
+                super::storage_scope(tenant_id)?,
+                scope,
+                &hidden_category_ids,
+            );
             if !self
                 .settings
                 .module_settings(tenant_id)

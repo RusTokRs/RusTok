@@ -303,12 +303,9 @@ impl VoteService {
             &security,
             Resource::ForumReplies,
         )?;
-        let reply = crate::services::ReplyService::find_reply_for_update_in_tx(
-            &txn,
-            storage.for_adapter(),
-            reply_id,
-        )
-        .await?;
+        let reply =
+            crate::services::ReplyService::find_reply_for_update_in_tx(&txn, storage, reply_id)
+                .await?;
         if reply.status != ReplyStatus::Approved {
             return Err(ForumError::Validation(
                 "Only approved replies can receive votes".to_string(),

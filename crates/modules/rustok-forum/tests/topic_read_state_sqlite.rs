@@ -95,7 +95,7 @@ async fn create_topic_with_revision_and_two_public_replies(
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let topic = topics
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -112,7 +112,7 @@ async fn create_topic_with_revision_and_two_public_replies(
         .expect("topic should be created");
     topics
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
             author,
             UpdateTopicInput {
@@ -134,7 +134,7 @@ async fn create_topic_with_revision_and_two_public_replies(
     for content in ["First", "Second"] {
         replies
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 reader.clone(),
                 topic.id,
                 CreateReplyInput {

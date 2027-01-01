@@ -97,7 +97,7 @@ mod tests {
         let topic = TopicService::new(db.clone(), event_bus.clone())
             .with_settings_providers(providers_without_posting_cooldown())
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security.clone(),
                 CreateTopicInput {
                     locale: "en".to_string(),
@@ -118,7 +118,7 @@ mod tests {
         for content in ["first", "second", "third"] {
             service
                 .create(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     security.clone(),
                     topic.id,
                     CreateReplyInput {
@@ -133,7 +133,7 @@ mod tests {
 
         let page = service
             .list_response_for_topic_with_locale_fallback(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security,
                 topic.id,
                 ListRepliesFilter {

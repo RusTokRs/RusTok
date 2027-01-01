@@ -76,6 +76,6 @@ Deliberate public modules and exports:
 server feature. `with_channel_policy` binds an already verified owner policy
 to `ChannelPublicationScope` (project, Channel ID/slug, revision), rejecting
 invalid defaults and out-of-set or cyclic fallbacks. `matches_request`,
-`admits` and `exact_candidates` give consumers one exact language grammar;
+`admits`, `exact_candidates` and `select_exact` give consumers one exact language grammar;
 no base-tag expansion or unrelated platform fallback is admitted in a
 Channel scope. This snapshot grants no authoring or write authority.

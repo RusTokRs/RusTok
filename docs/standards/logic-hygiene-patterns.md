@@ -3268,6 +3268,13 @@ let category = self.taxonomy()?
   exact metadata translation and route-history import must use the same
   immediate SQLite writer boundary before reading their revision/route ledgers.
 
+  **Forum example:** a deferred reply deletion or topic restoration could read
+  a snapshot before its first write, then fail to upgrade the transaction after
+  a concurrent commit. Start the owner transaction with
+  `let txn = begin_storage_write(&self.db).await?;` before reading lifecycle
+  state. Detect these entry points with `rg -n 'fn (delete|restore)|begin_storage_write|\.begin\(' crates/modules/rustok-forum/src/services/{topic,reply}_owner.rs`.
+  See [platform writer admission](../../crates/libs/rustok-api/src/bound_table.rs).
+
 ---
 
 ### Pattern 38: Silent Domain Event Discard (`P-SILENT-EVENT-DISCARD`)

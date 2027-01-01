@@ -387,7 +387,7 @@ async fn run_deletion_acl_ordering_proof(db: &DatabaseConnection) -> TestResult<
     let after_hide_revision = max_owner_revision(db, fixture.tenant_id).await?;
     TopicService::new(db.clone(), bus)
         .delete(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
             fixture.deleted_topic_id,
             admin_security(fixture.admin_id),
         )
@@ -656,14 +656,14 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
     let topics = TopicService::new(db.clone(), bus.clone());
     let hidden_reply_topic = topics
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             customer_security(),
             topic_input(category.id, "D8 reply owner topic", "d8-reply-owner-topic"),
         )
         .await?;
     let deleted_topic = topics
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             customer_security(),
             topic_input(
                 category.id,
@@ -674,14 +674,14 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
         .await?;
     let acl_topic = topics
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             customer_security(),
             topic_input(category.id, "D8 ACL topic d8acltopicmarker", "d8-acl-topic"),
         )
         .await?;
     let reply = ReplyService::new(db.clone(), bus.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             customer_security(),
             hidden_reply_topic.id,
             CreateReplyInput {

@@ -66,19 +66,19 @@ See [the decision](../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
   tenant policy; standalone quote writes enforce the same author edit window as inline updates.
 - `ForumQuoteCommandService::set_topic_quotes(tenant_id, topic_id, security, SetForumQuotesInput) -> ForumRelationSnapshotResponse`
 - `ForumQuoteCommandService::set_reply_quotes(tenant_id, reply_id, security, SetForumQuotesInput) -> ForumRelationSnapshotResponse`
-- `TopicService::create_command(tenant_id, security, CreateTopicCommandInput) -> TopicResponse`
-- `TopicService::create_with_audience_context(tenant_id, security, PortContext, CreateTopicInput) -> TopicResponse`
-- `TopicService::create_command_with_audience_context(tenant_id, security, PortContext, CreateTopicCommandInput) -> TopicResponse`
+- `TopicService::create_command(storage: StorageScope, security, CreateTopicCommandInput) -> TopicResponse`
+- `TopicService::create_with_audience_context(storage: StorageScope, security, PortContext, CreateTopicInput) -> TopicResponse`
+- `TopicService::create_command_with_audience_context(storage: StorageScope, security, PortContext, CreateTopicCommandInput) -> TopicResponse`
 - `TopicService::with_audience_facts(db, event_bus, SharedForumAudienceFactsPort) -> TopicService`
 - `pub struct ForumTopicCreateAudienceAuthorizationService`, `ForumTopicCreateAudienceAuthorization`
 - `pub struct graphql::ForumGraphqlRuntimeData`; `graphql::attach_schema_data(GraphqlRuntimeInputs)`
-- `TopicService::update_command(tenant_id, topic_id, security, UpdateTopicCommandInput) -> TopicResponse`
-- `ReplyService::create_command(tenant_id, security, topic_id, CreateReplyCommandInput) -> ReplyResponse`
-- `ReplyService::create_with_audience_context(tenant_id, security, topic_id, PortContext, CreateReplyInput) -> ReplyResponse`
-- `ReplyService::create_command_with_audience_context(tenant_id, security, topic_id, PortContext, CreateReplyCommandInput) -> ReplyResponse`
+- `TopicService::update_command(storage: StorageScope, topic_id, security, UpdateTopicCommandInput) -> TopicResponse`
+- `ReplyService::create_command(storage: StorageScope, security, topic_id, CreateReplyCommandInput) -> ReplyResponse`
+- `ReplyService::create_with_audience_context(storage: StorageScope, security, topic_id, PortContext, CreateReplyInput) -> ReplyResponse`
+- `ReplyService::create_command_with_audience_context(storage: StorageScope, security, topic_id, PortContext, CreateReplyCommandInput) -> ReplyResponse`
 - `ReplyService::with_audience_facts(db, event_bus, SharedForumAudienceFactsPort) -> ReplyService`
 - `pub struct ForumReplyCreateAudienceAuthorizationService`, `ForumReplyCreateAudienceAuthorization`
-- `ReplyService::update_command(tenant_id, reply_id, security, UpdateReplyCommandInput) -> ReplyResponse`
+- `ReplyService::update_command(storage: StorageScope, reply_id, security, UpdateReplyCommandInput) -> ReplyResponse`
 - `CategoryService::tree(storage, security, CategoryTreeQuery) -> CategoryTreeResponse`
 - `CategoryService::move_category(storage, category_id, security, MoveCategoryInput) -> MoveCategoryResponse`
 - `CategoryService::reorder_siblings(storage, security, ReorderCategorySiblingsInput) -> ReorderCategorySiblingsResponse`
@@ -451,6 +451,7 @@ names are unchanged.
 - Hide/reject and public/solution removal publish topic projection invalidation atomically with existing category/status events. Exact receipt replay and same-target hide/reject remain no-write paths. No transport payload or Leptos/Next.js contract changes.
 - Run `npm run verify:forum:moderation-effects` and `npm run test:verify:forum:moderation-effects` for supplemental guards. `cargo test -p rustok-forum --test logic_review_remediation_sqlite trusted_moderation_effects` mounts the shared SQLite/PostgreSQL owner matrix; set `RUSTOK_FORUM_TEST_DATABASE_URL` for PostgreSQL. Rust service/concurrency execution remains required. See [effects verification](./docs/forum-moderation-effect-postgres-contract.md).
 ### Delete policy admission
+- `TopicService::{delete, restore}` and `ReplyService::{delete, restore}` take the admitted `StorageScope` as their first argument. REST and GraphQL derive it from the current request. Moderation binds its trusted command to the same reply-removal operation.
 - Public topic/reply `delete` commands repeat ownership and author-policy admission after their source write fence using transactional Forum settings. Preflight is only an early refusal. Snapshot capture and destructive writes occur after this admission; rejection preserves source/body/revision/solution/statistics state, snapshots and outbox.
 - Default-only services (no settings readers) retain canonical defaults. When a host configures a static settings reader, an absent transactional reader fails with `FORUM_TRANSACTIONAL_SETTINGS_UNAVAILABLE` instead of replacing stored policy with defaults; read-only consumers remain supported. A transaction-only configuration fails ordinary and transactional policy reads with `FORUM_STATIC_SETTINGS_UNAVAILABLE`. REST/GraphQL/native composition uses `ForumSettingsProviders::from_optional_readers` to retain both options; only an actually empty pair denotes default-only services. A functioning paired reader with no saved row retains defaults, and reader failures propagate. This shared rule covers every transactional settings consumer, including edit, quote, slug, posting, vote and delete commands; see [Transactional settings capability](../../../DECISIONS/2026-11-26-forum-transactional-settings-capability.md).
 - GraphQL default-setting reads (topic order and topic/reply page sizes) propagate the typed `ForumError` unchanged, including aliased fields. Missing capability retains its exact stable code and `retryable: false`; transient reader failure retains `FORUM_CAPABILITY_FAILURE`, `retryable: true` and `retryAfter: 5`, without exposing owner diagnostics. `cargo test -p rustok-forum --test graphql_settings_error_contract` covers the default-setting branches, including both audience reply connections.

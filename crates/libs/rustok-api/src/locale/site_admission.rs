@@ -108,7 +108,7 @@ impl SiteLocaleAdmission {
         let Ok(requested) = RuntimeLocale::new(locale) else {
             return Vec::new();
         };
-        if !self.admits(requested.as_str()) {
+        if !self.admits(requested.as_str()) || !self.admits(&self.default_locale) {
             return Vec::new();
         }
         let mut candidates = vec![requested.as_str().to_owned()];
@@ -124,6 +124,31 @@ impl SiteLocaleAdmission {
             candidates.push(self.default_locale.clone());
         }
         candidates
+    }
+
+    /// Select the first existing exact translation in the configured chain.
+    /// No base-tag, lexical or unrelated platform fallback is introduced.
+    pub fn select_exact<'a, T>(
+        &self,
+        locale: &str,
+        items: &'a [T],
+        locale_of: impl Fn(&T) -> &str,
+    ) -> Option<(&'a T, String)> {
+        self.exact_candidates(locale)
+            .into_iter()
+            .find_map(|candidate| {
+                items
+                    .iter()
+                    .find(|item| super::locale_tags_match(locale_of(item), &candidate))
+                    .map(|item| (item, candidate))
+            })
+    }
+
+    pub fn matches_publication(&self, tenant_id: Uuid, slug: &str, locale: &str) -> bool {
+        self.channel
+            .as_ref()
+            .is_some_and(|scope| scope.tenant_id == tenant_id && scope.slug == slug)
+            && self.admits(locale)
     }
 
     pub fn enabled_locales(&self) -> impl Iterator<Item = &str> {

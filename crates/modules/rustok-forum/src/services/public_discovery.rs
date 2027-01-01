@@ -1,4 +1,5 @@
 use crate::ports::taxonomy::ForumTaxonomyPort;
+use rustok_api::StorageScope;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
@@ -59,8 +60,10 @@ impl ForumPublicDiscoveryService {
 
     /// Call before public candidate enumeration (SEO bulk and Search ingestion)
     /// so a disabled tenant cannot leak raw identifiers through a cursor.
-    pub async fn anonymous_reading_allowed(&self, tenant_id: Uuid) -> ForumResult<bool> {
-        self.settings.anonymous_reading_allowed(tenant_id).await
+    pub async fn anonymous_reading_allowed(&self, storage: StorageScope) -> ForumResult<bool> {
+        self.settings
+            .anonymous_reading_allowed(storage.for_adapter())
+            .await
     }
 
     /// Returns a category only when it is visible to an anonymous public
@@ -68,7 +71,7 @@ impl ForumPublicDiscoveryService {
     /// audience layer.
     pub async fn get_public_category_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
@@ -76,7 +79,7 @@ impl ForumPublicDiscoveryService {
         match self
             .categories
             .get_public_storefront_visible_with_locale_fallback(
-                tenant_id,
+                storage,
                 category_id,
                 locale,
                 fallback_locale,
@@ -95,7 +98,7 @@ impl ForumPublicDiscoveryService {
     /// represented by `None`.
     pub async fn get_public_topic_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
@@ -103,7 +106,7 @@ impl ForumPublicDiscoveryService {
     ) -> ForumResult<Option<TopicResponse>> {
         self.topics
             .get_public_storefront_visible_with_locale_fallback(
-                tenant_id,
+                storage,
                 topic_id,
                 locale,
                 fallback_locale,
@@ -117,7 +120,7 @@ impl ForumPublicDiscoveryService {
     /// is loaded only after the parent decision succeeds.
     pub async fn get_public_reply_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
@@ -126,7 +129,7 @@ impl ForumPublicDiscoveryService {
     ) -> ForumResult<Option<ReplyResponse>> {
         self.replies
             .get_public_storefront_visible_with_locale_fallback(
-                tenant_id,
+                storage,
                 reply_id,
                 locale,
                 fallback_locale,

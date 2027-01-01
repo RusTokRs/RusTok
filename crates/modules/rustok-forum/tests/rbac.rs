@@ -94,6 +94,7 @@ async fn create_category(
 #[tokio::test]
 async fn customer_permissions_are_enforced_in_forum_services() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
@@ -106,7 +107,7 @@ async fn customer_permissions_are_enforced_in_forum_services() {
 
     let denied_category = category_service
         .create(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            storage,
             customer.clone(),
             CreateCategoryInput {
                 locale: "en".to_string(),
@@ -128,7 +129,7 @@ async fn customer_permissions_are_enforced_in_forum_services() {
 
     let topic = topic_service
         .create(
-            tenant_id,
+            storage,
             customer.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -146,7 +147,7 @@ async fn customer_permissions_are_enforced_in_forum_services() {
 
     let denied_topic_update = topic_service
         .update(
-            tenant_id,
+            storage,
             topic.id,
             other_customer.clone(),
             UpdateTopicInput {
@@ -164,7 +165,7 @@ async fn customer_permissions_are_enforced_in_forum_services() {
 
     topic_service
         .update(
-            tenant_id,
+            storage,
             topic.id,
             customer.clone(),
             UpdateTopicInput {
@@ -181,7 +182,7 @@ async fn customer_permissions_are_enforced_in_forum_services() {
 
     let reply = reply_service
         .create(
-            tenant_id,
+            storage,
             customer.clone(),
             topic.id,
             CreateReplyInput {
@@ -195,7 +196,7 @@ async fn customer_permissions_are_enforced_in_forum_services() {
 
     let denied_reply_update = reply_service
         .update(
-            tenant_id,
+            storage,
             reply.id,
             other_customer,
             UpdateReplyInput {
@@ -209,7 +210,7 @@ async fn customer_permissions_are_enforced_in_forum_services() {
 
     reply_service
         .update(
-            tenant_id,
+            storage,
             reply.id,
             customer.clone(),
             UpdateReplyInput {
@@ -224,14 +225,14 @@ async fn customer_permissions_are_enforced_in_forum_services() {
 
     // Author deletion is off by default (`allow_user_content_deletion = false`).
     let denied_reply_delete = reply_service
-        .delete(tenant_id, reply.id, customer.clone())
+        .delete(storage, reply.id, customer.clone())
         .await
         .expect_err("author deletion should be disabled by default");
     assert!(matches!(denied_reply_delete, ForumError::Forbidden(_)));
 
     let page = topic_service
         .list(
-            tenant_id,
+            storage,
             customer,
             ListTopicsFilter {
                 search: None,
@@ -255,6 +256,7 @@ async fn customer_permissions_are_enforced_in_forum_services() {
 #[tokio::test]
 async fn moderation_requires_moderate_scope() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
@@ -269,7 +271,7 @@ async fn moderation_requires_moderate_scope() {
     let category = create_category(&category_service, tenant_id, admin.clone()).await;
     let topic = topic_service
         .create(
-            tenant_id,
+            storage,
             customer.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -286,7 +288,7 @@ async fn moderation_requires_moderate_scope() {
         .expect("topic should be created");
     let reply = reply_service
         .create(
-            tenant_id,
+            storage,
             customer,
             topic.id,
             CreateReplyInput {
@@ -345,7 +347,7 @@ async fn create_forum_topic(
 ) -> Uuid {
     topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author,
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -366,6 +368,7 @@ async fn create_forum_topic(
 #[tokio::test]
 async fn author_topic_deletion_follows_the_tenant_policy_and_staff_are_not_affected() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let category =
         create_category(&CategoryService::new(db.clone()), tenant_id, admin.clone()).await;
@@ -384,12 +387,12 @@ async fn author_topic_deletion_follows_the_tenant_policy_and_staff_are_not_affec
     )
     .await;
     let denied = closed
-        .delete(tenant_id, own_topic, author.clone())
+        .delete(storage, own_topic, author.clone())
         .await
         .expect_err("author deletion should be disabled by default");
     assert!(matches!(denied, ForumError::Forbidden(_)));
     let denied_other = closed
-        .delete(tenant_id, own_topic, other_customer)
+        .delete(storage, own_topic, other_customer)
         .await
         .expect_err("another customer must never delete the topic");
     assert!(matches!(denied_other, ForumError::Forbidden(_)));
@@ -400,7 +403,7 @@ async fn author_topic_deletion_follows_the_tenant_policy_and_staff_are_not_affec
             serde_json::json!({ "allow_user_content_deletion": true }),
         ),
     );
-    open.delete(tenant_id, own_topic, author.clone())
+    open.delete(storage, own_topic, author.clone())
         .await
         .expect("author should delete own topic when the policy allows it");
 
@@ -408,7 +411,7 @@ async fn author_topic_deletion_follows_the_tenant_policy_and_staff_are_not_affec
     let staff_topic =
         create_forum_topic(&closed, tenant_id, category.id, author, "staff-target").await;
     closed
-        .delete(tenant_id, staff_topic, admin)
+        .delete(storage, staff_topic, admin)
         .await
         .expect("administrators are not limited by the author policy");
 }
@@ -416,6 +419,7 @@ async fn author_topic_deletion_follows_the_tenant_policy_and_staff_are_not_affec
 #[tokio::test]
 async fn author_reply_deletion_follows_the_tenant_policy() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let category =
         create_category(&CategoryService::new(db.clone()), tenant_id, admin.clone()).await;
@@ -435,7 +439,7 @@ async fn author_reply_deletion_follows_the_tenant_policy() {
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let reply = reply_service
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic,
             CreateReplyInput {
@@ -448,7 +452,7 @@ async fn author_reply_deletion_follows_the_tenant_policy() {
         .expect("reply should be created");
 
     let denied = reply_service
-        .delete(tenant_id, reply.id, author.clone())
+        .delete(storage, reply.id, author.clone())
         .await
         .expect_err("author reply deletion should be disabled by default");
     assert!(matches!(denied, ForumError::Forbidden(_)));
@@ -458,7 +462,7 @@ async fn author_reply_deletion_follows_the_tenant_policy() {
             serde_json::json!({ "allow_user_content_deletion": true }),
         ),
     );
-    open.delete(tenant_id, reply.id, author)
+    open.delete(storage, reply.id, author)
         .await
         .expect("author should delete own reply when the policy allows it");
 }
@@ -486,7 +490,7 @@ async fn update_only_role_edits_its_own_topic_and_never_deletes_it() {
     );
     topics
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic_id,
             update_only.clone(),
             UpdateTopicInput {
@@ -502,7 +506,11 @@ async fn update_only_role_edits_its_own_topic_and_never_deletes_it() {
         .expect("a role with Update edits its own topic");
 
     let denied = topics
-        .delete(tenant_id, topic_id, update_only)
+        .delete(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            update_only,
+        )
         .await
         .expect_err("a role without Delete must not delete its own topic");
     assert!(matches!(denied, ForumError::Forbidden(_)));

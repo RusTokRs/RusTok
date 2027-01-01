@@ -106,7 +106,7 @@ async fn create_topic(
 ) -> Uuid {
     topics
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: "en".into(),
@@ -132,12 +132,13 @@ async fn add_two_public_replies_and_revision(
     author: SecurityContext,
     reader: SecurityContext,
 ) {
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let replies = ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     for content in ["First reply", "Second reply"] {
         replies
             .create(
-                tenant_id,
+                storage,
                 reader.clone(),
                 topic_id,
                 CreateReplyInput {
@@ -152,7 +153,7 @@ async fn add_two_public_replies_and_revision(
     TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .update(
-            tenant_id,
+            storage,
             topic_id,
             author,
             UpdateTopicInput {
@@ -422,6 +423,7 @@ async fn category_and_all_read_are_bounded_resumable_and_scope_safe() {
 #[tokio::test]
 async fn repeated_topic_mark_clears_late_approval_without_regression() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let reader = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let category = create_category(
@@ -447,7 +449,7 @@ async fn repeated_topic_mark_clears_late_approval_without_regression() {
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let first_pending = replies
         .create(
-            tenant_id,
+            storage,
             reader.clone(),
             topic_id,
             CreateReplyInput {
@@ -460,7 +462,7 @@ async fn repeated_topic_mark_clears_late_approval_without_regression() {
         .expect("first pending reply should be created");
     let second_pending = replies
         .create(
-            tenant_id,
+            storage,
             reader.clone(),
             topic_id,
             CreateReplyInput {

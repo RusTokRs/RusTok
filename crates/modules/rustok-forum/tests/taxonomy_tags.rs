@@ -108,7 +108,7 @@ async fn topic_tags_are_synced_into_forum_topic_tags_without_legacy_json() {
     let category = create_category(&category_service, tenant_id, admin.clone()).await;
     let topic = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -192,7 +192,7 @@ async fn topic_tag_sync_reuses_existing_global_taxonomy_term() {
     let category = create_category(&category_service, tenant_id, admin.clone()).await;
     let topic = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             CreateTopicInput {
                 locale: "en".to_string(),

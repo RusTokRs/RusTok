@@ -924,3 +924,17 @@ durable retirement and an admitted Media generation fence. Regression source
 covers deletion, tenant mismatch, old prepared write refusal, group retirement
 replay and cleanup after an unknown result. PostgreSQL contention and runtime
 execution are unverified. No tenant-deletion barrier is removed.
+
+## Channel-owned SEO public route language selection (2027-01-01)
+
+Public Category SEO resolves its neutral publication policy before reads.
+The existing Taxonomy owner materializer selects only an exact admitted
+translation, omits categories without one, and filters disabled translation
+inventory and alternate slugs. Route keys use the same configured candidate
+order, retaining ambiguity refusal and tenant binding. Product-owned
+Category SEO copy and cover use the selected effective locale; no new
+Tenant/Channel package edge or duplicate Category owner is introduced.
+Independent and strict hierarchy authoring reads retain their existing
+semantics.
+
+53 scoped Taxonomy cases passed, including actual SQLite configured fallback, exclusion of a disabled alias and owner category projection.

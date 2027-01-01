@@ -57,6 +57,8 @@ async fn storefront_forum_topic_page_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
+        let storage = rustok_api::StorageScope::admitted(&tenant, auth.as_ref(), None)
+            .map_err(ServerFnError::new)?;
         if audience
             .as_ref()
             .is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant))
@@ -141,8 +143,7 @@ async fn storefront_forum_topic_page_native(
             .with_settings_providers(settings_providers.clone());
             let page = service
                 .list_topics_with_unread_audience_visible(
-                    rustok_api::StorageScope::admitted(&tenant, Some(auth), None)
-                        .map_err(|_| ServerFnError::new("Forum storage admission refused"))?,
+                    storage,
                     security,
                     audience_context,
                     filter,
@@ -189,7 +190,7 @@ async fn storefront_forum_topic_page_native(
         .with_settings_providers(settings_providers);
         let page = service
             .list_public_storefront_visible_with_locale_fallback(
-                tenant.id,
+                storage,
                 filter,
                 Some(tenant.default_locale.as_str()),
                 request.channel_slug.as_deref(),
@@ -336,6 +337,8 @@ async fn storefront_forum_reply_page_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
+        let storage = rustok_api::StorageScope::admitted(&tenant, auth.as_ref(), None)
+            .map_err(ServerFnError::new)?;
         if audience
             .as_ref()
             .is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant))
@@ -407,7 +410,7 @@ async fn storefront_forum_reply_page_native(
             .map_err(server_error)?;
             let page = service
                 .list_authenticated_storefront_visible_with_audience_context(
-                    tenant.id,
+                    storage,
                     security,
                     audience_context,
                     topic_id,
@@ -425,7 +428,7 @@ async fn storefront_forum_reply_page_native(
 
         let page = service
             .list_public_storefront_visible_with_locale_fallback(
-                tenant.id,
+                storage,
                 topic_id,
                 filter,
                 Some(tenant.default_locale.as_str()),

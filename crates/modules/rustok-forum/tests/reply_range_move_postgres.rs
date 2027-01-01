@@ -40,7 +40,7 @@ async fn postgres_range_move_transfers_solution_without_duplicate_cascade() -> T
             .with_settings_providers(posting_cooldown::zero_cooldown_providers());
         let mut ids = Vec::new();
         for slug in ["range-source", "range-target"] {
-            ids.push(topics.create(tenant_id, admin.clone(), CreateTopicInput {
+            ids.push(topics.create(rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), admin.clone(), CreateTopicInput {
                 locale: "en".into(), category_id: category.id, title: slug.replace('-', " "),
                 slug: Some(slug.into()),
                 body: rustok_api::RichTextDocument::single_paragraph("Range move fixture"),
@@ -51,7 +51,7 @@ async fn postgres_range_move_transfers_solution_without_duplicate_cascade() -> T
             .with_settings_providers(posting_cooldown::zero_cooldown_providers());
         let mut reply_ids = Vec::new();
         for content in ["Keep this reply", "Move the accepted solution"] {
-            reply_ids.push(replies.create(tenant_id, admin.clone(), ids[0], CreateReplyInput {
+            reply_ids.push(replies.create(rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), admin.clone(), ids[0], CreateReplyInput {
                 locale: "en".into(),
                 content: rustok_api::RichTextDocument::single_paragraph(content),
                 parent_reply_id: None,

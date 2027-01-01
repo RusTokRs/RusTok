@@ -112,7 +112,7 @@ async fn create_topic(
     Ok(TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -143,7 +143,7 @@ async fn create_reply(
     Ok(ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             topic_id,
             CreateReplyInput {
@@ -432,12 +432,22 @@ async fn topic_merge_transfers_source_only_solution_and_preserves_target_only_so
     assert_reply_location(&db, tenant_id, source_reply_id, target_topic_id, 1, None).await?;
     let target_read = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
-        .get(tenant_id, admin.clone(), target_topic_id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin.clone(),
+            target_topic_id,
+            "en",
+        )
         .await?;
     assert_eq!(target_read.solution_reply_id, Some(source_reply_id));
     let moved_reply_read = ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
-        .get(tenant_id, admin.clone(), source_reply_id, "en")
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            admin.clone(),
+            source_reply_id,
+            "en",
+        )
         .await?;
     assert!(moved_reply_read.is_solution);
 

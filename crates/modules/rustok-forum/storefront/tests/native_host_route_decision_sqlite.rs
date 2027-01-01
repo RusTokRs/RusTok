@@ -63,7 +63,7 @@ async fn registered_native_host_resolves_forum_canonical_alias_and_missing_route
     let topic_service = TopicService::new(db.clone(), event_bus.clone());
     let topic_id = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),

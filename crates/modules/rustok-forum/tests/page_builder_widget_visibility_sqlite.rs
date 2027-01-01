@@ -162,7 +162,7 @@ async fn page_builder_owner_visibility_preserves_category_floor_tenant_and_topic
 
     let anonymous = service
         .filter_visible_topic_ids(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             &candidates,
             &ForumTopicVisibilityScope::storefront(None)
                 .expect("anonymous Forum visibility scope should construct"),
@@ -173,7 +173,7 @@ async fn page_builder_owner_visibility_preserves_category_floor_tenant_and_topic
 
     let authenticated = service
         .filter_visible_topic_ids(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             &candidates,
             &ForumTopicVisibilityScope::storefront_for_viewer(None, true)
                 .expect("authenticated Forum visibility scope should construct"),

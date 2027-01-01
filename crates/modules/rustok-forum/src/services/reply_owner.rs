@@ -1,5 +1,5 @@
 pub(crate) struct InsertImportReplyWithTombstoneParams<'a> {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub prepared: &'a PreparedImportReplyInsert,
     pub relation: &'a crate::import_relation_preparation::ForumPreparedImportContentRelations,
     pub tombstone:
@@ -15,7 +15,6 @@ impl ReplyService {
 
     pub(crate) fn prepare_import_reply_with_tombstone(
         &self,
-        tenant_id: Uuid,
         record: &crate::import_write_preparation::ForumPreparedImportReply,
         tombstone: Option<&crate::import_tombstone_preparation::ForumPreparedDeletedReplyTombstone>,
     ) -> ForumResult<PreparedImportReplyInsert> {
@@ -25,7 +24,7 @@ impl ReplyService {
                     "Forum import live reply cannot carry a deleted tombstone".to_string(),
                 ));
             }
-            return self.prepare_import_reply(tenant_id, record);
+            return self.prepare_import_reply(record);
         }
 
         let tombstone = tombstone.ok_or_else(|| {
@@ -35,10 +34,9 @@ impl ReplyService {
         })?;
         validate_import_reply_tombstone(record, tombstone)?;
 
-        if tenant_id.is_nil() || record.id.is_nil() || record.topic_id.is_nil() {
+        if record.id.is_nil() || record.topic_id.is_nil() {
             return Err(ForumError::Validation(
-                "Forum import reply preparation requires non-nil tenant, reply and topic IDs"
-                    .to_string(),
+                "Forum import reply preparation requires non-nil reply and topic IDs".to_string(),
             ));
         }
         let locale = normalize_locale(&record.locale)?;
@@ -80,7 +78,7 @@ impl ReplyService {
         txn: &DatabaseTransaction,
         params: InsertImportReplyWithTombstoneParams<'_>,
     ) -> ForumResult<()> {
-        let tenant_id = params.tenant_id;
+        let storage = params.storage;
         let prepared = params.prepared;
         let relation = params.relation;
         let tombstone = params.tombstone;
@@ -96,7 +94,7 @@ impl ReplyService {
             return self
                 .insert_import_reply_in_tx(
                     txn,
-                    tenant_id,
+                    storage,
                     prepared,
                     relation,
                     relation_event_mode,
@@ -121,8 +119,7 @@ impl ReplyService {
             ));
         }
 
-        let topic =
-            TopicService::find_topic_in_tx(txn, tenant_id, prepared.record.topic_id).await?;
+        let topic = TopicService::find_topic_in_tx(txn, storage, prepared.record.topic_id).await?;
         if topic.status != TopicStatus::Open || topic.is_locked {
             return Err(ForumError::Validation(
                 "Forum import reply insertion requires the private provisional topic state"
@@ -132,7 +129,7 @@ impl ReplyService {
 
         if let Some(parent_reply_id) = prepared.record.parent_reply_id {
             let parent =
-                reply::ReplyService::find_reply_in_tx(txn, tenant_id, parent_reply_id).await?;
+                reply::ReplyService::find_reply_in_tx(txn, storage, parent_reply_id).await?;
             if parent.topic_id != prepared.record.topic_id {
                 return Err(ForumError::Validation(
                     "Forum import reply parent belongs to another topic".to_string(),
@@ -144,41 +141,47 @@ impl ReplyService {
         }
 
         let position =
-            allocate_reply_position_in_tx(txn, tenant_id, prepared.record.topic_id).await?;
+            allocate_reply_position_in_tx(txn, storage, prepared.record.topic_id).await?;
         let author_id = prepared.record.author.as_ref().map(|author| author.user_id);
 
-        forum_reply::ActiveModel {
-            id: Set(prepared.record.id),
-            tenant_id: Set(tenant_id),
-            topic_id: Set(prepared.record.topic_id),
-            author_id: Set(author_id),
-            parent_reply_id: Set(prepared.record.parent_reply_id),
-            status: Set(ReplyStatus::Deleted),
-            position: Set(position),
-            created_at: Set(prepared.created_at.into()),
-            updated_at: Set(prepared.created_at.into()),
-        }
-        .insert(txn)
-        .await?;
+        storage
+            .insert_legacy_on::<forum_reply::Entity>(
+                txn,
+                forum_reply::ActiveModel {
+                    id: Set(prepared.record.id),
+                    topic_id: Set(prepared.record.topic_id),
+                    author_id: Set(author_id),
+                    parent_reply_id: Set(prepared.record.parent_reply_id),
+                    status: Set(ReplyStatus::Deleted),
+                    position: Set(position),
+                    created_at: Set(prepared.created_at.into()),
+                    updated_at: Set(prepared.created_at.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
 
-        forum_reply_body::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            reply_id: Set(prepared.record.id),
-            tenant_id: Set(tenant_id),
-            locale: Set(prepared.record.locale.clone()),
-            body: Set(prepared.stored_body.clone()),
-            created_at: Set(prepared.created_at.into()),
-            updated_at: Set(prepared.created_at.into()),
-        }
-        .insert(txn)
-        .await?;
+        storage
+            .insert_legacy_on::<forum_reply_body::Entity>(
+                txn,
+                forum_reply_body::ActiveModel {
+                    id: Set(Uuid::new_v4()),
+                    reply_id: Set(prepared.record.id),
+                    locale: Set(prepared.record.locale.clone()),
+                    body: Set(prepared.stored_body.clone()),
+                    created_at: Set(prepared.created_at.into()),
+                    updated_at: Set(prepared.created_at.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
 
         // Final-deleted historical content keeps its relation projection for
         // owner consistency but never emits interactive mention-added events.
         self.relations
             .persist_import_admitted_in_tx(
                 txn,
-                tenant_id,
+                storage.for_adapter(),
                 relation,
                 &prepared.document,
                 author_id,
@@ -186,7 +189,7 @@ impl ReplyService {
             )
             .await?;
 
-        persist_import_reply_tombstone_in_tx(txn, tenant_id, prepared, tombstone).await?;
+        persist_import_reply_tombstone_in_tx(txn, storage, prepared, tombstone).await?;
         Ok(())
     }
 }
@@ -215,7 +218,7 @@ fn validate_import_reply_tombstone(
 
 async fn persist_import_reply_tombstone_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     prepared: &PreparedImportReplyInsert,
     tombstone: &crate::import_tombstone_preparation::ForumPreparedDeletedReplyTombstone,
 ) -> ForumResult<()> {
@@ -226,7 +229,7 @@ async fn persist_import_reply_tombstone_in_tx(
             )
         })?;
 
-    let before = count_import_delete_revisions_in_tx(txn, tenant_id, prepared.record.id).await?;
+    let before = count_import_delete_revisions_in_tx(txn, storage, prepared.record.id).await?;
     if before != 0 {
         return Err(ForumError::Validation(
             "Forum import deleted reply must not have a pre-existing delete revision".to_string(),
@@ -236,24 +239,28 @@ async fn persist_import_reply_tombstone_in_tx(
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "UPDATE forum_replies \
+            format!(
+                "UPDATE forum_replies \
              SET deleted_at = $1, updated_at = $1 \
-             WHERE tenant_id = $2 AND id = $3 AND status = 'deleted' AND deleted_at IS NULL",
+             WHERE {PARTITION} = $2 AND id = $3 AND status = 'deleted' AND deleted_at IS NULL"
+            ),
             vec![
                 deleted_at.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 prepared.record.id.into(),
             ],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "UPDATE forum_replies \
+            format!(
+                "UPDATE forum_replies \
              SET deleted_at = ?, updated_at = ? \
-             WHERE tenant_id = ? AND id = ? AND status = 'deleted' AND deleted_at IS NULL",
+             WHERE {PARTITION} = ? AND id = ? AND status = 'deleted' AND deleted_at IS NULL"
+            ),
             vec![
                 deleted_at.into(),
                 deleted_at.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 prepared.record.id.into(),
             ],
         ),
@@ -269,7 +276,7 @@ async fn persist_import_reply_tombstone_in_tx(
         ));
     }
 
-    let after = count_import_delete_revisions_in_tx(txn, tenant_id, prepared.record.id).await?;
+    let after = count_import_delete_revisions_in_tx(txn, storage, prepared.record.id).await?;
     if after != 1 {
         return Err(ForumError::Validation(
             "Forum import reply tombstone must create exactly one delete revision".to_string(),
@@ -279,23 +286,27 @@ async fn persist_import_reply_tombstone_in_tx(
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "UPDATE forum_reply_revisions \
+            format!(
+                "UPDATE forum_reply_revisions \
              SET created_at = $1 \
-             WHERE tenant_id = $2 AND reply_id = $3 AND revision_reason = 'delete'",
+             WHERE {PARTITION} = $2 AND reply_id = $3 AND revision_reason = 'delete'"
+            ),
             vec![
                 deleted_at.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 prepared.record.id.into(),
             ],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "UPDATE forum_reply_revisions \
+            format!(
+                "UPDATE forum_reply_revisions \
              SET created_at = ? \
-             WHERE tenant_id = ? AND reply_id = ? AND revision_reason = 'delete'",
+             WHERE {PARTITION} = ? AND reply_id = ? AND revision_reason = 'delete'"
+            ),
             vec![
                 deleted_at.into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 prepared.record.id.into(),
             ],
         ),
@@ -317,23 +328,27 @@ async fn persist_import_reply_tombstone_in_tx(
 
 async fn count_import_delete_revisions_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     reply_id: Uuid,
 ) -> ForumResult<i64> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "SELECT COUNT(*) AS revision_count \
+            format!(
+                "SELECT COUNT(*) AS revision_count \
              FROM forum_reply_revisions \
-             WHERE tenant_id = $1 AND reply_id = $2 AND revision_reason = 'delete'",
-            vec![tenant_id.into(), reply_id.into()],
+             WHERE {PARTITION} = $1 AND reply_id = $2 AND revision_reason = 'delete'"
+            ),
+            vec![storage.for_adapter().into(), reply_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "SELECT COUNT(*) AS revision_count \
+            format!(
+                "SELECT COUNT(*) AS revision_count \
              FROM forum_reply_revisions \
-             WHERE tenant_id = ? AND reply_id = ? AND revision_reason = 'delete'",
-            vec![tenant_id.into(), reply_id.into()],
+             WHERE {PARTITION} = ? AND reply_id = ? AND revision_reason = 'delete'"
+            ),
+            vec![storage.for_adapter().into(), reply_id.into()],
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -375,13 +390,11 @@ impl PreparedImportReplyInsert {
 impl ReplyService {
     pub(crate) fn prepare_import_reply(
         &self,
-        tenant_id: Uuid,
         record: &crate::import_write_preparation::ForumPreparedImportReply,
     ) -> ForumResult<PreparedImportReplyInsert> {
-        if tenant_id.is_nil() || record.id.is_nil() || record.topic_id.is_nil() {
+        if record.id.is_nil() || record.topic_id.is_nil() {
             return Err(ForumError::Validation(
-                "Forum import reply preparation requires non-nil tenant, reply and topic IDs"
-                    .to_string(),
+                "Forum import reply preparation requires non-nil reply and topic IDs".to_string(),
             ));
         }
         if record.status == ReplyStatus::Deleted {
@@ -416,7 +429,7 @@ impl ReplyService {
     pub(crate) async fn insert_import_reply_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         prepared: &PreparedImportReplyInsert,
         relation: &crate::import_relation_preparation::ForumPreparedImportContentRelations,
         relation_event_mode: crate::import_relation_preparation::ForumImportRelationEventMode,
@@ -431,8 +444,7 @@ impl ReplyService {
             ));
         }
 
-        let topic =
-            TopicService::find_topic_in_tx(txn, tenant_id, prepared.record.topic_id).await?;
+        let topic = TopicService::find_topic_in_tx(txn, storage, prepared.record.topic_id).await?;
         if topic.status != TopicStatus::Open || topic.is_locked {
             return Err(ForumError::Validation(
                 "Forum import reply insertion requires the private provisional topic state"
@@ -442,7 +454,7 @@ impl ReplyService {
 
         if let Some(parent_reply_id) = prepared.record.parent_reply_id {
             let parent =
-                reply::ReplyService::find_reply_in_tx(txn, tenant_id, parent_reply_id).await?;
+                reply::ReplyService::find_reply_in_tx(txn, storage, parent_reply_id).await?;
             if parent.topic_id != prepared.record.topic_id {
                 return Err(ForumError::Validation(
                     "Forum import reply parent belongs to another topic".to_string(),
@@ -457,39 +469,45 @@ impl ReplyService {
         }
 
         let position =
-            allocate_reply_position_in_tx(txn, tenant_id, prepared.record.topic_id).await?;
+            allocate_reply_position_in_tx(txn, storage, prepared.record.topic_id).await?;
         let author_id = prepared.record.author.as_ref().map(|author| author.user_id);
 
-        forum_reply::ActiveModel {
-            id: Set(prepared.record.id),
-            tenant_id: Set(tenant_id),
-            topic_id: Set(prepared.record.topic_id),
-            author_id: Set(author_id),
-            parent_reply_id: Set(prepared.record.parent_reply_id),
-            status: Set(prepared.record.status),
-            position: Set(position),
-            created_at: Set(prepared.created_at.into()),
-            updated_at: Set(prepared.created_at.into()),
-        }
-        .insert(txn)
-        .await?;
+        storage
+            .insert_legacy_on::<forum_reply::Entity>(
+                txn,
+                forum_reply::ActiveModel {
+                    id: Set(prepared.record.id),
+                    topic_id: Set(prepared.record.topic_id),
+                    author_id: Set(author_id),
+                    parent_reply_id: Set(prepared.record.parent_reply_id),
+                    status: Set(prepared.record.status),
+                    position: Set(position),
+                    created_at: Set(prepared.created_at.into()),
+                    updated_at: Set(prepared.created_at.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
 
-        forum_reply_body::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            reply_id: Set(prepared.record.id),
-            tenant_id: Set(tenant_id),
-            locale: Set(prepared.record.locale.clone()),
-            body: Set(prepared.stored_body.clone()),
-            created_at: Set(prepared.created_at.into()),
-            updated_at: Set(prepared.created_at.into()),
-        }
-        .insert(txn)
-        .await?;
+        storage
+            .insert_legacy_on::<forum_reply_body::Entity>(
+                txn,
+                forum_reply_body::ActiveModel {
+                    id: Set(Uuid::new_v4()),
+                    reply_id: Set(prepared.record.id),
+                    locale: Set(prepared.record.locale.clone()),
+                    body: Set(prepared.stored_body.clone()),
+                    created_at: Set(prepared.created_at.into()),
+                    updated_at: Set(prepared.created_at.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
 
         self.relations
             .persist_import_admitted_in_tx(
                 txn,
-                tenant_id,
+                storage.for_adapter(),
                 relation,
                 &prepared.document,
                 author_id,
@@ -498,17 +516,11 @@ impl ReplyService {
             .await?;
 
         if prepared.record.status == ReplyStatus::Approved {
-            TopicService::adjust_reply_count_in_tx(txn, tenant_id, prepared.record.topic_id, 1)
+            TopicService::adjust_reply_count_in_tx(txn, storage, prepared.record.topic_id, 1)
                 .await?;
-            CategoryService::adjust_counters_in_tx(
-                txn,
-                crate::services::storage_scope(tenant_id)?,
-                topic.category_id,
-                0,
-                1,
-            )
-            .await?;
-            UserStatsService::adjust_reply_count_in_tx(txn, tenant_id, author_id, 1).await?;
+            CategoryService::adjust_counters_in_tx(txn, storage, topic.category_id, 0, 1).await?;
+            UserStatsService::adjust_reply_count_in_tx(txn, storage.for_adapter(), author_id, 1)
+                .await?;
 
             if write_event_mode
                 == crate::import_write_preparation::ForumImportWriteEventMode::EmitDomainEvents
@@ -516,7 +528,7 @@ impl ReplyService {
                 super::reply_publication::publish_topic_replied_in_tx(
                     &self.event_bus,
                     txn,
-                    tenant_id,
+                    storage,
                     prepared.record.topic_id,
                     prepared.record.id,
                 )
@@ -530,14 +542,17 @@ impl ReplyService {
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, Statement, TransactionTrait,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, QueryFilter, Statement,
 };
 use tracing::instrument;
 use uuid::Uuid;
 
 use rustok_api::locale::normalize_locale_code;
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::{
+    Action, PortContext, Resource, StorageScope,
+    bound_table::{PARTITION, begin_storage_write},
+};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
@@ -662,33 +677,33 @@ impl ReplyService {
     #[instrument(skip(self, security))]
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         reply_id: Uuid,
         locale: &str,
     ) -> ForumResult<ReplyResponse> {
-        self.get_with_locale_fallback(tenant_id, security, reply_id, locale, None)
+        self.get_with_locale_fallback(storage, security, reply_id, locale, None)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn get_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         reply_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<ReplyResponse> {
         self.inner
-            .get_with_locale_fallback(tenant_id, security, reply_id, locale, fallback_locale)
+            .get_with_locale_fallback(storage, security, reply_id, locale, fallback_locale)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn list_for_topic_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         mut filter: ListRepliesFilter,
@@ -697,7 +712,7 @@ impl ReplyService {
         filter.per_page = bounded_forum_read_limit(Some(filter.per_page));
         self.inner
             .list_for_topic_with_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 topic_id,
                 filter,
@@ -709,7 +724,7 @@ impl ReplyService {
     #[instrument(skip(self, security))]
     pub async fn list_response_for_topic_by_statuses_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         mut filter: ListRepliesFilter,
@@ -719,7 +734,7 @@ impl ReplyService {
         filter.per_page = bounded_forum_read_limit(Some(filter.per_page));
         self.inner
             .list_response_for_topic_by_statuses_with_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 topic_id,
                 filter,
@@ -732,50 +747,51 @@ impl ReplyService {
     #[instrument(skip(self, security))]
     pub async fn delete(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation("tenant_id must not be nil".into()));
-        }
         if reply_id.is_nil() {
             return Err(ForumError::Validation("reply_id must not be nil".into()));
         }
-        let existing = self.find_reply(tenant_id, reply_id).await?;
+        let existing = self.find_reply(storage, reply_id).await?;
         enforce_owned_scope(
             &security,
             Resource::ForumReplies,
             Action::Delete,
             existing.author_id,
         )?;
-        let settings = self.settings.module_settings(tenant_id).await?;
+        let settings = self.settings.module_settings(storage.for_adapter()).await?;
         enforce_author_deletion_policy(
             &security,
             Resource::ForumReplies,
             settings.allow_user_content_deletion,
         )?;
 
-        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
-        let (topic, reply) = Self::lock_reply_removal_in_tx(&txn, tenant_id, reply_id).await?;
+        let txn = begin_storage_write(&self.db).await?;
+        let (topic, reply) = Self::lock_reply_removal_in_tx(&txn, storage, reply_id).await?;
         enforce_owned_scope(
             &security,
             Resource::ForumReplies,
             Action::Delete,
             reply.author_id,
         )?;
-        let settings = self.settings.module_settings_in_tx(&txn, tenant_id).await?;
+        let settings = self
+            .settings
+            .module_settings_in_tx(&txn, storage.for_adapter())
+            .await?;
         let delete_reason = enforce_author_deletion_policy(
             &security,
             Resource::ForumReplies,
             settings.allow_user_content_deletion,
         )?;
-        let outcome = Self::remove_locked_in_tx(&txn, &topic, &reply, delete_reason).await?;
+        let outcome =
+            Self::remove_locked_in_tx(&txn, storage, &topic, &reply, delete_reason).await?;
 
         self.event_bus
             .publish_in_tx(
                 &txn,
-                tenant_id,
+                storage.for_adapter(),
                 security.user_id,
                 DomainEvent::ForumReplyStatusChanged {
                     reply_id,
@@ -790,7 +806,7 @@ impl ReplyService {
             publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security.user_id,
                 outcome.category_id,
             )
@@ -800,7 +816,7 @@ impl ReplyService {
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security.user_id,
                 outcome.topic_id,
             )
@@ -818,29 +834,22 @@ impl ReplyService {
     #[instrument(skip(self, security))]
     pub async fn restore(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<()> {
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation("tenant_id must not be nil".into()));
-        }
         if reply_id.is_nil() {
             return Err(ForumError::Validation("reply_id must not be nil".into()));
         }
         enforce_scope(&security, Resource::ForumReplies, Action::Manage)?;
 
-        let initial_reply = self.inner.find_reply(tenant_id, reply_id).await?;
+        let initial_reply = self.inner.find_reply(storage, reply_id).await?;
         let initial_topic_id = initial_reply.topic_id;
 
-        let txn = self.db.begin().await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let topic = TopicService::find_topic_for_update_in_tx(
-            &txn,
-            super::storage_scope(tenant_id)?,
-            initial_topic_id,
-        )
-        .await?;
+        let txn = begin_storage_write(&self.db).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        let topic =
+            TopicService::find_topic_for_update_in_tx(&txn, storage, initial_topic_id).await?;
         enforce_topic_engagement(
             &topic,
             TopicEngagementKind::RestoreReply,
@@ -849,19 +858,19 @@ impl ReplyService {
         )?;
         super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             &[initial_topic_id],
         )
         .await?;
-        let reply = Self::find_reply_for_update_in_tx(&txn, tenant_id, reply_id).await?;
+        let reply = Self::find_reply_for_update_in_tx(&txn, storage, reply_id).await?;
         if reply.topic_id != initial_topic_id {
             return Err(ForumError::TopicUpdateConflict(initial_topic_id));
         }
         if reply.status != ReplyStatus::Deleted {
             return Err(ForumError::ReplyRestoreUnavailable(reply_id));
         }
-        if forum_topic_merge_operation::Entity::find()
-            .filter(forum_topic_merge_operation::Column::TenantId.eq(tenant_id))
+        if storage
+            .rows::<forum_topic_merge_operation::Entity>()
             .filter(forum_topic_merge_operation::Column::SourceTopicId.eq(topic.id))
             .one(&txn)
             .await?
@@ -872,11 +881,11 @@ impl ReplyService {
         ensure_category_restore_target_is_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             topic.category_id,
         )
         .await?;
-        let snapshot = load_reply_delete_snapshot_in_tx(&txn, tenant_id, reply_id)
+        let snapshot = load_reply_delete_snapshot_in_tx(&txn, storage, reply_id)
             .await?
             .ok_or(ForumError::ReplyRestoreUnavailable(reply_id))?;
         if snapshot.topic_id != reply.topic_id
@@ -890,7 +899,7 @@ impl ReplyService {
         }
 
         if snapshot.solution_marked_at.is_some()
-            && crate::services::storage_scope(tenant_id)?
+            && storage
                 .rows::<forum_solution::Entity>()
                 .filter(forum_solution::Column::TopicId.eq(topic.id))
                 .one(&txn)
@@ -900,30 +909,28 @@ impl ReplyService {
             return Err(ForumError::ReplyRestoreUnavailable(reply_id));
         }
 
-        restore_reply_from_delete_snapshot_in_tx(&txn, tenant_id, &reply, &snapshot).await?;
+        restore_reply_from_delete_snapshot_in_tx(&txn, storage, &reply, &snapshot).await?;
 
         // Delete of an approved reply decrements public topic/category/author
         // counters. Restore must reverse that delta; pending/hidden snapshots
         // never touched those counters and must not bump them here.
         if snapshot.previous_status == ReplyStatus::Approved {
-            TopicService::adjust_reply_count_in_tx(&txn, tenant_id, reply.topic_id, 1).await?;
-            CategoryService::adjust_counters_in_tx(
+            TopicService::adjust_reply_count_in_tx(&txn, storage, reply.topic_id, 1).await?;
+            CategoryService::adjust_counters_in_tx(&txn, storage, topic.category_id, 0, 1).await?;
+            UserStatsService::adjust_reply_count_in_tx(
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
-                topic.category_id,
-                0,
+                storage.for_adapter(),
+                snapshot.author_id,
                 1,
             )
             .await?;
-            UserStatsService::adjust_reply_count_in_tx(&txn, tenant_id, snapshot.author_id, 1)
-                .await?;
         }
 
         if let Some(marked_at) = snapshot.solution_marked_at.as_deref() {
             let marked_at = marked_at
                 .parse::<chrono::DateTime<chrono::FixedOffset>>()
                 .map_err(|_| ForumError::ReplyRestoreUnavailable(reply_id))?;
-            crate::services::storage_scope(tenant_id)?
+            storage
                 .insert_on::<forum_solution::Entity>(
                     &txn,
                     [forum_solution::Model {
@@ -934,14 +941,19 @@ impl ReplyService {
                     }],
                 )
                 .await?;
-            UserStatsService::adjust_solution_count_in_tx(&txn, tenant_id, snapshot.author_id, 1)
-                .await?;
+            UserStatsService::adjust_solution_count_in_tx(
+                &txn,
+                storage.for_adapter(),
+                snapshot.author_id,
+                1,
+            )
+            .await?;
         }
 
         self.event_bus
             .publish_in_tx(
                 &txn,
-                tenant_id,
+                storage.for_adapter(),
                 security.user_id,
                 DomainEvent::ForumReplyStatusChanged {
                     reply_id,
@@ -957,7 +969,7 @@ impl ReplyService {
             publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security.user_id,
                 topic.category_id,
             )
@@ -969,14 +981,14 @@ impl ReplyService {
             publish_forum_topic_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security.user_id,
                 topic.id,
             )
             .await?;
         }
 
-        clear_reply_delete_snapshot_in_tx(&txn, tenant_id, reply_id).await?;
+        clear_reply_delete_snapshot_in_tx(&txn, storage, reply_id).await?;
 
         txn.commit().await?;
         Ok(())
@@ -992,43 +1004,39 @@ impl ReplyService {
     /// projection in this same transaction using the returned facts.
     pub(crate) async fn remove_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         reason: DeleteSnapshotReason,
     ) -> ForumResult<ReplyRemovalOutcome> {
-        let (topic, reply) = Self::lock_reply_removal_in_tx(txn, tenant_id, reply_id).await?;
-        Self::remove_locked_in_tx(txn, &topic, &reply, reason).await
+        let (topic, reply) = Self::lock_reply_removal_in_tx(txn, storage, reply_id).await?;
+        Self::remove_locked_in_tx(txn, storage, &topic, &reply, reason).await
     }
 
     async fn lock_reply_removal_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<(crate::entities::forum_topic::Model, forum_reply::Model)> {
         // Keep reply deletion behind the same category-tree lifecycle boundary as
         // topic delete/restore and category archive/restore. This prevents a reply
         // counter mutation from racing a concurrent category lifecycle decision.
-        lock_category_tree_in_tx(txn, tenant_id).await?;
-        let initial_reply = Self::find_reply_in_tx(txn, tenant_id, reply_id).await?;
+        lock_category_tree_in_tx(txn, storage.for_adapter()).await?;
+        let initial_reply = Self::find_reply_in_tx(txn, storage, reply_id).await?;
         let initial_topic_id = initial_reply.topic_id;
 
         // All reply-moving owners lock the topic before reply rows. Keep deletion in
         // the same topic -> reply order so concurrent lifecycle mutations cannot
         // deadlock on inverted row-lock acquisition.
-        let topic = TopicService::find_topic_for_update_in_tx(
-            txn,
-            super::storage_scope(tenant_id)?,
-            initial_topic_id,
-        )
-        .await?;
+        let topic =
+            TopicService::find_topic_for_update_in_tx(txn, storage, initial_topic_id).await?;
         super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
             txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             &[initial_topic_id],
         )
         .await?;
         let reply =
-            reply::ReplyService::find_reply_for_update_in_tx(txn, tenant_id, reply_id).await?;
+            reply::ReplyService::find_reply_for_update_in_tx(txn, storage, reply_id).await?;
         if reply.topic_id != initial_topic_id {
             return Err(ForumError::TopicUpdateConflict(initial_topic_id));
         }
@@ -1042,14 +1050,14 @@ impl ReplyService {
     // additionally re-admits ownership/policy; moderation owns its admission.
     async fn remove_locked_in_tx(
         txn: &DatabaseTransaction,
+        storage: StorageScope,
         topic: &crate::entities::forum_topic::Model,
         reply: &forum_reply::Model,
         reason: DeleteSnapshotReason,
     ) -> ForumResult<ReplyRemovalOutcome> {
-        let tenant_id = reply.tenant_id;
         let reply_id = reply.id;
         reply.status.validate_transition(&ReplyStatus::Deleted)?;
-        let solution = crate::services::storage_scope(tenant_id)?
+        let solution = storage
             .rows::<forum_solution::Entity>()
             .filter(forum_solution::Column::TopicId.eq(reply.topic_id))
             .one(txn)
@@ -1059,29 +1067,31 @@ impl ReplyService {
             .filter(|solution| solution.reply_id == reply_id);
         let solution_removed = solution_for_snapshot.is_some();
 
-        record_reply_delete_snapshot_in_tx(txn, tenant_id, reply, solution_for_snapshot, reason)
+        record_reply_delete_snapshot_in_tx(txn, storage, reply, solution_for_snapshot, reason)
             .await?;
 
-        mark_reply_deleted_in_tx(txn, tenant_id, reply_id).await?;
+        mark_reply_deleted_in_tx(txn, storage, reply_id).await?;
 
         let was_public = reply.status == ReplyStatus::Approved;
         if was_public {
-            super::reply_publication::apply_publication_change_in_tx(txn, tenant_id, reply, false)
+            super::reply_publication::apply_publication_change_in_tx(txn, storage, reply, false)
                 .await?;
         } else if solution_removed {
             // Clean up an existing non-public solution without pretending the
             // reply crossed the public boundary a second time.
             forum_solution::Entity::delete_many()
-                .filter(
-                    crate::services::storage_scope(tenant_id)?
-                        .predicate::<forum_solution::Entity>(),
-                )
+                .filter(storage.predicate::<forum_solution::Entity>())
                 .filter(forum_solution::Column::ReplyId.eq(reply_id))
                 .exec(txn)
                 .await?;
             if topic.status != TopicStatus::Archived {
-                UserStatsService::adjust_solution_count_in_tx(txn, tenant_id, reply.author_id, -1)
-                    .await?;
+                UserStatsService::adjust_solution_count_in_tx(
+                    txn,
+                    storage.for_adapter(),
+                    reply.author_id,
+                    -1,
+                )
+                .await?;
             }
         }
 
@@ -1096,36 +1106,36 @@ impl ReplyService {
 
     pub(crate) async fn find_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<forum_reply::Model> {
-        self.inner.find_reply(tenant_id, reply_id).await
+        self.inner.find_reply(storage, reply_id).await
     }
 
     pub(crate) async fn find_reply_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<forum_reply::Model> {
-        reply::ReplyService::find_reply_in_tx(txn, tenant_id, reply_id).await
+        reply::ReplyService::find_reply_in_tx(txn, storage, reply_id).await
     }
 
     pub(crate) async fn find_reply_for_update_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<forum_reply::Model> {
-        reply::ReplyService::find_reply_for_update_in_tx(txn, tenant_id, reply_id).await
+        reply::ReplyService::find_reply_for_update_in_tx(txn, storage, reply_id).await
     }
 
     #[instrument(skip_all)]
     pub(crate) async fn set_status_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         status: ReplyStatus,
     ) -> ForumResult<forum_reply::Model> {
-        reply::ReplyService::set_status_in_tx(txn, tenant_id, reply_id, status).await
+        reply::ReplyService::set_status_in_tx(txn, storage, reply_id, status).await
     }
 }
 
@@ -1136,7 +1146,7 @@ fn normalize_locale(locale: &str) -> ForumResult<String> {
 
 async fn allocate_reply_position_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<i64> {
     match txn.get_database_backend() {
@@ -1149,11 +1159,13 @@ async fn allocate_reply_position_in_tx(
             let row = txn
                 .query_one_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Sqlite,
-                    "UPDATE forum_topics \
+                    format!(
+                        "UPDATE forum_topics \
                      SET next_reply_position = next_reply_position + 1 \
-                     WHERE tenant_id = ? AND id = ? \
-                     RETURNING next_reply_position - 1 AS position",
-                    vec![tenant_id.into(), topic_id.into()],
+                     WHERE {PARTITION} = ? AND id = ? \
+                     RETURNING next_reply_position - 1 AS position"
+                    ),
+                    vec![storage.for_adapter().into(), topic_id.into()],
                 ))
                 .await?
                 .ok_or(ForumError::TopicNotFound(topic_id))?;
@@ -1176,7 +1188,7 @@ struct ReplyDeleteSnapshot {
 
 async fn record_reply_delete_snapshot_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     reply: &forum_reply::Model,
     solution: Option<&forum_solution::Model>,
     reason: DeleteSnapshotReason,
@@ -1184,15 +1196,17 @@ async fn record_reply_delete_snapshot_in_tx(
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             INSERT INTO forum_reply_delete_snapshots (
-                tenant_id, reply_id, topic_id, author_id,
+                {PARTITION}, reply_id, topic_id, author_id,
                 previous_status, solution_marked_by_user_id, solution_marked_at, reason, created_at
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP)
-            "#,
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 reply.id.into(),
                 reply.topic_id.into(),
                 reply.author_id.into(),
@@ -1204,15 +1218,17 @@ async fn record_reply_delete_snapshot_in_tx(
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             INSERT INTO forum_reply_delete_snapshots (
-                tenant_id, reply_id, topic_id, author_id,
+                {PARTITION}, reply_id, topic_id, author_id,
                 previous_status, solution_marked_by_user_id, solution_marked_at, reason, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            "#,
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 reply.id.into(),
                 reply.topic_id.into(),
                 reply.author_id.into(),
@@ -1234,29 +1250,33 @@ async fn record_reply_delete_snapshot_in_tx(
 
 async fn load_reply_delete_snapshot_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     reply_id: Uuid,
 ) -> ForumResult<Option<ReplyDeleteSnapshot>> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT topic_id, author_id, previous_status,
                    solution_marked_by_user_id, solution_marked_at
             FROM forum_reply_delete_snapshots
-            WHERE tenant_id = $1 AND reply_id = $2
-            "#,
-            vec![tenant_id.into(), reply_id.into()],
+            WHERE {PARTITION} = $1 AND reply_id = $2
+            "#
+            ),
+            vec![storage.for_adapter().into(), reply_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             SELECT topic_id, author_id, previous_status,
                    solution_marked_by_user_id, solution_marked_at
             FROM forum_reply_delete_snapshots
-            WHERE tenant_id = ? AND reply_id = ?
-            "#,
-            vec![tenant_id.into(), reply_id.into()],
+            WHERE {PARTITION} = ? AND reply_id = ?
+            "#
+            ),
+            vec![storage.for_adapter().into(), reply_id.into()],
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -1282,20 +1302,22 @@ async fn load_reply_delete_snapshot_in_tx(
 
 async fn restore_reply_from_delete_snapshot_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     reply: &forum_reply::Model,
     snapshot: &ReplyDeleteSnapshot,
 ) -> ForumResult<()> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             UPDATE forum_replies
             SET status = $3, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
-            WHERE tenant_id = $1 AND topic_id = $2 AND id = $4 AND deleted_at IS NOT NULL
-            "#,
+            WHERE {PARTITION} = $1 AND topic_id = $2 AND id = $4 AND deleted_at IS NOT NULL
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 snapshot.topic_id.into(),
                 snapshot.previous_status.to_string().into(),
                 reply.id.into(),
@@ -1303,14 +1325,16 @@ async fn restore_reply_from_delete_snapshot_in_tx(
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             UPDATE forum_replies
             SET status = ?, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP
-            WHERE tenant_id = ? AND topic_id = ? AND id = ? AND deleted_at IS NOT NULL
-            "#,
+            WHERE {PARTITION} = ? AND topic_id = ? AND id = ? AND deleted_at IS NOT NULL
+            "#
+            ),
             vec![
                 snapshot.previous_status.to_string().into(),
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 snapshot.topic_id.into(),
                 reply.id.into(),
             ],
@@ -1330,19 +1354,23 @@ async fn restore_reply_from_delete_snapshot_in_tx(
 
 async fn clear_reply_delete_snapshot_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     reply_id: Uuid,
 ) -> ForumResult<()> {
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "DELETE FROM forum_reply_delete_snapshots WHERE tenant_id = $1 AND reply_id = $2",
-            vec![tenant_id.into(), reply_id.into()],
+            format!(
+                "DELETE FROM forum_reply_delete_snapshots WHERE {PARTITION} = $1 AND reply_id = $2"
+            ),
+            vec![storage.for_adapter().into(), reply_id.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            "DELETE FROM forum_reply_delete_snapshots WHERE tenant_id = ? AND reply_id = ?",
-            vec![tenant_id.into(), reply_id.into()],
+            format!(
+                "DELETE FROM forum_reply_delete_snapshots WHERE {PARTITION} = ? AND reply_id = ?"
+            ),
+            vec![storage.for_adapter().into(), reply_id.into()],
         ),
         backend => {
             return Err(ForumError::Validation(format!(
@@ -1356,49 +1384,39 @@ async fn clear_reply_delete_snapshot_in_tx(
 
 async fn mark_reply_deleted_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     reply_id: Uuid,
 ) -> ForumResult<()> {
-    let statement = tenant_scoped_reply_statement(
-        txn.get_database_backend(),
-        "UPDATE forum_replies \
-         SET status = 'deleted', deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP \
-         WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
-        "UPDATE forum_replies \
-         SET status = 'deleted', deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP \
-         WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
-        tenant_id,
-        reply_id,
-    )?;
+    let statement = match txn.get_database_backend() {
+        DatabaseBackend::Postgres => Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            format!(
+                "UPDATE forum_replies \
+                 SET status = 'deleted', deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP \
+                 WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL"
+            ),
+            vec![storage.for_adapter().into(), reply_id.into()],
+        ),
+        DatabaseBackend::Sqlite => Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            format!(
+                "UPDATE forum_replies \
+                 SET status = 'deleted', deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP \
+                 WHERE {PARTITION} = ? AND id = ? AND deleted_at IS NULL"
+            ),
+            vec![storage.for_adapter().into(), reply_id.into()],
+        ),
+        backend => {
+            return Err(ForumError::Validation(format!(
+                "Forum reply mutations do not support database backend {backend:?}"
+            )));
+        }
+    };
     let result = txn.execute_raw(statement).await?;
     if result.rows_affected() != 1 {
         return Err(ForumError::ReplyDeleted);
     }
     Ok(())
-}
-
-fn tenant_scoped_reply_statement(
-    backend: DatabaseBackend,
-    sqlite_sql: &str,
-    postgres_sql: &str,
-    tenant_id: Uuid,
-    reply_id: Uuid,
-) -> ForumResult<Statement> {
-    match backend {
-        DatabaseBackend::Postgres => Ok(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            postgres_sql,
-            vec![tenant_id.into(), reply_id.into()],
-        )),
-        DatabaseBackend::Sqlite => Ok(Statement::from_sql_and_values(
-            DatabaseBackend::Sqlite,
-            sqlite_sql,
-            vec![tenant_id.into(), reply_id.into()],
-        )),
-        backend => Err(ForumError::Validation(format!(
-            "Forum reply mutations do not support database backend {backend:?}"
-        ))),
-    }
 }
 
 use crate::dto::{CreateReplyCommandInput, UpdateReplyCommandInput};
@@ -1409,13 +1427,13 @@ impl ReplyService {
 
     pub(crate) async fn available_locales_for_replies(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         reply_ids: &[Uuid],
     ) -> ForumResult<Vec<(Uuid, Vec<String>)>> {
         enforce_scope(&security, Resource::ForumReplies, Action::Manage)?;
         self.inner
-            .available_locales_for_replies(tenant_id, security, reply_ids)
+            .available_locales_for_replies(storage, security, reply_ids)
             .await
     }
 
@@ -1425,7 +1443,7 @@ impl ReplyService {
     #[instrument(skip(self, security, input))]
     pub async fn create_command(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         input: CreateReplyCommandInput,
@@ -1433,7 +1451,7 @@ impl ReplyService {
         let create_audience =
             ForumReplyCreateAudienceAuthorizationService::without_facts_provider(self.db.clone());
         self.create_command_with_audience_authorization(
-            tenant_id,
+            storage,
             security,
             topic_id,
             None,
@@ -1446,7 +1464,7 @@ impl ReplyService {
     #[instrument(skip_all)]
     pub(crate) async fn create_command_with_audience_authorization(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         context: Option<PortContext>,
@@ -1455,10 +1473,15 @@ impl ReplyService {
     ) -> ForumResult<ReplyResponse> {
         let (input, quote_inputs) = input.into_parts();
         enforce_scope(&security, Resource::ForumReplies, Action::Create)?;
-        crate::audience::validate_create_transport_context(tenant_id, &security, context.as_ref())?;
+        crate::audience::validate_create_transport_context(
+            storage.for_adapter(),
+            &security,
+            context.as_ref(),
+        )?;
         let locale = normalize_locale(&input.locale)?;
         let document = crate::richtext::normalize_discussion(input.content)?;
-        let content_limits = ForumContentLimits::resolve(&self.settings, tenant_id).await?;
+        let content_limits =
+            ForumContentLimits::resolve(&self.settings, storage.for_adapter()).await?;
         let plain_text = crate::richtext::project_discussion(document.clone())?.plain_text;
         content_limits.validate_body(&plain_text)?;
         let stored_body = crate::richtext::serialize_discussion(document.clone())?;
@@ -1468,7 +1491,7 @@ impl ReplyService {
         let prepared_relations = self
             .relations
             .prepare(
-                tenant_id,
+                storage.for_adapter(),
                 ForumContentTarget::reply(reply_id),
                 &locale,
                 &document,
@@ -1490,29 +1513,21 @@ impl ReplyService {
                 self.posting_policy_facts.as_ref(),
                 context.as_ref(),
                 &security,
-                tenant_id,
+                storage.for_adapter(),
                 content_limits.posting_policy_rules(),
             )
             .await?;
 
-        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
-        lock_topic_reply_create_audience_in_tx(&txn, tenant_id, topic_id).await?;
-        let topic = TopicService::find_topic_for_update_in_tx(
-            &txn,
-            super::storage_scope(tenant_id)?,
-            topic_id,
-        )
-        .await?;
-        let category = CategoryService::find_category_for_update_in_tx(
-            &txn,
-            super::storage_scope(tenant_id)?,
-            topic.category_id,
-        )
-        .await?;
+        let txn = begin_storage_write(&self.db).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        lock_topic_reply_create_audience_in_tx(&txn, storage.for_adapter(), topic_id).await?;
+        let topic = TopicService::find_topic_for_update_in_tx(&txn, storage, topic_id).await?;
+        let category =
+            CategoryService::find_category_for_update_in_tx(&txn, storage, topic.category_id)
+                .await?;
 
         create_audience
-            .require_in_tx(&txn, tenant_id, &topic, &security, context)
+            .require_in_tx(&txn, storage.for_adapter(), &topic, &security, context)
             .await?;
 
         enforce_topic_engagement(
@@ -1524,7 +1539,7 @@ impl ReplyService {
 
         if let Some(parent_reply_id) = input.parent_reply_id {
             let parent =
-                reply::ReplyService::find_reply_in_tx(&txn, tenant_id, parent_reply_id).await?;
+                reply::ReplyService::find_reply_in_tx(&txn, storage, parent_reply_id).await?;
             if parent.topic_id != topic_id {
                 return Err(ForumError::Validation(
                     "Parent reply belongs to another topic".to_string(),
@@ -1547,16 +1562,16 @@ impl ReplyService {
             // Bound nesting depth. The loop is depth-capped, so even a
             // corrupt cyclic parent chain terminates with this error
             // instead of walking forever inside the transaction.
-            verify_reply_ancestor_depth_in_tx(&txn, tenant_id, topic_id, parent.parent_reply_id)
+            verify_reply_ancestor_depth_in_tx(&txn, storage, topic_id, parent.parent_reply_id)
                 .await?;
         }
 
         let transactional_limits =
-            ForumContentLimits::resolve_in_tx(&self.settings, &txn, tenant_id).await?;
+            ForumContentLimits::resolve_in_tx(&self.settings, &txn, storage.for_adapter()).await?;
         transactional_limits.validate_body(&plain_text)?;
         super::posting_rate::enforce_new_reply_rate_in_tx(
             &txn,
-            tenant_id,
+            storage,
             &security,
             transactional_limits.new_reply_rate_limit_seconds(),
         )
@@ -1567,12 +1582,12 @@ impl ReplyService {
             &transactional_limits.posting_policy_rules(),
         )
         .await?;
-        let position = allocate_reply_position_in_tx(&txn, tenant_id, topic_id).await?;
+        let position = allocate_reply_position_in_tx(&txn, storage, topic_id).await?;
         // Pre-moderation holds a new reply when the category or the tenant requires review. Tenant
         // pre-moderation also holds new topics, see `TopicService::create_with_inline_relations`.
         let pre_moderation_enabled = self
             .settings
-            .module_settings_in_tx(&txn, tenant_id)
+            .module_settings_in_tx(&txn, storage.for_adapter())
             .await?
             .pre_moderation_enabled;
         let status = if category.moderated || pre_moderation_enabled {
@@ -1582,31 +1597,37 @@ impl ReplyService {
         };
         let now = Utc::now();
 
-        forum_reply::ActiveModel {
-            id: Set(reply_id),
-            tenant_id: Set(tenant_id),
-            topic_id: Set(topic_id),
-            author_id: Set(security.user_id),
-            parent_reply_id: Set(input.parent_reply_id),
-            status: Set(status),
-            position: Set(position),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(&txn)
-        .await?;
+        storage
+            .insert_legacy_on::<forum_reply::Entity>(
+                &txn,
+                forum_reply::ActiveModel {
+                    id: Set(reply_id),
+                    topic_id: Set(topic_id),
+                    author_id: Set(security.user_id),
+                    parent_reply_id: Set(input.parent_reply_id),
+                    status: Set(status),
+                    position: Set(position),
+                    created_at: Set(now.into()),
+                    updated_at: Set(now.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
 
-        forum_reply_body::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            reply_id: Set(reply_id),
-            tenant_id: Set(tenant_id),
-            locale: Set(locale.clone()),
-            body: Set(stored_body),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(&txn)
-        .await?;
+        storage
+            .insert_legacy_on::<forum_reply_body::Entity>(
+                &txn,
+                forum_reply_body::ActiveModel {
+                    id: Set(Uuid::new_v4()),
+                    reply_id: Set(reply_id),
+                    locale: Set(locale.clone()),
+                    body: Set(stored_body),
+                    created_at: Set(now.into()),
+                    updated_at: Set(now.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
 
         self.relations
             .persist_in_tx(&txn, prepared_relations)
@@ -1615,27 +1636,25 @@ impl ReplyService {
         if status == ReplyStatus::Approved {
             super::subscription::auto_subscribe::auto_subscribe_reply_participant_in_tx(
                 &txn,
-                super::storage_scope(tenant_id)?,
+                storage,
                 topic_id,
                 security.user_id,
             )
             .await?;
-            TopicService::adjust_reply_count_in_tx(&txn, tenant_id, topic_id, 1).await?;
-            CategoryService::adjust_counters_in_tx(
+            TopicService::adjust_reply_count_in_tx(&txn, storage, topic_id, 1).await?;
+            CategoryService::adjust_counters_in_tx(&txn, storage, topic.category_id, 0, 1).await?;
+            UserStatsService::adjust_reply_count_in_tx(
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
-                topic.category_id,
-                0,
+                storage.for_adapter(),
+                security.user_id,
                 1,
             )
             .await?;
-            UserStatsService::adjust_reply_count_in_tx(&txn, tenant_id, security.user_id, 1)
-                .await?;
 
             super::reply_publication::publish_topic_replied_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                storage,
                 topic_id,
                 reply_id,
             )
@@ -1643,26 +1662,26 @@ impl ReplyService {
         }
 
         txn.commit().await?;
-        self.get(tenant_id, security, reply_id, &locale).await
+        self.get(storage, security, reply_id, &locale).await
     }
 
     #[instrument(skip(self, security, input))]
     pub async fn update_command(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         security: SecurityContext,
         input: UpdateReplyCommandInput,
     ) -> ForumResult<ReplyResponse> {
         self.inner
-            .update_with_inline_relations(tenant_id, reply_id, security, input)
+            .update_with_inline_relations(storage, reply_id, security, input)
             .await
     }
 }
 
 async fn verify_reply_ancestor_depth_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     mut ancestor_id: Option<Uuid>,
 ) -> ForumResult<()> {
@@ -1675,7 +1694,7 @@ async fn verify_reply_ancestor_depth_in_tx(
                 crate::constants::MAX_FORUM_REPLY_NESTING_DEPTH
             )));
         }
-        let ancestor_reply = check_reply_ancestor_in_tx(txn, tenant_id, ancestor).await?;
+        let ancestor_reply = check_reply_ancestor_in_tx(txn, storage, ancestor).await?;
         if ancestor_reply.topic_id != topic_id {
             return Err(ForumError::Validation(
                 "Parent reply belongs to another topic".to_string(),
@@ -1688,8 +1707,8 @@ async fn verify_reply_ancestor_depth_in_tx(
 
 async fn check_reply_ancestor_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     ancestor: Uuid,
 ) -> ForumResult<forum_reply::Model> {
-    reply::ReplyService::find_reply_in_tx(txn, tenant_id, ancestor).await
+    reply::ReplyService::find_reply_in_tx(txn, storage, ancestor).await
 }

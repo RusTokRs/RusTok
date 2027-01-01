@@ -31,7 +31,11 @@ async fn test_topic_lifecycle() -> TestResult<()> {
 
     let topic = ctx
         .service
-        .create(ctx.tenant_id, SecurityContext::system(), input)
+        .create(
+            rustok_api::StorageScope::try_from(ctx.tenant_id)?,
+            SecurityContext::system(),
+            input,
+        )
         .await?;
 
     let created_event = next_event(&mut ctx.events).await?;

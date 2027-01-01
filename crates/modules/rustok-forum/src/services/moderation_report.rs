@@ -80,7 +80,12 @@ impl ForumModerationReportService {
         // writers, and the canonical topic lookup that excludes soft deletes.
         let txn = self.db.begin().await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let topic = TopicService::find_topic_in_tx(&txn, tenant_id, topic_id).await?;
+        let topic = TopicService::find_topic_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            topic_id,
+        )
+        .await?;
         if !reportable_topic_status(&topic, &security) {
             return Err(ForumError::TopicNotFound(topic_id));
         }
@@ -150,7 +155,13 @@ impl ForumModerationReportService {
         if reply.status != ReplyStatus::Approved {
             return Err(ForumError::ReplyNotFound(reply_id));
         }
-        let topic = match TopicService::find_topic_in_tx(&txn, tenant_id, reply.topic_id).await {
+        let topic = match TopicService::find_topic_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            reply.topic_id,
+        )
+        .await
+        {
             Ok(topic) => topic,
             Err(ForumError::TopicNotFound(_)) => return Err(ForumError::ReplyNotFound(reply_id)),
             Err(error) => return Err(error),

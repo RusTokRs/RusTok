@@ -73,3 +73,15 @@ before promoting readiness. [Published contract](../ports/README.md)
 | Article integration | [AI draft](../contracts/evidence/blog-ai-richtext-boundary.json) · [Category reindex](../contracts/evidence/blog-category-search-reindex-contract.json) · [Rate limits](../contracts/evidence/blog-graphql-rate-limit-runtime-harness.json) |
 | Comment reads and delivery | [Consumer matrix](../contracts/evidence/blog-comments-consumer-static-matrix.json) · [Duplicate delivery](../contracts/evidence/blog-comments-dispatcher-duplicate-delivery.json) |
 | Host-selected Comments adapters | [HTTP](../contracts/evidence/blog-comments-http-port-injection.json) · [GraphQL](../contracts/evidence/blog-comments-graphql-port-injection.json) · [Native storefront](../contracts/evidence/blog-comments-storefront-native-port-injection.json) · [Native admin](../contracts/evidence/blog-comments-admin-native-port-injection.json) |
+
+## Channel-owned SEO public route language selection (2027-01-01)
+
+Public SEO by ID and slug select the verified neutral request-local publication
+policy before owner reads. The same Blog post response mapper selects the
+first exact translation in the configured chain; a missing admitted copy
+is a public miss, not a lexical or platform fallback. Disabled translations
+are omitted from alternate links while authoring inventory remains intact.
+Both pre-read and post-read public visibility checks use the selected active
+Channel ID and slug, preserving existing publication-stamp/version fences.
+
+244 scoped Blog cases passed (one ignored; stale cross-project route fixture corrected and focused rerun successful). The scoped SQLite regression exercises configured fallback, exact active Channel identity, withdrawn proof and independent authoring.
