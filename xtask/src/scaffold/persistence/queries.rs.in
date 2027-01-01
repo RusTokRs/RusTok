@@ -4,9 +4,9 @@ use uuid::Uuid;
 
 use crate::{__ENTITY__View, RecordError, domain};
 // @embedded-projections
-use sea_orm::DatabaseConnection;
 use crate::integrations::cache;
 use rustok_cache_ports::public_record::{PublicRecordCacheKey, SharedPublicRecordCachePort};
+use sea_orm::DatabaseConnection;
 // @end-embedded-projections
 
 use super::{__ENTITY__Service, repository};
@@ -50,8 +50,14 @@ impl __ENTITY__Service {
             return Err(RecordError::NotFound);
         }
         let view = read_published(
-            &self.db, self.public_cache.as_ref(), tenant_id, id, requested_locale, tenant_default_locale,
-        ).await?;
+            &self.db,
+            self.public_cache.as_ref(),
+            tenant_id,
+            id,
+            requested_locale,
+            tenant_default_locale,
+        )
+        .await?;
         if !self.public_discovery_allowed(tenant_id).await? {
             return Err(RecordError::NotFound);
         }
@@ -69,10 +75,37 @@ pub(super) async fn read_published(
     requested_locale: &str,
     tenant_default_locale: Option<&str>,
 ) -> Result<__ENTITY__View, RecordError> {
+    read_published_mode(
+        db,
+        cache,
+        tenant_id,
+        id,
+        requested_locale,
+        tenant_default_locale,
+        false,
+    )
+    .await
+}
+
+pub(super) async fn read_published_mode(
+    db: &DatabaseConnection,
+    cache: Option<&SharedPublicRecordCachePort>,
+    tenant_id: Uuid,
+    id: Uuid,
+    requested_locale: &str,
+    tenant_default_locale: Option<&str>,
+    exact: bool,
+) -> Result<__ENTITY__View, RecordError> {
     let requested = domain::locale(requested_locale)?;
     let fallback = tenant_default_locale.map(domain::locale).transpose()?;
     let fallback = fallback.as_ref().map(|locale| locale.as_str());
-    let load = || repository::load(db, tenant_id, id, requested.as_str(), fallback, true);
+    let load = || async {
+        if exact {
+            repository::load_published_exact(db, tenant_id, id, requested.as_str()).await
+        } else {
+            repository::load(db, tenant_id, id, requested.as_str(), fallback, true).await
+        }
+    };
     if let Some(cache) = cache {
         let revision = repository::published_revision(db, tenant_id, id).await?;
         let scope = PublicRecordCacheKey {
@@ -83,7 +116,7 @@ pub(super) async fn read_published(
             requested_locale: requested.as_str(),
             fallback_locale: fallback,
         };
-        if let Some(view) = cache::load(cache.as_ref(), scope, load).await {
+        if let Some(view) = cache::load(cache.as_ref(), scope, exact, load).await {
             return Ok(view);
         }
     }

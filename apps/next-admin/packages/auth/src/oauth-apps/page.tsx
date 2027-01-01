@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 
 import { OAuthApp } from './model';
 import {

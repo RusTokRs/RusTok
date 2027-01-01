@@ -7,7 +7,8 @@ const DocumentNonceContext = createContext<{ nonce?: string } | null>(null);
 /**
  * The document's CSP remains in force across Next client navigation. A later
  * RSC response has its own request nonce, but must not replace the nonce of the
- * already-loaded HTML document. Only the root layout supplies this value.
+ * already-loaded HTML document. Only the root layout supplies this value;
+ * authored CSS is a same-origin external resource.
  */
 export function DocumentNonceProvider({
   nonce,

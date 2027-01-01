@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use rustok_api::{
     HostRuntimeContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
-    SharedStaticModuleSettingsReader, TenantContext,
+    SharedStaticModuleSettingsReader, SiteLocaleAdmission, TenantContext,
     module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_cache_ports::public_record::SharedPublicRecordCachePort;
@@ -22,7 +22,7 @@ use rustok_search_ports::public_query::{
 };
 use uuid::Uuid;
 
-use super::{queries::read_published, resolve_public_discovery};
+use super::{queries::read_published_mode, resolve_public_discovery};
 use crate::RecordError;
 
 const MODULE: &str = "__SLUG__";
@@ -60,11 +60,14 @@ impl PublicRecordReader {
         }
     }
 
-    /// The transport supplies a trusted, tenant-bound request scope.
+    /// The transport supplies a trusted request and its exact Channel language policy.
+    #[allow(clippy::too_many_arguments)]
     pub async fn list(
         &self,
         tenant: &TenantContext,
         request: &RequestContext,
+        admission: Option<&SiteLocaleAdmission>,
+        locale: Option<&str>,
         first: u32,
         after: Option<String>,
         search: Option<&str>,
@@ -75,6 +78,10 @@ impl PublicRecordReader {
         validate_cursor_window(first, after.as_deref()).map_err(|error| {
             PortError::validation("__SLUG__.public_records.invalid_page", error.to_string())
         })?;
+        let Some((admitted, _)) = admitted_request(tenant, request, admission, locale)? else {
+            return Ok(PublicRecordPage::default());
+        };
+        let request = &admitted;
         if !self.available(tenant, request).await? {
             return Ok(PublicRecordPage::default());
         }
@@ -148,20 +155,21 @@ impl PublicRecordReader {
         &self,
         tenant: &TenantContext,
         request: &RequestContext,
+        admission: Option<&SiteLocaleAdmission>,
+        locale: Option<&str>,
         id: Uuid,
     ) -> Result<Option<PublicRecord>, PortError> {
+        let Some((admitted, admission)) = admitted_request(tenant, request, admission, locale)?
+        else {
+            return Ok(None);
+        };
+        let request = &admitted;
         if id.is_nil() || !self.available(tenant, request).await? {
             return Ok(None);
         }
-        let result = read_published(
-            self.runtime.db(),
-            self.cache.as_ref(),
-            tenant.id,
-            id,
-            &request.locale,
-            None,
-        )
-        .await;
+        let result = self
+            .read_channel_published(tenant.id, id, &request.locale, admission)
+            .await;
         if !self.available(tenant, request).await? {
             return Ok(None);
         }
@@ -173,6 +181,34 @@ impl PublicRecordReader {
             Err(RecordError::NotFound) => Ok(None),
             Err(error) => Err(operation_error(error)),
         }
+    }
+
+    /// Only the explicit Channel fallback chain may select a published copy.
+    async fn read_channel_published(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+        locale: &str,
+        admission: &SiteLocaleAdmission,
+    ) -> Result<crate::__ENTITY__View, RecordError> {
+        for candidate in admission.exact_candidates(locale) {
+            match read_published_mode(
+                self.runtime.db(),
+                self.cache.as_ref(),
+                tenant_id,
+                id,
+                &candidate,
+                None,
+                true,
+            )
+            .await
+            {
+                Ok(view) => return Ok(view),
+                Err(RecordError::MissingCopy) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(RecordError::NotFound)
     }
 
     async fn search(
@@ -305,6 +341,34 @@ pub struct PublicRecordPage {
     pub items: Vec<PublicRecord>,
     pub has_more: bool,
     pub next_cursor: Option<String>,
+}
+
+fn admitted_request<'a>(
+    tenant: &TenantContext,
+    request: &RequestContext,
+    admission: Option<&'a SiteLocaleAdmission>,
+    locale: Option<&str>,
+) -> Result<Option<(RequestContext, &'a SiteLocaleAdmission)>, PortError> {
+    if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
+        return Err(PortError::forbidden(
+            "__SLUG__.public_records.scope",
+            "Invalid public request authority",
+        ));
+    }
+    // The request-local host projection is the only language authority.
+    let Some(admission) = admission
+        .filter(|policy| policy.matches_request(request) && policy.admits(&request.locale))
+    else {
+        return Ok(None);
+    };
+    let mut selected = request.clone();
+    selected.locale = SiteLocaleAdmission::resolve(
+        Some(admission),
+        locale,
+        Some(&request.locale),
+        admission.default_locale(),
+    );
+    Ok(Some((selected, admission)))
 }
 
 fn unavailable() -> PortError {

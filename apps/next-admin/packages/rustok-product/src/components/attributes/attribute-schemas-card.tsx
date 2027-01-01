@@ -21,7 +21,7 @@ import {
   DialogTrigger
 } from '@/shared/ui/shadcn/dialog';
 import { Plus, Layers, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import type {
   ProductAttributeSchemaSummary,
   CreateProductAttributeSchemaPayload

@@ -182,7 +182,7 @@ function App() {
     </CartProvider>}
     <EnabledModulesClientProvider initialModules={['product']}>
       <PageBuilderContent html={replacement
-        ? '<span data-fly-island="cart_count" data-testid="replacement-count">0</span>' : html} css="" />
+        ? '<span data-fly-island="cart_count" data-testid="replacement-count">0</span>' : html} stylesheet={null} />
     </EnabledModulesClientProvider>
     {checkout && <div data-testid="checkout"><CheckoutView locale="ru" tenantSlug="acme" /></div>}
     {buyer && <div data-testid="buyer"><ProductBuyerPanel

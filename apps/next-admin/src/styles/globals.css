@@ -54,3 +54,49 @@
   /* Apply the reveal animation */
   animation: reveal 0.4s ease-in-out forwards;
 }
+
+/* next-themes owns the class, static CSS owns browser-native controls. */
+:root {
+  color-scheme: light;
+}
+:root.dark {
+  color-scheme: dark;
+}
+:root.theme-switching *,
+:root.theme-switching *::before,
+:root.theme-switching *::after {
+  transition: none !important;
+}
+
+/* Route-loading state is emitted by the App Router, not a global link
+ * interceptor that synthesizes style elements and inline positions. */
+.admin-route-loading {
+  appearance: none;
+  border: 0;
+  width: 100%;
+  height: 3px;
+  color: var(--primary);
+  background: linear-gradient(90deg, transparent 0%, currentColor 45%, currentColor 55%, transparent 100%);
+  background-size: 200% 100%;
+  animation: admin-route-loading 1s ease-in-out infinite;
+}
+.admin-route-loading::-webkit-progress-bar {
+  background: transparent;
+}
+.admin-route-loading::-webkit-progress-value {
+  background: currentColor;
+}
+.admin-route-loading::-moz-progress-bar {
+  background: currentColor;
+}
+
+@keyframes admin-route-loading {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-route-loading {
+    animation: none;
+    background-position: 50% 0;
+  }
+}

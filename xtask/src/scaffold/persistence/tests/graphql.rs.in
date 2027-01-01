@@ -381,8 +381,9 @@ async fn postgres_public_graphql_contract() {
 
 async fn assert_public_graphql_contract(db: DatabaseConnection) {
     use super::search::{FixtureChannel, PUBLIC_CHANNEL, fixture_policy};
+    use super::public_policy::site_admission;
     use rustok_api::{
-        RequestContext,
+        ChannelPublicationScope, RequestContext, RuntimeLocale, SiteLocaleAdmission,
         module_policy::{
             ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError,
             ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
@@ -432,17 +433,32 @@ async fn assert_public_graphql_contract(db: DatabaseConnection) {
             .await,
         "/__MODULE_FIELD__CreateAdminRecord",
     );
+    let edited: Record = success(
+        admin.execute(request("__MODULE_STEM__SaveAdminRecordTitle", tenant, Some(manager.clone()))
+            .variables(Variables::from_json(json!({"id": created.id, "expectedRevision": "1", "input": {"locale":"fr", "title":"Published French"}})))).await,
+        "/__MODULE_FIELD__SaveAdminRecordTitle",
+    );
     let _: Record = success(
         admin.execute(request("__MODULE_STEM__SetAdminRecordPublication", tenant, Some(manager))
-            .variables(Variables::from_json(json!({"id": created.id, "expectedRevision": "1", "locale": "en", "published": true})))).await,
+            .variables(Variables::from_json(json!({"id": created.id, "expectedRevision": edited.revision, "locale": "en", "published": true})))).await,
         "/__MODULE_FIELD__SetAdminRecordPublication",
     );
 
     let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
     let channel: Arc<dyn ActiveChannelSelectionPort> =
         Arc::new(FixtureChannel(vec![(tenant, PUBLIC_CHANNEL)]));
+    let (cache, cache_backend) = super::fixtures::public_cache("scaffold-channel-locale-test").await;
+    let owner = __OWNER__::__ENTITY__Service::new(db.clone(), RESOURCE, super::fixtures::event_writer(&db))
+        .with_settings_reader(settings.clone()).with_public_cache(cache.clone());
+    let legacy = owner.get_published(tenant, created.id, "de", None).await.unwrap();
+    assert_eq!(legacy.effective_locale, "en");
+    let cache_hits = cache_backend.stats().hits;
+    owner.get_published(tenant, created.id, "de", None).await.unwrap();
+    assert!(cache_backend.stats().hits > cache_hits, "owner-local fallback is deliberately cached under de");
+    let effects = SysEvents::find().count(&db).await.unwrap();
     let host = HostRuntimeContext::new(db.clone())
         .with_shared_value(settings.clone())
+        .with_shared_value(cache)
         .with_shared_value(channel);
     let schema = |host: HostRuntimeContext| {
         Schema::build(
@@ -458,13 +474,9 @@ async fn assert_public_graphql_contract(db: DatabaseConnection) {
         host.clone()
             .with_shared_value(fixture_policy(settings.clone())),
     );
-    let public = |tenant: Uuid, channel_id: Option<Uuid>, slug: Option<&str>| {
-        Request::new(include_str!(
-            "../../contracts/graphql/storefront_record.graphql"
-        ))
-        .variables(Variables::from_json(
-            json!({"id": created.id, "locale": "en"}),
-        ))
+    let public_request = |document: &str, variables: serde_json::Value, tenant: Uuid, channel_id: Option<Uuid>, slug: Option<&str>, effective: &str, admission: Option<SiteLocaleAdmission>| {
+        let request = Request::new(document)
+        .variables(Variables::from_json(variables))
         .data(TenantContext {
             id: tenant,
             name: "Fixture".into(),
@@ -480,10 +492,18 @@ async fn assert_public_graphql_contract(db: DatabaseConnection) {
             channel_id,
             channel_slug: slug.map(str::to_owned),
             channel_resolution_source: None,
-            locale: "en".into(),
+            locale: effective.into(),
             correlation_id: Uuid::new_v4().to_string(),
-        })
+        });
+        match admission { Some(policy) => request.data(policy), None => request }
     };
+    let detail_document = include_str!("../../contracts/graphql/storefront_record.graphql");
+    let list_document = include_str!("../../contracts/graphql/storefront_records.graphql");
+    let public = |tenant: Uuid, channel_id: Option<Uuid>, slug: Option<&str>| {
+        let admission = channel_id.zip(slug).map(|(id, slug)| site_admission(tenant, id, slug, &["en", "fr"], "en"));
+        public_request(detail_document, json!({"id":created.id,"locale":"en"}), tenant, channel_id, slug, "en", admission)
+    };
+    let localized = |locale: &str, effective: &str, admission| public_request(detail_document, json!({"id":created.id,"locale":locale}), tenant, Some(PUBLIC_CHANNEL), Some("main"), effective, admission);
     let record: PublicRecord = success(
         allowed
             .execute(public(tenant, Some(PUBLIC_CHANNEL), Some("main")))
@@ -497,6 +517,34 @@ async fn assert_public_graphql_contract(db: DatabaseConnection) {
             title: "Published".into()
         }
     );
+
+    let french: PublicRecord = success(allowed.execute(localized("fr", "en", Some(site_admission(tenant, PUBLIC_CHANNEL, "main", &["en", "fr"], "en")))).await, PATH);
+    assert_eq!(french.title, "Published French");
+    let english = allowed.execute(localized("fr", "en", Some(site_admission(tenant, PUBLIC_CHANNEL, "main", &["en"], "en")))).await;
+    assert!(english.errors.is_empty(), "{:?}", english.errors);
+    // A raw-preference regression can also become null because the exact
+    // detail guard rejects the unadmitted locale. Assert the wire result
+    // directly so either wrong title or missing data fails at this contract.
+    assert_eq!(english.data.into_json().unwrap()["storefront__MODULE_STEM__Record"]["title"].as_str(), Some("Published"), "generated native public GraphQL Channel locale admission");
+    let de_only = site_admission(tenant, PUBLIC_CHANNEL, "main", &["de"], "de");
+    let no_copy = allowed.execute(localized("fr", "de", Some(de_only))).await;
+    assert!(no_copy.errors.is_empty(), "{:?}", no_copy.errors);
+    assert!(no_copy.data.into_json().unwrap()["storefront__MODULE_STEM__Record"].is_null(), "generated native public Channel cache must reject owner-local fallback");
+    let configured = SiteLocaleAdmission::new(["de", "fr", "en"], "en".into())
+        .with_channel_policy(ChannelPublicationScope { tenant_id:tenant,channel_id:PUBLIC_CHANNEL,slug:"main".into(),revision:1 },
+            [(RuntimeLocale::new("de").unwrap(),RuntimeLocale::new("fr").unwrap())].into_iter().collect()).unwrap();
+    let fallback: PublicRecord = success(allowed.execute(localized("de", "de", Some(configured))).await, PATH);
+    assert_eq!(fallback.title, "Published French", "generated native public follows the exact Channel fallback chain");
+    for policy in [None, Some(site_admission(foreign, PUBLIC_CHANNEL, "main", &["en","fr"], "en")), Some(site_admission(tenant, PUBLIC_CHANNEL, "wrong", &["en","fr"], "en")), Some(site_admission(tenant, PUBLIC_CHANNEL, "main", &["fr"], "fr"))] {
+        let envelope = serde_json::to_value(allowed.execute(localized("fr", "en", policy)).await).unwrap();
+        GraphqlCheck::new(PATH, &envelope).unwrap().assert_no_errors().unwrap().data_null(PATH).unwrap();
+    }
+    for variables in [json!({"first":1,"locale":"fr"}),json!({"first":1,"locale":"fr","search":"Published"})] {
+        let response = allowed.execute(public_request(list_document, variables, tenant, Some(PUBLIC_CHANNEL), Some("main"), "en", None)).await;
+        assert!(response.errors.is_empty(), "missing locale policy dispatched a provider: {:?}",response.errors);
+        assert_eq!(response.data.into_json().unwrap()["storefront__MODULE_STEM__Records"]["items"],json!([]));
+    }
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), effects, "public locale reads cannot add owner effects");
 
     for req in [
         public(tenant, Some(PUBLIC_CHANNEL), Some("wrong")),

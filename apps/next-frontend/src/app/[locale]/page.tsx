@@ -1,7 +1,7 @@
 import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import type { Metadata } from "next";
 import { cache, Suspense, type ReactNode } from "react";
-import { fetchPublishedHomePage, PageBuilderContent } from "@rustok/pages-frontend";
+import { fetchPublishedHomePage, landingStylesheetDescriptor, PageBuilderContent } from "@rustok/pages-frontend";
 import Link from "@/shared/locale/shopper-navigation";
 import { CheckCircle2, Rocket, Sparkles } from "lucide-react";
 import { getTranslations } from "@rustok/next-fluent/server";
@@ -125,9 +125,8 @@ export default async function StorefrontHome({
         <main className="rustok-page-wrapper min-h-screen">
           <PageBuilderContent
             html={landing.html}
-            css={landing.css}
+            stylesheet={landingStylesheetDescriptor({ kind: "home" }, locale, landing)}
             contentLocale={landing.locale}
-            nonce={nonce}
           />
         </main>
       </HomeDocument>

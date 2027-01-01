@@ -6,7 +6,7 @@ mod fixture;
 use __OWNER__::graphql::{__MODULE_STEM__Query, attach_schema_data};
 use async_graphql::{EmptyMutation, EmptySubscription, FieldError, Request, Response, Schema, Variables};
 use fixture::{Fixture, ObservedCall, WirePage, WireRecord, CURSOR, FIRST_TITLE, SECOND_TITLE, TERM};
-use rustok_api::{HostRuntimeContext, RequestContext, TenantContext, graphql::{GraphqlRuntimeInputs, PublicSearchGuard}};
+use rustok_api::{HostRuntimeContext, RequestContext, SiteLocaleAdmission, TenantContext, graphql::{GraphqlRuntimeInputs, PublicSearchGuard}};
 use rustok_test_utils::{db::{setup_test_db, unique_postgres_database_name}, postgres_fixture::with_postgres_database, response::GraphqlCheck};
 use sea_orm::DatabaseConnection;
 use serde::de::DeserializeOwned;
@@ -24,9 +24,18 @@ fn schema(host: HostRuntimeContext, guard: Option<PublicSearchGuard>) -> PublicS
     match guard { Some(guard) => builder.data(guard).finish(), None => builder.finish() }
 }
 
+fn request_with_admission(document: &str, values: Value, tenant: &TenantContext, scope: Option<RequestContext>, admission: Option<SiteLocaleAdmission>) -> Request {
+    let mut req = Request::new(document).variables(Variables::from_json(values)).data(tenant.clone());
+    if let Some(scope) = scope { req = req.data(scope); }
+    if let Some(admission) = admission { req = req.data(admission); }
+    req
+}
+
 fn request(document: &str, values: Value, tenant: &TenantContext, scope: Option<RequestContext>) -> Request {
-    let req = Request::new(document).variables(Variables::from_json(values)).data(tenant.clone());
-    match scope { Some(scope) => req.data(scope), None => req }
+    let admission = scope.as_ref().and_then(|scope| Some(fixture::site_admission(
+        scope.tenant_id, scope.channel_id?, scope.channel_slug.as_deref()?, &["en", "fr"], "en",
+    )));
+    request_with_admission(document, values, tenant, scope, admission)
 }
 
 fn success<T: DeserializeOwned>(response: Response, path: &'static str) -> T {
@@ -101,7 +110,34 @@ async fn assert_public_contract(db: DatabaseConnection) {
         ObservedCall::Search { tenant:fixture.own.id, locale:"fr".into(), term:TERM.into(), first:1, page:Some(2), transport:"graphql" },
     ]);
 
+    // The same trusted Channel may enable only English. Raw French cannot
+    // select the existing French copies or reach the reader as an override.
+    let english_only = || fixture::site_admission(fixture.own.id, fixture.own_channel, "main", &["en"], "en");
+    let foreign_policy = || fixture::site_admission(fixture.own.id, fixture.foreign_channel, "main", &["en", "fr"], "en");
     let observed = hosts.calls.lock().unwrap().len();
+    let disabled: WirePage = success(public.execute(request_with_admission(LIST_DOCUMENT,
+        json!({"first":1,"locale":"fr"}), &fixture.own, own(), Some(english_only()))).await, LIST);
+    assert!(disabled.items.is_empty(), "generated FBA public GraphQL Channel locale admission");
+    empty(disabled);
+    assert_eq!(hosts.calls.lock().unwrap()[observed], ObservedCall::Browse { tenant:fixture.own.id,locale:"en".into(),first:1,after:None });
+    let disabled_search: WirePage = success(public.execute(request_with_admission(LIST_DOCUMENT,
+        json!({"first":1,"locale":"fr","search":TERM,"page":1}), &fixture.own, own(), Some(english_only()))).await, LIST);
+    empty(disabled_search);
+    null_detail(public.execute(request_with_admission(DETAIL_DOCUMENT,
+        json!({"id":catalog.first,"locale":"fr"}), &fixture.own, own(), Some(english_only()))).await);
+    let observed = hosts.calls.lock().unwrap().len();
+    for admission in [
+        None,
+        Some(foreign_policy()),
+        Some(fixture::site_admission(fixture.foreign.id, fixture.own_channel, "main", &["en", "fr"], "en")),
+        Some(fixture::site_admission(fixture.own.id, fixture.own_channel, "wrong", &["en", "fr"], "en")),
+        Some(fixture::site_admission(fixture.own.id, fixture.own_channel, "main", &["fr"], "fr")),
+        Some(SiteLocaleAdmission::new(["en", "fr"], "en".into())),
+    ] {
+        empty(success(public.execute(request_with_admission(LIST_DOCUMENT,
+            json!({"first":1,"locale":"fr"}), &fixture.own, own(), admission)).await, LIST));
+    }
+    assert_eq!(hosts.calls.lock().unwrap().len(), observed, "missing or mismatched Channel policy cannot dispatch");
     let refused = throttled.execute(search(1)).await;
     assert_eq!(refused.errors.len(), 1);
     assert_eq!(refused.errors[0].message, "Fixture search quota refused");

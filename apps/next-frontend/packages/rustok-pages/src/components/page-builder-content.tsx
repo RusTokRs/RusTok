@@ -13,19 +13,17 @@ import { PublishedShopCatalogPortal } from "./published-shop-catalog-portal";
 import type { BlogEditorialContent } from "./blog-editorial-slots";
 import { PublishedBlogEditorialPortal } from "./published-blog-editorial-portal";
 import { FlyActionBridge } from "./fly-action-bridge";
-import { scopeLandingCss } from "./css-scope";
-import { PublishedLandingStyles } from "./published-landing-styles";
+import type { LandingStylesheetRequest } from "./landing-stylesheet-reference";
+import { PublishedLandingFrame } from "./published-landing-frame";
 
-export { scopeLandingCss };
+export { scopeLandingCss } from "./css-scope";
 
 export interface PageBuilderContentProps {
   html: string;
-  css: string;
+  stylesheet: LandingStylesheetRequest | null;
   /** Locale of the rendered content, which can differ from the shell locale. */
   contentLocale?: string;
   className?: string;
-  /** Request-local CSP nonce issued by the storefront proxy. */
-  nonce?: string;
   /** Optional host-provided Product content for the published Shop artifact. */
   shopCatalog?: PublishedShopCatalogSlots | null;
   blogEditorial?: BlogEditorialContent | null;
@@ -33,21 +31,14 @@ export interface PageBuilderContentProps {
 
 export function PageBuilderContent({
   html,
-  css,
+  stylesheet,
   contentLocale,
   className = "",
-  nonce,
   shopCatalog,
   blogEditorial,
 }: PageBuilderContentProps) {
-  // Pure derivation: this component is rendered as a Server Component on the
-  // published page, where client hooks are unavailable. It is cheap enough to
-  // compute once per request and stays deterministic across SSR and hydration.
-  const scopedCss = scopeLandingCss(css, ".fly-page-container");
-
   return (
-    <div className={`fly-page-container ${className}`}>
-      {scopedCss ? <PublishedLandingStyles css={scopedCss} requestNonce={nonce} /> : null}
+    <PublishedLandingFrame stylesheet={stylesheet} className={className}>
       <div
         className="fly-page-body"
         data-fly-page-body="true"
@@ -59,6 +50,6 @@ export function PageBuilderContent({
         <PublishedShopCatalogPortal {...shopCatalog} />
       ) : null}
       <FlyActionBridge />
-    </div>
+    </PublishedLandingFrame>
   );
 }

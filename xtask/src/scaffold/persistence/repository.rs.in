@@ -80,6 +80,26 @@ pub(super) async fn load(
     published_only: bool,
     // @end-publication
 ) -> Result<__ENTITY__View, RecordError> {
+    let (record, copies) = load_snapshot(
+        db,
+        tenant_id,
+        record_id,
+        // @publication
+        published_only,
+        // @end-publication
+    )
+    .await?;
+    localized_view(record, copies, requested_locale, tenant_default_locale)
+}
+
+async fn load_snapshot(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    record_id: Uuid,
+    // @publication
+    published_only: bool,
+    // @end-publication
+) -> Result<(record::Model, Vec<translation::Model>), RecordError> {
     // One statement keeps the revision and its localized content in the same
     // read snapshot on both supported database profiles.
     let query = record::Entity::find()
@@ -99,8 +119,26 @@ pub(super) async fn load(
         .into_iter()
         .next()
         .ok_or(RecordError::NotFound)?;
-    localized_view(record, copies, requested_locale, tenant_default_locale)
+    Ok((record, copies))
 }
+
+// @embedded-projections
+/// Exact published copy only: a Channel-scoped caller orders its own admitted
+/// fallback candidates, never the owner-local lexical/tenant fallback.
+pub(super) async fn load_published_exact(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    record_id: Uuid,
+    locale: &str,
+) -> Result<__ENTITY__View, RecordError> {
+    let (record, copies) = load_snapshot(db, tenant_id, record_id, true).await?;
+    let chosen = copies
+        .iter()
+        .find(|copy| copy.locale == locale)
+        .ok_or(RecordError::MissingCopy)?;
+    Ok(view_from_copy(record, &copies, chosen, locale))
+}
+// @end-embedded-projections
 
 pub(super) fn localized_view(
     record: record::Model,
@@ -113,7 +151,16 @@ pub(super) fn localized_view(
             copy.locale.as_str()
         });
     let chosen = resolved.item.ok_or(RecordError::MissingCopy)?;
-    Ok(__ENTITY__View {
+    Ok(view_from_copy(record, &copies, chosen, requested_locale))
+}
+
+fn view_from_copy(
+    record: record::Model,
+    copies: &[translation::Model],
+    chosen: &translation::Model,
+    requested_locale: &str,
+) -> __ENTITY__View {
+    __ENTITY__View {
         id: record.id,
         revision: record.revision,
         // @publication
@@ -122,8 +169,8 @@ pub(super) fn localized_view(
         title: chosen.title.clone(),
         requested_locale: requested_locale.to_owned(),
         effective_locale: chosen.locale.clone(),
-        available_locales: available_locales_from(&copies, |copy| copy.locale.as_str()),
-    })
+        available_locales: available_locales_from(copies, |copy| copy.locale.as_str()),
+    }
 }
 
 pub(super) fn revision_update(

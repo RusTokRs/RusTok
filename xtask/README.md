@@ -492,9 +492,7 @@ real owner command produces the publication; no Index or Search runtime,
 host or unrelated owner is selected for this detail-only fixture.
 Use `--postgres` for the same contract on an explicitly disposable
 supervised PostgreSQL database, or `--dry-run` to preview the named
-commands. The existing named public GraphQL admission case also runs to verify the shared fixture extraction. A disposable storefront response title mutation must fail at its
-named assertion. FBA storefront, real browse/search provider and production
-host middleware evidence are separate gates.
+commands. The existing named public GraphQL admission case also runs to verify the shared fixture. The fixture selects public cache and supplies the exact Channel-bound language projection: a disabled transport preference uses the admitted effective language, and detail follows only the policy's exact fallback candidates. Missing, foreign or inconsistent policy refuses provider dispatch; an owner-local cached fallback cannot satisfy an exact Channel candidate. Three disposable controls (storefront title, raw preference and wrong cached copy) must fail at their named assertions. FBA storefront, real browse/search provider and production host middleware evidence are separate gates.
 
 For the FBA storefront use
 `cargo xtask module verify-scaffold --generated-fba-public-mounted-api-tests-only`.
@@ -514,8 +512,12 @@ for every selected candidate; its continuation and ranked candidates are
 explicit fixture witnesses, not production Index/Search evidence. Assert
 opaque cursor forwarding, search term/page/limit/transport, quota denial
 before provider dispatch, tenant/Channel/policy denial and no read-side
-Outbox writes. Two disposable title-response regressions must fail at the
-named GraphQL and HTTP consumer assertions.
+Outbox writes. Both generated FBA public transports forward the matching
+host Channel language projection; a disabled display preference falls back
+to the admitted effective locale, and a missing or mismatched projection
+cannot dispatch. Two disposable title-response regressions and one bypass
+of the shared Channel locale selector must fail at the corresponding named
+consumer assertions.
 Both storefront server functions explicitly select the JSON input codec:
 the default form codec serializes `Browse { after: None }` without a route,
 so a fresh browse could fail before dispatch. The focused matrix also runs

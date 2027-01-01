@@ -46,7 +46,7 @@ impl SiteLocaleAdmission {
         let enabled: Vec<_> = self
             .enabled
             .iter()
-            .map(|locale| RuntimeLocale::new(locale))
+            .map(RuntimeLocale::new)
             .collect::<Result<_, _>>()
             .map_err(|_| invalid())?;
         let default = RuntimeLocale::new(&self.default_locale).map_err(|_| invalid())?;

@@ -13,7 +13,11 @@ on:
       - 'apps/next-frontend/packages/rustok-pages/src/pages-frontend.test.mjs'
       - 'apps/next-frontend/tests/e2e/fly-react-integration.spec.ts'
       - 'apps/next-frontend/packages/rustok-pages/src/components/page-builder-content.tsx'
-      - 'apps/next-frontend/packages/rustok-pages/src/components/published-landing-styles.tsx'
+      - 'apps/next-frontend/packages/rustok-pages/src/components/published-landing-frame.tsx'
+      - 'apps/next-frontend/packages/rustok-pages/src/components/landing-stylesheet-reference.ts'
+      - 'apps/next-frontend/packages/rustok-pages/src/api/landing-stylesheet.ts'
+      - 'apps/next-frontend/src/app/published-landing.css/**'
+      - 'apps/next-frontend/src/shared/locale/shopper-navigation.tsx'
       - 'apps/next-frontend/packages/rustok-pages/src/components/published-section-home.tsx'
       - 'apps/next-frontend/packages/rustok-blog/src/components/blog-detail.tsx'
       - 'apps/next-frontend/tests/fly-host/**'
@@ -61,6 +65,8 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Verify Pages owner frontend contracts
         run: npm run test:pages
+      - name: Verify host module policy
+        run: node --experimental-strip-types --test src/app/providers/module-policy.test.mjs
       - name: Typecheck the storefront
         run: npm run typecheck
       - name: Build the storefront

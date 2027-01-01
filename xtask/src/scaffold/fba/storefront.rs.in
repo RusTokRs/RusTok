@@ -1,7 +1,7 @@
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::{
-    PortError, PortErrorKind, RequestContext, TenantContext,
-    graphql::{GraphQLError, GraphqlRuntimeInputs, PublicSearchGuard, resolve_graphql_locale},
+    PortError, PortErrorKind, RequestContext, SiteLocaleAdmission, TenantContext,
+    graphql::{GraphQLError, GraphqlRuntimeInputs, PublicSearchGuard},
     localized_index::{LocalizedPublicSearch, LocalizedSearchTransport},
 };
 use uuid::Uuid;
@@ -40,7 +40,7 @@ impl __FBA_STOREFRONT_QUERY__ {
         locale: Option<String>,
     ) -> Result<StorefrontPage> {
         let reader = &context.data::<__MODULE_STEM__GraphqlData>()?.public;
-        let locale = resolve_graphql_locale(context, locale.as_deref());
+        let admission = context.data_opt::<SiteLocaleAdmission>();
         if let Some(term) = search.as_deref().filter(|term| !term.trim().is_empty()) {
             if after.is_some() {
                 return Err(FieldError::bad_user_input(
@@ -52,7 +52,8 @@ impl __FBA_STOREFRONT_QUERY__ {
                 .search(
                     context.data::<TenantContext>()?,
                     request(context)?,
-                    Some(&locale),
+                    admission,
+                    locale.as_deref(),
                     LocalizedPublicSearch {
                         first,
                         term,
@@ -72,7 +73,8 @@ impl __FBA_STOREFRONT_QUERY__ {
             .list(
                 context.data::<TenantContext>()?,
                 request(context)?,
-                Some(&locale),
+                admission,
+                locale.as_deref(),
                 first,
                 after.as_deref(),
             )
@@ -93,12 +95,13 @@ impl __FBA_STOREFRONT_QUERY__ {
         locale: Option<String>,
     ) -> Result<Option<StorefrontRecord>> {
         let reader = &context.data::<__MODULE_STEM__GraphqlData>()?.public;
-        let locale = resolve_graphql_locale(context, locale.as_deref());
+        let admission = context.data_opt::<SiteLocaleAdmission>();
         reader
             .get(
                 context.data::<TenantContext>()?,
                 request(context)?,
-                Some(&locale),
+                admission,
+                locale.as_deref(),
                 id,
             )
             .await

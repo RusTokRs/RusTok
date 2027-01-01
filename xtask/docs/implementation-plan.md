@@ -588,6 +588,45 @@ title-response regression. It is detail-only, not FBA storefront,
 remote Index/Search or production host policy/middleware evidence. Record
 actual acceptance separately.
 
+**Generated native public Channel locale admission increment.** Apply the
+same accepted [Channel-owned language policy](../../DECISIONS/2027-01-01-channel-owned-language-policy.md)
+to the emitted native GraphQL and mounted JSON adapters. Both forward the
+host's neutral Channel-bound projection and untrusted display preference to
+the shared reader. The reader refuses missing, foreign, unbound or inconsistent
+projection before dispatch, selects only an admitted effective/preferred
+locale for browse and ranked search, and reads detail through the configured
+exact fallback candidate chain rather than the owner-local lexical fallback.
+The optional host cache can reuse a current exact locale copy but must reject
+an owner-local cached fallback under that candidate's key. This leaves the
+owner-local administration/read semantics unchanged. The existing selected
+native mounted profile now opts into cache and explicitly witnesses both
+missing/no-cache and cached exact-read paths. Reuse its two named real
+SQLite consumers (and opt-in PostgreSQL detail), retain the title negative
+control, and deliberately bypass locale selection and exact-cache validation
+in disposable copies. Update the existing native direct/search/discovery
+fixtures to supply the exact Channel projection; actual independent
+projection engines and production admission remain separate gates. Record
+execution evidence separately.
+
+**Executed native Channel locale evidence, 2027-01-02.** PR
+[#4964](https://github.com/RusTokRs/RusTok/pull/4964), base `6887e87d`.
+The selected `--generated-public-mounted-api-tests-only` SQLite run on
+`6f59a277eb5754de529db7ba999df7694b6f50d8` (source snapshot
+`520cb24e4cd4fd1df7a5e97979e9756043a4167fc43cb1f50523314a9dc18572`)
+passed both named real GraphQL and mounted HTTP cases (2/2), including the
+title-response negative control. The raw-locale bypass returned null; the
+typed response decoder failed before the expected assertion and the matrix
+exited nonzero. On fixture-only head
+`83dbc338c63ec534c7fd29b218470871beb0df89`, the exact GraphQL case was rerun
+against the preserved generated snapshot with only the corresponding wire
+assertion amendment: positive passed, both disposable bypasses failed at
+their named assertions, and the restored original positive passed again.
+Four selected xtask renderer/preview/golden tests and two CLI preview
+controls passed. This is split exact-case evidence, not a successful rerun
+of the complete selected matrix on the amended head. PostgreSQL, independent
+remote projection engines, production host admission and general workspace
+suites were not run.
+
 **Generated FBA public mounted and independent remote increments.** The
 generated FBA storefront SSR detail case invokes the real Leptos server
 function and verifies exact localized response, publication/withdrawal,
@@ -630,6 +669,46 @@ the two new SQLite and opt-in PostgreSQL contracts, two affected SQLite
 detail/codec regressions and independent GraphQL/HTTP title mutations.
 Actual production Index and Search relevance, cursor signing, remote
 projection readers and host admission remain distinct acceptance gates.
+
+**Generated FBA public Channel locale admission increment.** The accepted
+[Channel-owned language policy](../../DECISIONS/2027-01-01-channel-owned-language-policy.md)
+now supplies the neutral host `SiteLocaleAdmission`. Both emitted FBA public
+GraphQL and mounted JSON adapters forward that exact projection and the
+client preference to the same generated reader. The reader refuses absent,
+unbound, foreign/mismatched or inconsistent Channel policy before provider
+dispatch; an unadmitted display preference cannot select a stored copy and
+uses the already admitted effective locale instead. The standalone generated
+owner's transport and record storage are unchanged. The selected fixture
+explicitly supplies matching language projections (including the independent
+remote/Next harness helpers), not production host middleware. The existing
+collection API profile checks disabled preference, missing/foreign scope,
+public detail/browse/search, no new owner effects and deliberately bypasses
+the disposable locale resolution to require the exact consumer assertion.
+Native public transport and channel-scoped editing remain separate cutover
+gates; record execution evidence separately.
+
+**Generated FBA Channel locale evidence, 2027-01-02 (MSK).** PR
+[#4963](https://github.com/RusTokRs/RusTok/pull/4963), base `7f98b5d7`,
+code head `406b4ac2268e89ace30a05e034b948e3af7f1157`, disposable snapshot
+`eb57c5fd244f1f0d9f51cdb4e8f94e3e9002ef66a1263528252728fe3266b64b`.
+The exact `--generated-fba-public-collection-api-tests-only` profile exited
+0: FBA GraphQL, mounted collection/detail and existing native codec detail
+**4/4 PASS** on SQLite. Both title mutations and the deliberately bypassed
+Channel locale selector failed at their specified consumer assertions
+**3/3 expected failures**. The first mounted compile detected a test-local
+response helper shadowing error; correcting that fixture did not change
+production code. The selected composite external Iggy harness also compiled
+with `--generated-selected-fba-broker-api-tests-only --compile-only`, exit 0,
+using the same snapshot and no runtime services. Matching scaffold previews,
+architecture/publish metadata and selected dependency/feature isolation
+checks passed. Five exact xtask renderer/preview cases, the fixture-only
+renderer rerun and the CLI preview passed. This evidence is FBA public
+locale selection plus existing codec coverage, not native locale ownership,
+new live PostgreSQL/Iggy, external Next browser or full platform evidence.
+Main `36a98623` advanced during the run; its additive `select_exact` and
+`matches_publication` helpers do not change the exact request-match,
+admission or locale-resolution methods used here. No overlapping scaffold
+files changed. Refresh and reconcile main again before integration.
 
 **Selected native public projection transport increment.** Compose the
 generated native owner through the actual selected Distribution in an

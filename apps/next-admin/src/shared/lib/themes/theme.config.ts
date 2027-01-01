@@ -30,3 +30,5 @@ export const THEMES = [
     value: 'notebook'
   }
 ];
+
+export const META_THEME_COLORS = { light: '#ffffff', dark: '#09090b' } as const;

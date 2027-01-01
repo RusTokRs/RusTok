@@ -74,7 +74,7 @@ The Prometheus family `rustok_module_errors_total` records the same bounded dire
 - The standalone admin middleware inserts the same nonce type into Axum request extensions and copies it into the Leptos render context through the UI nonce contract. Its SSR shell intentionally contains no transitional auth bootstrap or hydration script; module-owned server-preview and inline elements consume the context nonce, and browser hydrate/CSR reads the nonce from the trusted script that booted it.
 - The classic standalone admin shell intentionally contains no `HydrationScripts`, `AutoReload` or inline style element producer.
 - Missing nonce state fails closed to the API deny policy rather than restoring a blanket `unsafe-inline` source.
-- The Next storefront proxy issues one request-local nonce per HTML response from 16 Web Crypto random bytes (128 bits); framework scripts, published landing CSS and JSON-LD use the same value. The root layout preserves that HTML document nonce across client-side RSC navigation through `DocumentNonceProvider`. Later requests still receive fresh nonces, but the published landing stylesheet and host JSON-LD use the existing document nonce until a full navigation establishes a new policy. `apps/next-frontend` locks nonce generation, validation and strict-policy construction with `npm run test:csp`; after a production build, `npm run test:csp-runtime` checks SSR/policy nonce agreement, per-response uniqueness, spoof resistance, no-store caching, plain and dotted HTML 404s, and cacheable Next static assets over HTTP. Browser visual/interaction smoke remains required separately. The only reviewed Next runtime `<style>` element is the nonce-bearing published-landing stylesheet; the runtime-style-element ratchet is one.
+- The Next storefront proxy issues one request-local nonce per HTML response from 16 Web Crypto random bytes (128 bits); framework scripts and JSON-LD use the same value; published landing CSS uses the same-origin external stylesheet resource. The root layout preserves that HTML document nonce across client-side RSC navigation through `DocumentNonceProvider`. Later requests still receive fresh nonces, but host JSON-LD uses the existing document nonce until a full navigation establishes a new policy. External authored stylesheet links do not depend on the nonce. `apps/next-frontend` locks nonce generation, validation and strict-policy construction with `npm run test:csp`; after a production build, `npm run test:csp-runtime` checks SSR/policy nonce agreement, per-response uniqueness, spoof resistance, no-store caching, plain and dotted HTML 404s, and cacheable Next static assets over HTTP. Browser visual/interaction smoke remains required separately. No Next runtime `<style>` elements are registered; the runtime-style-element ratchet is zero.
 
 ## Connection Profile Boundary
 
@@ -104,13 +104,30 @@ This does not register any Rust-hosted markup exception.
 
 ### Next/React boundary
 
-`docs/security/csp-next-style-exceptions.json` registers at most one authored runtime stylesheet element in `PublishedLandingStyles` (nonempty server-scoped CSS from `PageBuilderContent`). Package-owned `landing-host.css` is bundled once; empty published styles emit no inline element. The important rules in its host layer protect containment, disabled capability controls and the Forum heading fallback independently of authored CSS. Its gate currently observes:
+The Next exception register contains no entries and the source gate observes **0 JSX style props / 0 runtime style elements / 0 direct DOM style writes**. Package-owned static host CSS contains containment, capability and Forum fallback rules. Nonempty authored CSS is served through a same-document-path resource: the trusted host proxy accepts an explicit stylesheet request, strips caller-supplied routing capabilities, and rewrites to the internal stylesheet handler. The existing public Pages projection re-admits the tenant, selected Channel and locale, and requires the current artifact hash and effective artifact locale before returning scoped CSS with private/no-store, nosniff and same-origin resource policy. The document path stays the stylesheet URL base, including query-only and relative media references; the stylesheet scope contains that path and exact artifact identity. No inline style or secondary cache is introduced.
 
-- **0 JSX style props across 1 registered source file**;
-- **1 nonce-bearing runtime style element**;
-- **0 direct DOM style writes**.
+The Next storefront request-local policy is enforced in production (or with `RUSTOK_STRICT_CSP=1`); Next admin is not yet part of this proxy integration. Host-generated nonce/policy headers, HTML/RSC precedence, and explicit subresource classification remain enforced. The zero ratchet does not prove work across real services or all browser UI stacks.
 
-The request-local policy is enforced on the Next storefront in production (or with `RUSTOK_STRICT_CSP=1`); Next admin is not yet part of this proxy integration. The storefront proxy removes incoming nonce/policy headers before forwarding, admits only explicit subresource destinations to the document bypass, and prioritizes HTML/RSC signals over conflicting resource hints. Dotted or ambiguous paths are not treated as static by extension alone. The gate scans every `.tsx` and `.jsx` file under `apps/next-admin` and `apps/next-frontend`, rejects unregistered source sites and protects the reviewed boundary with explicit required/forbidden markers. The remaining authored style-element exception is temporary. A same-origin stylesheet route must preserve the meaning of relative CSS resource URLs for the actual public document path and re-admit the exact current publication through the owner, without a second host cache.
+### Next admin shell preparation
+
+Next Admin now keeps color scheme and transition suppression in bundled CSS,
+synchronizes the browser theme-color meta from the effective class, and uses a
+native indeterminate route-loading progress control. The custom root inline
+bootstrap and NProgress runtime have been removed. The focused production-host
+browser suite checks persisted/system theme and slow-route loading with a
+fixture public login-options endpoint; this is not an enforced CSP or
+authenticated dashboard acceptance run. The next-themes framework bootstrap
+still requires an explicit document nonce. The former Sonner runtime stylesheet
+and dynamic toast positioning are removed: the host owns one ephemeral
+notification store and a static-class flow layout with localized dismissal,
+live status/alert messages and paused timers for focus, hover and hidden
+documents. Pending upload notifications settle their own identity. All
+internal callers moved to the host contract, the dependency and old adapter
+are removed, and the gate forbids reintroducing them. The production-shell
+fixture exercises public reset request success/failure and notification
+dismissal/expiry, asserts no inline styles in the notification subtree and
+no added runtime styles. Scoped verification pending; authenticated
+interaction and enforced document CSP/deployment remain open.
 
 ### Classic admin boundary
 
@@ -171,7 +188,7 @@ Rollback for a smoke environment should use the last known reviewed release/poli
 8. Never add a nonce through blanket post-processing of tenant or user-authored HTML.
 9. Do not advertise a report endpoint from a deployment process that does not own the bounded collector.
 10. Do not add a new Rust-hosted `style=` source site; its ratchet is zero.
-11. Do not add Next JSX style props or direct DOM style writes; keep both ratchets at zero. The sole registered nonce-bearing landing style element is capped at one pending a same-origin stylesheet route; do not add another.
+11. Do not add Next JSX style props or direct DOM style writes; keep both ratchets at zero. The registered runtime style-element ratchet is also zero; do not add a new exception.
 
 ## Cross-Stack CSP Acceptance Criteria
 
@@ -179,7 +196,7 @@ The enforced policy is already active on the Rust-hosted surfaces, and request-l
 
 - browser smoke for embedded admin, standalone admin, Next admin and storefront produces no unexplained `style-src`, `style-src-elem` or `style-src-attr` violations and no visual or interaction regression;
 - the Rust style-attribute register remains empty and its source gate remains at zero;
-- the Next gate observes zero JSX style props and direct DOM style writes, and exactly one registered, nonce-bearing landing style element until a same-origin stylesheet route replaces it;
+- the Next gate observes zero JSX style props and direct DOM style writes, and zero registered runtime style elements;
 - no production code path requires `eval` or equivalent string compilation;
 - the observed external-origin set matches this inventory;
 - the CSP reporting endpoint remains bounded and unauthenticated without inheriting tenant context;

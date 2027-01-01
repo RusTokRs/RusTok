@@ -15,8 +15,8 @@
  * renderer in `CSP_NONCE_HEADER`. Next.js also parses the CSP request header
  * and applies the same nonce to framework scripts and framework-owned inline
  * styles. Server Components read the explicit header because framework-owned
- * tags are not the only inline elements the storefront emits: published landing
- * CSS and JSON-LD scripts are host-owned and must carry the nonce themselves.
+ * tags are not the only inline elements the storefront emits: JSON-LD scripts
+ * are host-owned and must carry the nonce themselves. Landing CSS is external.
  *
  * This module is framework-neutral: it uses only Web Crypto and Web Headers so
  * it can be imported by both the Edge proxy and Server Components.

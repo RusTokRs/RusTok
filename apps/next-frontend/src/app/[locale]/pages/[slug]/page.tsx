@@ -17,8 +17,7 @@ import {
 } from "@/shared/api/modules";
 import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
-import { getRequestCspNonce } from "@/shared/security/nonce";
-import { fetchPublishedPage, PageBuilderContent } from "@rustok/pages-frontend";
+import { fetchPublishedPage, landingStylesheetDescriptor, PageBuilderContent } from "@rustok/pages-frontend";
 
 // `generateMetadata` and the page render the same page: one read per request.
 const loadPublishedPage = cache(fetchPublishedPage);
@@ -73,15 +72,13 @@ export default async function StorefrontCustomPage({
   if (!landing) {
     notFound();
   }
-  const nonce = await getRequestCspNonce();
 
   return (
     <main className="rustok-page-wrapper min-h-screen">
       <PageBuilderContent
         html={landing.html}
-        css={landing.css}
+        stylesheet={landingStylesheetDescriptor({ kind: "page", slug }, locale, landing)}
         contentLocale={landing.locale}
-        nonce={nonce}
       />
     </main>
   );

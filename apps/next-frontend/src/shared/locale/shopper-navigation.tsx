@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useMemo, type ComponentProps, type ReactNode } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { cleanStorefrontHref } from "./public-path";
 
 const ShopperLocale = createContext("");
@@ -30,4 +30,13 @@ export function useStorefrontRouter() {
     replace: (...[href, options]: Parameters<typeof router.replace>) =>
       router.replace(cleanStorefrontHref(href, locale), options),
   }), [router, locale]);
+}
+
+/** The public document path, including clean shopper navigation, is also the
+ * base of any document-relative stylesheet resources. */
+export function useStorefrontPathname(): string {
+  const pathname = usePathname();
+  const locale = useContext(ShopperLocale);
+  if (!pathname) throw new Error("Storefront pathname is not available");
+  return cleanStorefrontHref(pathname, locale);
 }

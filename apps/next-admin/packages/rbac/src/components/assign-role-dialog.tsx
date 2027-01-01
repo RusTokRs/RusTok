@@ -20,7 +20,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/shared/ui/shadcn/select';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { roleMutationFailureDetail } from '../api/mutation-error';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';

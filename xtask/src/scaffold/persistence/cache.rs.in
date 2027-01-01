@@ -10,6 +10,7 @@ use crate::{__ENTITY__View, RecordError};
 pub(crate) async fn load<F, Fut>(
     cache: &dyn PublicRecordCachePort,
     scope: PublicRecordCacheKey<'_>,
+    exact: bool,
     fetch: F,
 ) -> Option<__ENTITY__View>
 where
@@ -17,17 +18,35 @@ where
     Fut: Future<Output = Result<__ENTITY__View, RecordError>> + Send,
 {
     let valid = |view: &__ENTITY__View| {
-        view.published && view.id == scope.record_id
-            && view.revision == scope.revision && view.requested_locale == scope.requested_locale
+        view.published
+            && view.id == scope.record_id
+            && view.revision == scope.revision
+            && view.requested_locale == scope.requested_locale
+            && (!exact || view.effective_locale == scope.requested_locale)
     };
-    let result = cache.load(scope, Box::new(move || Box::pin(async move {
-        let view = fetch().await.map_err(|error| CacheBackendError(error.to_string()))?;
-        if !valid(&view) {
-            return Err(CacheBackendError("owner no longer matches the public record cache scope".into()));
-        }
-        let value = serde_json::to_value(&view).map_err(|error| CacheBackendError(error.to_string()))?;
-        Ok(RevisionedPublicRecord { revision: view.revision, value })
-    }))).await;
+    let result = cache
+        .load(
+            scope,
+            Box::new(move || {
+                Box::pin(async move {
+                    let view = fetch()
+                        .await
+                        .map_err(|error| CacheBackendError(error.to_string()))?;
+                    if !valid(&view) {
+                        return Err(CacheBackendError(
+                            "owner no longer matches the public record cache scope".into(),
+                        ));
+                    }
+                    let value = serde_json::to_value(&view)
+                        .map_err(|error| CacheBackendError(error.to_string()))?;
+                    Ok(RevisionedPublicRecord {
+                        revision: view.revision,
+                        value,
+                    })
+                })
+            }),
+        )
+        .await;
     match result.and_then(|value| {
         serde_json::from_value(value).map_err(|error| CacheBackendError(error.to_string()))
     }) {

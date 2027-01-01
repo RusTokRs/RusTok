@@ -39,6 +39,18 @@ Local documentation for `apps/next-admin`.
 
 ## Runtime contract
 
+- the root document theme is represented by the effective `dark` class;
+  bundled CSS owns native color scheme and transition suppression, and the
+  browser theme-color meta follows the class after hydration. The App Router
+  owns pending route content through a native, localized progress control.
+  No root NProgress runtime or custom inline meta bootstrap is shipped.
+  Full document nonce integration and authenticated strict CSP evidence remain open;
+
+- the host notification store (`@/shared/ui/toast/store`) owns transient
+  success, error, warning and upload promise notifications for all mounted
+  packages; the root Toaster renders bounded static-class flow layout, with
+  accessible announcements and localized dismissal. Modules do not ship
+  separate toast providers or styles;
 - canonical FSD layers for host: `app`, `shared`, `entities`, `features`, `widgets`;
 - backend integration goes through `apps/server` and shared transport packages;
 - the shared Apollo client disables in-flight query deduplication: Apollo's

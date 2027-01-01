@@ -30,6 +30,8 @@ pub(crate) const TERM: &str = "alpha & beta";
 pub(crate) const FIRST_TITLE: &str = "Alpha & Beta A";
 pub(crate) const SECOND_TITLE: &str = "Alpha & Beta B";
 
+pub(crate) use public_policy::site_admission;
+
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WireRecord {

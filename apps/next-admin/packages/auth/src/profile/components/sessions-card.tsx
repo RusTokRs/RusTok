@@ -14,7 +14,7 @@ import { AdminGraphqlGatewayError } from '@/shared/api/graphql';
 import { isCanonicalSessionId } from '@/shared/api/auth-session';
 import { useFormatter, useTranslations } from '@rustok/next-fluent/client';
 import { IconRefresh, IconShieldLock, IconTrash } from '@tabler/icons-react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 
 export interface SessionRecord {
   id: string;

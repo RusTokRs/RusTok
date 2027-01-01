@@ -18,7 +18,7 @@ import {
   Shield
 } from 'lucide-react';
 import Link from 'next/link';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { useRbacReadAccess } from '@/shared/lib/rbac-read-access';
 import { UserRoleDialog } from '../user-role-dialog';
 import { useTranslations } from '@rustok/next-fluent/client';

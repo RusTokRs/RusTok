@@ -2,7 +2,7 @@
 
 import { useCallback, useState, useMemo } from 'react';
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { Plus, Search, Folder } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';

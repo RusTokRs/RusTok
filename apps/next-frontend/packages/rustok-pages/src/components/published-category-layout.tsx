@@ -9,7 +9,7 @@
  */
 
 import { fetchEnabledModules } from "@/shared/api/modules";
-import { getRequestCspNonce } from "@/shared/security/nonce";
+import { landingStylesheetDescriptor } from "./landing-stylesheet-reference";
 import { fetchPublishedCategoryLayout } from "../api/pages";
 import { PageBuilderContent } from "./page-builder-content";
 
@@ -27,13 +27,11 @@ export async function PublishedCategoryLayout({
     if (!["pages", "product", "commerce"].every((slug) => enabled.includes(slug))) return null;
     const landing = await fetchPublishedCategoryLayout(locale, tenantSlug);
     if (!landing) return null;
-    const nonce = await getRequestCspNonce();
     return (
       <PageBuilderContent
         html={landing.html}
-        css={landing.css}
+        stylesheet={landingStylesheetDescriptor({ kind: "category" }, locale, landing)}
         contentLocale={landing.locale}
-        nonce={nonce}
       />
     );
   } catch {

@@ -6,17 +6,7 @@
     "owner": "Platform security and Next UI maintainers",
     "approved_on": "2026-07-18",
     "review_by": "2027-07-18",
-    "exit_criteria": "Every registered JSX style prop is replaced by a reviewed class, native attribute, bounded DOM adapter, or another representation compatible with style-src-attr 'none'; every runtime style element is removed or receives the exact active HTML document nonce through a reviewed host boundary. The single registered landing style element remains bounded to one and is re-ratcheted to zero once a reviewed same-origin stylesheet route replaces it."
+    "exit_criteria": "All Next JSX style props, runtime style elements and direct DOM style writes are zero. Reviewed published landing CSS travels through a same-origin resource with current owner admission and document-relative URL semantics."
   },
-  "exceptions": [
-    {
-      "path": "apps/next-frontend/packages/rustok-pages/src/components/published-landing-styles.tsx",
-      "owner": "Platform security and Next storefront maintainers",
-      "reason": "Only nonempty authored published landing CSS requires per-document scoping. Host-owned containment, capability guards and Forum heading rules are now bundled in landing-host.css.",
-      "constraints": "At most one reviewed runtime authored style element per landing; no element is emitted for empty authored CSS. The root layout supplies the active document nonce across RSC navigation. No JSX style attributes, direct DOM style writes, unregistered style elements or user-authored nonce values.",
-      "exit_criteria": "Replace the authored inline element with a reviewed same-origin stylesheet route that preserves document-relative CSS resources and exact current owner artifact admission; then tighten the runtime-style-element ratchet to zero.",
-      "expected_style_attribute_occurrences": 0,
-      "expected_runtime_style_element_occurrences": 1
-    }
-  ]
+  "exceptions": []
 }

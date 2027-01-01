@@ -7,7 +7,7 @@ import Dropzone, {
   type DropzoneProps,
   type FileRejection
 } from 'react-dropzone';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 
 import { Button } from '@/shared/ui/shadcn/button';
 import { Progress } from '@/shared/ui/shadcn/progress';
@@ -148,12 +148,9 @@ export function FileUploader(props: FileUploaderProps) {
         const target =
           updatedFiles.length > 0 ? `${updatedFiles.length} files` : `file`;
 
-        toast.promise(onUpload(updatedFiles), {
+        void toast.promise(onUpload(updatedFiles).then(() => setFiles([])), {
           loading: `Uploading ${target}...`,
-          success: () => {
-            setFiles([]);
-            return `${target} uploaded`;
-          },
+          success: `${target} uploaded`,
           error: `Failed to upload ${target}`
         });
       }

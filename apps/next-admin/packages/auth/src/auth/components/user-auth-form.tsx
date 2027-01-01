@@ -7,7 +7,7 @@ import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import { useSearchParams } from 'next/navigation';
 import { useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { useTranslations } from '@rustok/next-fluent/client';
 
 export default function UserAuthForm({ tenant }: { tenant: LoginTenant }) {

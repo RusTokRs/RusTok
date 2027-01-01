@@ -14,7 +14,7 @@ import {
 } from '@rustok/richtext';
 import { useForm } from 'react-hook-form';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { createForumReply, type GqlOpts } from '../api/forum';
 
 interface ForumReplyEditorProps {

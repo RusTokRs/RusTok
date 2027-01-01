@@ -11,7 +11,7 @@
 'use client';
 
 import * as React from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import {

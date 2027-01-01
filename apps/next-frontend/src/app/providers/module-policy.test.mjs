@@ -199,6 +199,7 @@ test("home composition shows a retryable policy error when its own read fails", 
     "@/shared/seo/runtime": {},
     "@/shared/seo/request-site.server": {},
     "@/shared/security/nonce": {},
+    "@/shared/security/document-nonce": { DocumentJsonLd: () => null },
     "@/shared/lib/graphql.server": {},
     "@/shared/ui/base/button": {},
     "@/app/providers/module-policy-error": { ModulePolicyError: errorView },
@@ -235,6 +236,10 @@ test("home routes use the assigned publication only when Pages is effective", as
           ownerReads++;
           return assigned;
         },
+        landingStylesheetDescriptor: (source, locale, landing) => {
+          assert.deepEqual([source, locale, landing], [{ kind: "home" }, "en", assigned.landing]);
+          return null;
+        },
         PageBuilderContent: pageContent,
       },
       "lucide-react": {},
@@ -251,6 +256,7 @@ test("home routes use the assigned publication only when Pages is effective", as
       "@/shared/seo/request-site.server": { buildRequestSeoMetadata: async (options) => options },
       "@/shared/seo/runtime": { resolveSeoPageContextForRoute: async () => ({ context: rootSeo }) },
       "@/shared/security/nonce": { getRequestCspNonce: async () => "request-nonce" },
+      "@/shared/security/document-nonce": { DocumentJsonLd: () => null },
       "@/shared/lib/graphql.server": {},
       "@/shared/ui/base/button": {},
       "@/app/providers/module-policy-error": {},
@@ -265,9 +271,8 @@ test("home routes use the assigned publication only when Pages is effective", as
       assert.equal(main.props.children.type, pageContent);
       assert.deepEqual(main.props.children.props, {
         html: assigned.landing.html,
-        css: assigned.landing.css,
+        stylesheet: null,
         contentLocale: assigned.landing.locale,
-        nonce: "request-nonce",
       });
       assert.ok(ownerReads > 0);
     } else {

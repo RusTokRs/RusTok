@@ -17,12 +17,10 @@ const excludedDirectories = new Set([
   "node_modules",
   "out",
 ]);
-// The Next storefront owns exactly one reviewed runtime style element: the
-// published-landing stylesheet carries the active HTML document nonce. All other
-// Next sources remain at zero.
-const maxRegisteredFiles = 1;
+// Host and authored landing CSS now use same-origin external stylesheets.
+const maxRegisteredFiles = 0;
 const maxStyleAttributeSites = 0;
-const maxRuntimeStyleElements = 1;
+const maxRuntimeStyleElements = 0;
 const failures = [];
 
 function read(relativePath) {
@@ -303,6 +301,31 @@ requireMarkers("apps/server/src/middleware/security_headers.rs", [
   "style-src-attr 'none'",
   "content-security-policy-report-only",
 ]);
+requireMarkers("apps/next-admin/src/shared/lib/themes/theme-provider.tsx", [
+  "enableColorScheme={false}",
+  "disableTransitionOnChange={false}",
+  "bindDocumentTheme(document)",
+]);
+requireMarkers("apps/next-admin/src/shared/lib/themes/document-theme.ts", [
+  "root.classList.contains('dark')",
+  "root.classList.add('theme-switching')",
+  "root.classList.remove('theme-switching')",
+]);
+forbidMarkers("apps/next-admin/src/shared/lib/themes/document-theme.ts", [
+  ".style.", "createElement('style')", 'createElement("style")',
+]);
+requireMarkers("apps/next-admin/src/styles/globals.css", [
+  "color-scheme: light;", "color-scheme: dark;", ":root.theme-switching",
+  ".admin-route-loading", "prefers-reduced-motion",
+]);
+requireMarkers("apps/next-admin/src/app/loading.tsx", [
+  "<progress", "admin-route-loading", "aria-label={t('routeLoading')}",
+]);
+forbidMarkers("apps/next-admin/src/app/layout.tsx", [
+  "NextTopLoader", "dangerouslySetInnerHTML", "disableTransitionOnChange", "enableColorScheme",
+]);
+forbidMarkers("apps/next-admin/package.json", ['"nextjs-toploader"']);
+forbidMarkers("apps/next-admin/package-lock.json", ['"nextjs-toploader"', '"node_modules/nprogress"']);
 requireMarkers("apps/next-admin/src/shared/ui/forms/form-textarea.tsx", [
   "const TEXTAREA_RESIZE_CLASSES",
   "NonNullable<TextareaConfig['resize']>",
@@ -311,13 +334,24 @@ requireMarkers("apps/next-admin/src/shared/ui/forms/form-textarea.tsx", [
 forbidMarkers("apps/next-admin/src/shared/ui/forms/form-textarea.tsx", [
   "style={{ resize }}",
 ]);
-requireMarkers("apps/next-admin/src/shared/ui/shadcn/sonner.tsx", [
-  "type RusTokToasterProps = Omit<ToasterProps, 'style'>",
-  "[--normal-bg:var(--popover)]",
-  "[--normal-text:var(--popover-foreground)]",
-  "[--normal-border:var(--border)]",
+requireMarkers("apps/next-admin/src/shared/ui/toast/toaster.tsx", [
+  "useSyncExternalStore",
+  "toastStore.getSnapshot",
+  "data-admin-toast={entry.kind}",
+  "bg-popover text-popover-foreground",
+  "toastStore.dismiss(entry.id)",
 ]);
-forbidMarkers("apps/next-admin/src/shared/ui/shadcn/sonner.tsx", ["style="]);
+forbidMarkers("apps/next-admin/src/shared/ui/toast/toaster.tsx", ["style="]);
+forbidMarkers("apps/next-admin/package.json", ['"sonner"']);
+forbidMarkers("apps/next-admin/packages/email/package.json", ['"sonner"']);
+forbidMarkers("apps/next-admin/packages/forum/package.json", ['"sonner"']);
+forbidMarkers("apps/next-admin/package-lock.json", ['"sonner"', '"node_modules/sonner"']);
+if (exists("apps/next-admin/src/shared/ui/shadcn/sonner.tsx")) {
+  failures.push("Legacy Next Admin notification adapter still exists");
+}
+for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/"))) {
+  forbidMarkers(file, ["from 'sonner'", 'from "sonner"', "@/shared/ui/shadcn/sonner"]);
+}
 requireMarkers("apps/next-admin/src/shared/ui/shadcn/progress.tsx", [
   "const progressValue = Math.min(100, Math.max(0, numericValue))",
   "viewBox='0 0 100 2'",
@@ -438,8 +472,7 @@ requireMarkers("apps/next-frontend/src/shared/security/document-nonce.tsx", [
   "nonce={nonce}",
 ]);
 requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/page-builder-content.tsx", [
-  "scopeLandingCss(css, \".fly-page-container\")",
-  "{scopedCss ? <PublishedLandingStyles css={scopedCss} requestNonce={nonce} /> : null}",
+  "PublishedLandingFrame stylesheet={stylesheet}",
 ]);
 requireMarkers("apps/next-frontend/src/styles/globals.css", [
   '@import "../../packages/rustok-pages/src/components/landing-host.css";',
@@ -452,18 +485,30 @@ requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/landing-
   "[data-fly-host-cart-disabled]",
   "[data-rustok-forum-heading-fallback=",
 ]);
-requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/published-landing-styles.tsx", [
-  "useDocumentCspNonce(requestNonce)",
-  "data-fly-landing-styles=\"true\"",
-  "nonce={nonce}",
+requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/published-landing-frame.tsx", [
+  "landingStylesheetHref(path, stylesheet)",
+  "landingStylesheetScope(path, stylesheet)",
+  'rel="stylesheet"',
+  'data-fly-landing-scope={scope}',
+]);
+requireMarkers("apps/next-frontend/src/app/published-landing.css/route.ts", [
+  "parseLandingStylesheetRequest",
+  "readPublishedLandingStylesheet(descriptor)",
+  "scopeLandingCss(css,",
+  '"Cache-Control": "private, no-store"',
+  '"X-Content-Type-Options": "nosniff"',
+]);
+requireMarkers("apps/next-frontend/src/proxy.ts", [
+  "requestHeaders.delete(LANDING_STYLESHEET_PATH_HEADER)",
+  "requestHeaders.set(LANDING_STYLESHEET_PATH_HEADER, landingDocumentPath(path))",
+  "NextResponse.rewrite(target, { request: { headers: requestHeaders } })",
 ]);
 forbidMarkers("apps/next-frontend/packages/rustok-pages/src/components/page-builder-content.tsx", [
   "style={{",
-  "useMemo",
+  "PublishedLandingStyles",
 ]);
 requireMarkers("apps/next-frontend/src/app/[locale]/pages/[slug]/page.tsx", [
-  "getRequestCspNonce",
-  "nonce={nonce}",
+  'stylesheet={landingStylesheetDescriptor({ kind: "page", slug }, locale, landing)}',
 ]);
 requireMarkers("apps/next-frontend/src/app/[locale]/page.tsx", [
   "getRequestCspNonce",
