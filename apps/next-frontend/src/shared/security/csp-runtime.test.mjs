@@ -115,10 +115,14 @@ test("production HTML forwards the request nonce to CSP and SSR without caching"
 
 test("a client-supplied nonce cannot control the enforced policy", async () => {
   const attackerNonce = "attacker-controlled-nonce";
-  const response = await fetchHtml("/", { "x-nonce": attackerNonce });
+  const response = await fetchHtml("/", {
+    "x-nonce": attackerNonce,
+    "content-security-policy": "script-src 'unsafe-inline'",
+  });
   const issuedNonce = await assertNonceResponse(response);
 
   assert.notEqual(issuedNonce, attackerNonce);
+  assert.doesNotMatch(response.headers.get("content-security-policy") ?? "", /unsafe-inline/);
 });
 
 test("HTML 404 responses, including dotted paths, receive the strict policy", async () => {
@@ -127,6 +131,18 @@ test("HTML 404 responses, including dotted paths, receive the strict policy", as
 
   const dottedPath = await fetchHtml("/__csp-runtime-test-not-found__.html");
   await assertNonceResponse(dottedPath, { status: 404 });
+});
+
+test("document navigation cannot bypass strict CSP with conflicting fetch hints", async () => {
+  const path = "/__csp-runtime-test-not-found__.html";
+  const conflicting = await fetchHtml(path, { "sec-fetch-dest": "image" });
+  await assertNonceResponse(conflicting, { status: 404 });
+
+  const ambiguous = await fetchHtml(path, {
+    Accept: "*/*",
+    "sec-fetch-dest": "document",
+  });
+  await assertNonceResponse(ambiguous, { status: 404 });
 });
 
 test("Next static assets remain cacheable and outside the document CSP", async () => {

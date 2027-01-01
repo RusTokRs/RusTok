@@ -110,7 +110,7 @@ This does not register any Rust-hosted markup exception.
 - **1 nonce-bearing runtime style element**;
 - **0 direct DOM style writes**.
 
-The request-local policy is enforced on the Next storefront in production (or with `RUSTOK_STRICT_CSP=1`); Next admin is not yet part of this proxy integration. The gate scans every `.tsx` and `.jsx` file under `apps/next-admin` and `apps/next-frontend`, rejects unregistered source sites and protects the reviewed boundary with explicit required/forbidden markers. The landing style-element exception is temporary and should return to zero when a same-origin stylesheet route is implemented.
+The request-local policy is enforced on the Next storefront in production (or with `RUSTOK_STRICT_CSP=1`); Next admin is not yet part of this proxy integration. The storefront proxy removes incoming nonce/policy headers before forwarding, admits only explicit subresource destinations to the document bypass, and prioritizes HTML/RSC signals over conflicting resource hints. Dotted or ambiguous paths are not treated as static by extension alone. The gate scans every `.tsx` and `.jsx` file under `apps/next-admin` and `apps/next-frontend`, rejects unregistered source sites and protects the reviewed boundary with explicit required/forbidden markers. The landing style-element exception is temporary and should return to zero when a same-origin stylesheet route is implemented.
 
 ### Classic admin boundary
 

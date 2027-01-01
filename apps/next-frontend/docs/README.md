@@ -116,8 +116,10 @@ Reusable storefront presentation components that are shared across multiple doma
 
 ## Verification
 
-- `npm run test:csp` covers the request-local nonce entropy, nonce validation and strict-policy construction.
-- After `npm run build`, `npm run test:csp-runtime` starts the production server and checks CSP/SSR nonce agreement, per-response uniqueness, rejection of a client-supplied nonce, cache headers, plain/dotted HTML 404s and cacheable Next static assets.
+- The [Next Storefront CSP workflow](../../../.github/workflows/next-storefront-csp.yml) runs the focused unit and source gates, host typecheck, production build and HTTP regressions on security-related PRs without the full platform suite.
+- `npm run test:csp` covers the request-local nonce entropy, nonce validation, strict-policy construction and document/RSC precedence over resource hints.
+- After `npm run build`, `npm run test:csp-runtime` starts the production server and checks CSP/SSR nonce agreement, per-response uniqueness, rejection of a client-supplied nonce, cache headers, plain/dotted HTML 404s (including conflicting and ambiguous fetch hints) and cacheable Next static assets.
+- The proxy discards caller-supplied nonce and policy headers before any pass-through. Only explicit subresource destinations may bypass the document proxy; HTML and RSC signals always take precedence, and ambiguous requests are not classified by filename extension.
 - `node scripts/verify/verify-csp-next-style-boundary.mjs` and the reporting/inline-style verifiers enforce the host's static CSP boundary; browser response/header and visual smoke evidence remains a separate release gate.
 - lint/typecheck runs across `apps/next-frontend`
 - `npm run lint:blog` checks `packages/rustok-blog/src`; its flat-config entry
