@@ -1083,6 +1083,22 @@ contract, not a separate broker deployment. Native selected projection and
 existing database settings fixtures use the current control-plane grants
 and intent-generation migrations instead of an outdated tenant_modules shape.
 
+**Selected remote FBA projection Channel locale increment.** Extend the same
+acknowledged relay fixture with an independently published English copy in
+the real gRPC owner. After all five sealed publication facts settle, both
+public transports must expose exactly the English Index/Search result for
+an English-only host projection despite the French wire preference, and
+the exact remote detail must return only an English copy or null. A missing,
+unbound or foreign language projection denies collection reads despite
+independently valid Channel/module admission; the French encrypted cursor
+cannot be reused after selection becomes English. Retain the retry,
+duplicate/withdrawal, restart, allowance and no read-effect controls with
+the updated explicit fact counts. The selected loopback profile requires
+both the existing mounted title and raw-locale-selector mutation to fail at
+their named consumer assertions. The shared TLS contract retains its
+separate trust controls. Fixture language admission is not production host
+middleware; record actual evidence separately.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

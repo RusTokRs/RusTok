@@ -113,6 +113,28 @@ async fn assert_contract(
     let c = remote.create(&writer, tenant, "Orchid").await;
     let draft = remote.create(&writer, tenant, "Magnolia draft").await;
     let other = remote.create(&writer, foreign, "Magnolia foreign").await;
+    let english = writer
+        .execute(
+            remote.context(tenant),
+            RecordOperation::Create(SaveTitle {
+                locale: "en".into(),
+                title: "Magnolia English".into(),
+            }),
+        )
+        .await
+        .unwrap();
+    writer
+        .execute(
+            remote.context(tenant),
+            RecordOperation::SetPublication {
+                id: english.id,
+                revision: english.revision,
+                published: true,
+                locale: "en".into(),
+            },
+        )
+        .await
+        .unwrap();
     let a = remote.publish(&writer, tenant, &a, true).await;
     let b = remote.publish(&writer, tenant, &b, true).await;
     remote.publish(&writer, tenant, &c, true).await;
@@ -143,11 +165,11 @@ async fn assert_contract(
     );
     let before = SysEvents::find().count(&owner_db).await.unwrap();
     assert_eq!(
-        before, 4,
+        before, 5,
         "one sealed fact per publication, delivered to both engines"
     );
     let delivery = Delivery::new(&owner_db, &index, &search);
-    let originals = pending_envelopes(&owner_db, 4).await;
+    let originals = pending_envelopes(&owner_db, 5).await;
     for envelope in &originals {
         let payload = envelope.payload().unwrap();
         for handlers in [&index, &search] {
@@ -178,7 +200,7 @@ async fn assert_contract(
     let child = remote.start(&owner, [tenant, foreign]);
     let writer = remote.ready(&child, tenant).await;
     await_reader(&public, tenant, channel, a.id).await;
-    delivery.drain(&owner_db, 4, retry).await;
+    delivery.drain(&owner_db, 5, retry).await;
     let expected: BTreeMap<Uuid, String> = BTreeMap::from([
         (a.id, "Magnolia Alpha".into()),
         (b.id, "Magnolia Beta".into()),
@@ -286,6 +308,151 @@ async fn assert_contract(
         )
         .await,
     );
+    // The actual remote owner and both host projection engines have
+    // independent English and French copies. A raw French preference must
+    // not bypass the host's English-only Channel publication projection.
+    let english_only = site_admission_for(tenant, channel, &["en"]);
+    let english_expected = BTreeMap::from([(english.id, "Magnolia English".into())]);
+    for (vars, route) in [
+        (
+            json!({"first":25,"locale":"fr"}),
+            json!({"Browse":{"after":null}}),
+        ),
+        (
+            json!({"first":25,"search":"Magnolia","page":1,"locale":"fr"}),
+            json!({"Search":{"term":"Magnolia","page":1}}),
+        ),
+    ] {
+        let selected = success::<WirePage>(
+            public
+                .execute(list_request_with_admission(
+                    tenant,
+                    Some(channel),
+                    vars.clone(),
+                    Some(english_only.clone()),
+                ))
+                .await,
+            RECORDS,
+        );
+        assert_eq!(
+            title_map(selected),
+            english_expected,
+            "generated selected FBA Channel locale admission"
+        );
+        let result = http_with_admission(
+            host.clone(),
+            tenant,
+            Some(channel),
+            route.clone(),
+            StatusCode::OK,
+            Some(english_only.clone()),
+        )
+        .await;
+        let WireView::List(page) = result.check().json().unwrap() else {
+            panic!("expected selected FBA mounted collection page");
+        };
+        assert_eq!(
+            title_map(page),
+            english_expected,
+            "generated selected FBA mounted Channel locale admission"
+        );
+        for denied in [
+            None,
+            Some(rustok_api::SiteLocaleAdmission::new(
+                ["en", "fr"],
+                "en".into(),
+            )),
+            Some(site_admission(foreign, foreign_channel)),
+        ] {
+            empty(success(
+                public
+                    .execute(list_request_with_admission(
+                        tenant,
+                        Some(channel),
+                        vars.clone(),
+                        denied.clone(),
+                    ))
+                    .await,
+                RECORDS,
+            ));
+            let result = http_with_admission(
+                host.clone(),
+                tenant,
+                Some(channel),
+                route.clone(),
+                StatusCode::OK,
+                denied,
+            )
+            .await;
+            let WireView::List(page) = result.check().json().unwrap() else {
+                panic!("expected denied selected FBA mounted collection page");
+            };
+            empty(page);
+        }
+    }
+    // Exact remote detail shares the same selected locale. A stored French
+    // row alone cannot satisfy the English scope, and the English row remains
+    // visible despite the rejected French wire preference.
+    for (id, expected) in [
+        (
+            english.id,
+            Some(WireRecord {
+                id: english.id,
+                title: "Magnolia English".into(),
+            }),
+        ),
+        (a.id, None),
+    ] {
+        let request = GraphqlRequest::new(DETAIL_DOCUMENT)
+            .variables(Variables::from_json(json!({"id":id,"locale":"fr"})))
+            .data(tenant_context(tenant))
+            .data(context(tenant, Some(channel)))
+            .data(english_only.clone());
+        let actual: Option<WireRecord> = success(public.execute(request).await, DETAIL);
+        assert_eq!(
+            actual, expected,
+            "generated selected FBA remote detail locale admission"
+        );
+        let result = http_with_admission(
+            host.clone(),
+            tenant,
+            Some(channel),
+            json!({"Detail":id}),
+            StatusCode::OK,
+            Some(english_only.clone()),
+        )
+        .await;
+        assert_eq!(
+            result.check().json::<WireView>().unwrap(),
+            WireView::Record(expected)
+        );
+    }
+    let rejected = public
+        .execute(list_request_with_admission(
+            tenant,
+            Some(channel),
+            json!({"first":25,"after":cursor,"locale":"fr"}),
+            Some(english_only.clone()),
+        ))
+        .await;
+    assert_eq!(rejected.errors.len(), 1);
+    assert_eq!(rejected.errors[0].message, "Invalid continuation cursor");
+    let rejected = http_with_admission(
+        host.clone(),
+        tenant,
+        Some(channel),
+        json!({"Browse":{"after":cursor}}),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Some(english_only),
+    )
+    .await;
+    rejected
+        .header(
+            axum::http::HeaderName::from_static("serverfnerror"),
+            ENDPOINT,
+        )
+        .unwrap();
+
     for id in [draft.id, other.id] {
         null_detail(public.execute(detail_request(tenant, channel, id)).await);
     }
@@ -348,7 +515,7 @@ async fn assert_contract(
         DETAIL,
     );
     assert_eq!(row.title, "Magnolia Updated");
-    delivery.drain(&owner_db, 6, retry).await;
+    delivery.drain(&owner_db, 7, retry).await;
     let settled_projection = projection_rows(&db).await;
     // The old sealed facts may arrive a second time, including the now
     // withdrawn record. Both actual handlers must acknowledge without
@@ -357,7 +524,7 @@ async fn assert_contract(
         delivery.target.publish_contract(envelope).await.unwrap();
     }
     assert_eq!(projection_rows(&db).await, settled_projection);
-    delivery.assert_settled(&owner_db, 6, retry).await;
+    delivery.assert_settled(&owner_db, 7, retry).await;
     assert_eq!(edited.id, a.id);
     let refreshed = BTreeMap::from([(a.id, "Magnolia Updated".into()), (c.id, "Orchid".into())]);
     assert_eq!(
@@ -392,7 +559,7 @@ async fn assert_contract(
         // cannot silently switch roots or use stale projected records.
         assert_unavailable(&public, &host, tenant, channel, a.id).await;
         assert_eq!(projection_rows(&db).await, settled_projection);
-        delivery.assert_settled(&owner_db, 6, retry).await;
+        delivery.assert_settled(&owner_db, 7, retry).await;
     }
     // Recreate the selected client composition after process restart, without
     // rebuilding either projection. Persistent projection + current owner

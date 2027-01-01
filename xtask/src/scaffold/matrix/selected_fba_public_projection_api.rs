@@ -28,6 +28,13 @@ pub(super) const SUPPORT: &str = include_str!("selected_fba_public_projection_su
 pub(super) const DELIVERY: &str = include_str!("selected_fba_public_projection_delivery.rs.in");
 const EXPECTED_FAILURE: &str = "generated actual FBA mounted Index title";
 const WRONG_TITLE: &str = "wrong selected FBA provider title";
+const LOCALE_FAILURE: &str = "generated selected FBA Channel locale admission";
+const LOCALE_MARKER: &str = r#"let locale = SiteLocaleAdmission::resolve(
+        Some(admission),
+        locale,
+        Some(&request.locale),
+        admission.default_locale(),
+    );"#;
 
 fn test_args(manifest: &str, tls: bool) -> Vec<&str> {
     vec![
@@ -57,12 +64,13 @@ pub(super) fn preview(offline: bool, postgres: bool, tls: bool) -> serde_json::V
         "requires_postgres": true,
         "postgres_selected": postgres,
         "external_services": external,
-        "providers": ["selected Distribution FBA Remote LocalizedIndex binding", "actual PostgreSQL Index/Search, encrypted scoped cursor codec and Channel", "actual generated owner service and durable owner envelopes", "explicit fixture effective policy and key material"],
+        "providers": ["selected Distribution FBA Remote LocalizedIndex binding", "actual PostgreSQL Index/Search, encrypted scoped cursor codec and Channel", "actual generated owner service and durable owner envelopes", "explicit fixture effective policy, exact Channel locale projection and key material"],
         "delivery": "real owner Outbox relay, acknowledged in-process dispatch to both registered listeners, downtime retry and duplicate redelivery; not a separate broker or default host",
         "lock_resolution_graph": cargo("tree", &port_api::external_graph(manifest)[1..]),
         "feature_graph": cargo("tree", &shared::features_args(manifest)),
         "positive": positive,
-        "negative": if tls { serde_json::json!({"in_case": "wrong CA rejects live owner and leaves Outbox pending; retired CA refuses public detail and projection reads after rotation"}) } else { serde_json::json!({"mutation": "replace generated FBA mounted title mapping", "command": positive, "expected_failure": EXPECTED_FAILURE}) }
+        "negative": if tls { serde_json::json!({"in_case": "wrong CA rejects live owner and leaves Outbox pending; retired CA refuses public detail and projection reads after rotation"}) } else { serde_json::json!({"mutation": "replace generated FBA mounted title mapping", "command": positive, "expected_failure": EXPECTED_FAILURE}) },
+        "locale_negative": if tls { serde_json::Value::Null } else { serde_json::json!({"mutation":"bypass generated FBA Channel locale selection before actual remote projection dispatch", "command":positive, "expected_failure":LOCALE_FAILURE}) }
     })
 }
 
@@ -287,6 +295,44 @@ impl Matrix {
         println!(
             "Generated selected FBA transport regression rejected by real remote Index response."
         );
+        let path = self
+            .source
+            .join("crates/modules")
+            .join(OWNER)
+            .join("src/services/record/public_list.rs");
+        let original = fs::read_to_string(&path)?;
+        ensure!(
+            original.matches(LOCALE_MARKER).count() == 1,
+            "Expected one FBA public locale selection marker"
+        );
+        fs::write(
+            &path,
+            original.replace(
+                LOCALE_MARKER,
+                "let locale = locale.unwrap_or(admission.default_locale()).to_owned();",
+            ),
+        )?;
+        let result = (|| {
+            let mut command = self.cargo_process("test");
+            command.args(&args);
+            select_remote(&mut command)?;
+            Ok::<_, anyhow::Error>(command.output()?)
+        })();
+        fs::write(path, original)?;
+        let result = result?;
+        let log = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        ensure!(
+            !result.status.success()
+                && log.contains(&format!("test {CASE} ... FAILED"))
+                && log.contains("test result: FAILED. 0 passed; 1 failed")
+                && log.contains(LOCALE_FAILURE),
+            "Expected selected FBA real remote Index locale assertion:\n{log}"
+        );
+        println!("Generated selected FBA locale bypass rejected by real remote Index response.");
         Ok(())
     }
 }
@@ -309,6 +355,10 @@ mod tests {
         let plan = preview(false, false, false);
         assert_eq!(plan["requires_postgres"], true);
         assert_eq!(plan["positive"], plan["negative"]["command"]);
+        assert_eq!(plan["positive"], plan["locale_negative"]["command"]);
+        assert_eq!(plan["locale_negative"]["expected_failure"], LOCALE_FAILURE);
+        assert!(include_str!("../fba/storefront_reader.rs.in").contains(LOCALE_MARKER));
+        assert!(SOURCE.contains(LOCALE_FAILURE));
         syn::parse_file(SOURCE).unwrap();
         syn::parse_file(SUPPORT).unwrap();
         syn::parse_file(DELIVERY).unwrap();
@@ -321,6 +371,7 @@ mod tests {
             "generated-selected-fba-public-tls-projection-api-tests-only"
         );
         assert!(tls["positive"].to_string().contains(TLS_CASE));
+        assert!(tls["locale_negative"].is_null());
         assert!(
             tls["negative"]["in_case"]
                 .as_str()

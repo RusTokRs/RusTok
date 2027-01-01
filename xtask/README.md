@@ -620,9 +620,13 @@ withdrawal cannot restore obsolete projection copies.
 The generated GraphQL and mounted JSON consumers check encrypted cursor
 continuations (tenant, Channel, locale and tamper boundaries), ranking,
 stale revisions and withdrawal, remote failure/restart and independent
-module allowance revocation. A disposable mounted title mutation must
-fail at its exact assertion. External PostgreSQL, selected gRPC service
-and explicit fixture policy/key material are visible in the dry run; this
+module allowance revocation. The same actual remote owner and both
+projection readers also check an English-only Channel projection with a
+disabled French preference, exact remote detail, denied locale projection
+and cross-locale cursor refusal. Disposable mounted title and locale
+selection mutations must fail at their exact assertions. External
+PostgreSQL, selected gRPC service and explicit fixture policy/key material
+are visible in the dry run; this
 does not certify a separate broker deployment or production host middleware.
 
 Use `cargo xtask module verify-scaffold --generated-selected-fba-public-tls-projection-api-tests-only --postgres`
