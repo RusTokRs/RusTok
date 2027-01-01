@@ -99,14 +99,26 @@ test('refreshed module props fence capability at commit, including equal-value r
 test('the React landing uses the real Cart capability and hands purchase to Product', async ({ page }) => {
   await mount(page);
   await expect(page.getByTestId('count')).toHaveText('—');
-  await page.getByTestId('cart').click();
-  await expect(page.getByRole('alert')).toHaveText('cartUnavailable');
-  await page.getByTestId('invalid').click();
-  await expect(page.getByRole('alert')).toHaveText('buyerHandoffError');
+  // Disabled Cart controls are intentionally hidden by the real host CSS;
+  // a synthetic click must still be refused by the bridge, without a request
+  // or purchase navigation. A malformed enabled action still reports an error.
+  for (const id of ['count', 'cart', 'buy', 'invalid']) {
+    await expect(page.getByTestId(id)).toBeHidden();
+  }
+  for (const id of ['cart', 'buy', 'invalid']) {
+    await page.getByTestId(id).evaluate((element) => (element as HTMLElement).click());
+  }
+  await expect(page.getByTestId('probe')).toHaveAttribute('data-open', 'false');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await page.evaluate(() => ({ requests: window.flyHarness.requests, navigation: window.flyHarness.navigation })))
+    .toEqual({ requests: [], navigation: [] });
 
   await page.getByTestId('capability').click();
   await expect(page.getByTestId('probe')).toHaveAttribute('data-loading', 'false');
   await expect(page.getByTestId('count')).toHaveText('0');
+  await expect(page.getByTestId('cart')).toBeVisible();
+  await page.getByTestId('invalid').click();
+  await expect(page.getByRole('alert')).toHaveText('buyerHandoffError');
   await page.getByTestId('cart').click();
   await expect(page.getByTestId('probe')).toHaveAttribute('data-open', 'true');
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -126,8 +138,12 @@ test('a capability disable updates the landing bridge before commit-phase intera
   await page.evaluate(() => { window.flyHarness.clickCartOnDisable = true; });
   await page.getByTestId('capability').click();
   expect(await page.evaluate(() => window.flyHarness.counterAtDisable)).toBe('—');
-  await expect(page.getByRole('alert')).toHaveText('cartUnavailable');
+  await expect(page.getByTestId('cart')).toBeHidden();
+  await expect(page.getByTestId('buy')).toBeHidden();
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page.getByTestId('probe')).toHaveAttribute('data-open', 'false');
+  expect(await page.evaluate(() => ({ requests: window.flyHarness.requests, navigation: window.flyHarness.navigation })))
+    .toEqual({ requests: [], navigation: [] });
 });
 
 test('a stale Cart mutation is fenced before child commit-phase effects run', async ({ page }) => {
@@ -610,8 +626,13 @@ test('an unknown Cart creation requires an explicit local reset when no referenc
 
 test('the Product buyer honors Cart capability after a landing handoff and requires confirmation', async ({ page }) => {
   await mount(page);
+  await page.getByTestId('capability').click();
+  await expect(page.getByTestId('buy')).toBeVisible();
   await page.getByTestId('buy').click();
   expect(await page.evaluate(() => window.flyHarness.requests)).toEqual([]);
+  expect(await page.evaluate(() => window.flyHarness.navigation)).toHaveLength(1);
+  // Withdraw Cart after the real handoff, before the buyer confirms.
+  await page.getByTestId('capability').click();
   await page.getByTestId('show-buyer').click();
   const buyer = page.getByTestId('buyer');
   await expect(buyer.getByText('buyerReady')).toBeVisible();
@@ -648,9 +669,11 @@ test('the Product buyer honors Cart capability after a landing handoff and requi
 
 test('Product preserves live host URL state and refuses purchase from an outdated route', async ({ page }) => {
   await mount(page);
-  await page.getByTestId('buy').click();
-  await page.getByTestId('show-buyer').click();
   await page.getByTestId('capability').click();
+  await expect(page.getByTestId('buy')).toBeVisible();
+  await page.getByTestId('buy').click();
+  expect(await page.evaluate(() => window.flyHarness.navigation)).toHaveLength(1);
+  await page.getByTestId('show-buyer').click();
   const buyer = page.getByTestId('buyer');
   const add = buyer.getByRole('button', { name: 'addToCart' });
   await expect(add).toBeEnabled();
@@ -730,9 +753,11 @@ test('Product navigation during Cart creation stops the line add without leaving
 
 test('Product does not continue an add after Cart is disabled during creation', async ({ page }) => {
   await mount(page);
-  await page.getByTestId('buy').click();
-  await page.getByTestId('show-buyer').click();
   await page.getByTestId('capability').click();
+  await expect(page.getByTestId('buy')).toBeVisible();
+  await page.getByTestId('buy').click();
+  expect(await page.evaluate(() => window.flyHarness.navigation)).toHaveLength(1);
+  await page.getByTestId('show-buyer').click();
   await expect(page.getByTestId('probe')).toHaveAttribute('data-loading', 'false');
   const buyer = page.getByTestId('buyer');
   const add = buyer.getByRole('button', { name: 'addToCart' });

@@ -74,4 +74,4 @@ jobs:
       - name: Verify focused Chromium CSP navigation and refusal cases
         run: npm run test:e2e:fly-host -- --grep "production CSP|Blog composes|assigned site root|Forum heading fallback|shared demo links open the canonical Forum FAQ"
       - name: Verify mounted React landing capability guards
-        run: npm run test:e2e:fly -- --grep "the React landing uses|a capability disable updates"
+        run: npm run test:e2e:fly -- --grep "the React landing uses|a capability disable updates|the Product buyer honors Cart capability|Product preserves live host URL|Product does not continue an add after Cart is disabled"
