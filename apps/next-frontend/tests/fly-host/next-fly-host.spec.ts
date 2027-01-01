@@ -4,7 +4,7 @@
  * See the LICENSE file in the project root for full license terms.
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
@@ -23,6 +23,120 @@ type MockRequest = {
   tenant: string | null;
 };
 type MockState = { requests: MockRequest[] };
+
+type CspViolation = { directive: string; disposition: SecurityPolicyViolationEvent['disposition'] };
+type CspWindow = Window & { __rustokCspViolations: CspViolation[] };
+
+async function observeCsp(page: Page) {
+  // Run before any document scripts or styles. Keep only bounded directive
+  // names, never the nonce, URL, or potentially sensitive sample text.
+  await page.addInitScript(() => {
+    const violations: CspViolation[] = [];
+    (window as CspWindow).__rustokCspViolations = violations;
+    document.addEventListener('securitypolicyviolation', (event) => {
+      violations.push({ directive: event.effectiveDirective, disposition: event.disposition });
+    });
+  });
+}
+
+async function enforcedCspViolations(page: Page) {
+  return page.evaluate(async () => {
+    // Allow render-triggered violation events to reach the document listener.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    return (window as CspWindow).__rustokCspViolations
+      .filter(({ disposition }) => disposition === 'enforce')
+      .map(({ directive }) => directive);
+  });
+}
+
+function assertStrictDocumentPolicy(response: Response | null): string {
+  expect(response?.status()).toBe(200);
+  const policy = response?.headers()['content-security-policy'] ?? '';
+  const nonce = policy.match(/'nonce-([^']+)'/)?.[1];
+  expect(Boolean(nonce), 'production document has a CSP nonce').toBe(true);
+  expect(policy).toContain("script-src-attr 'none'");
+  expect(policy).toContain("style-src-attr 'none'");
+  expect(policy).not.toMatch(/unsafe-inline|unsafe-eval/);
+  expect(response?.headers()['cache-control']).toContain('no-store');
+  if (!nonce) throw new Error('Missing production document nonce');
+  return nonce;
+}
+
+test('production CSP keeps published Forum styles active across client navigation', async ({ page }) => {
+  test.skip(process.env.FLY_HOST_NEXT_MODE === 'dev', 'requires the enforced production policy');
+  await observeCsp(page);
+
+  const response = await page.goto('/ru/modules/forum', { waitUntil: 'load' });
+  const documentNonce = assertStrictDocumentPolicy(response);
+  const documentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
+  const layoutStyle = page.locator('[data-rustok-forum-layout-host] style[data-fly-landing-styles="true"]');
+  const faq = page.getByRole('link', { name: faqTitle, exact: true });
+  await expect(faq).toHaveAttribute('href', faqPath);
+  await expect.poll(() => layoutStyle.evaluate((element, expected) => {
+    const style = element as HTMLStyleElement;
+    return style.nonce === expected && Boolean(style.sheet);
+  }, documentNonce)).toBe(true);
+  expect(await enforcedCspViolations(page)).toEqual([]);
+
+  await faq.click();
+  await expect(page).toHaveURL(new RegExp(faqPath + '$'));
+  await expect(page.getByTestId('topic-layout-marker')).toHaveCSS('color', 'rgb(20, 30, 40)');
+  await expect(page.getByRole('heading', { name: faqTitle, level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
+  await expect.poll(() => layoutStyle.evaluate((element, expected) => {
+    const style = element as HTMLStyleElement;
+    return style.nonce === expected && Boolean(style.sheet);
+  }, documentNonce)).toBe(true);
+  expect(await enforcedCspViolations(page)).toEqual([]);
+
+  // A fresh document must rotate its nonce and preserve the same visual layout.
+  const reloaded = await page.reload({ waitUntil: 'load' });
+  const nextNonce = assertStrictDocumentPolicy(reloaded);
+  expect(nextNonce === documentNonce).toBe(false);
+  await expect(page.getByTestId('topic-layout-marker')).toHaveCSS('color', 'rgb(20, 30, 40)');
+  await expect.poll(() => layoutStyle.evaluate((element, expected) => {
+    const style = element as HTMLStyleElement;
+    return style.nonce === expected && Boolean(style.sheet);
+  }, nextNonce)).toBe(true);
+  expect(await enforcedCspViolations(page)).toEqual([]);
+});
+
+test('production CSP refuses unnonced inline script, style element and style attribute', async ({ page }) => {
+  test.skip(process.env.FLY_HOST_NEXT_MODE === 'dev', 'requires the enforced production policy');
+  await observeCsp(page);
+  const response = await page.goto('/en/pages/smoke', { waitUntil: 'load' });
+  assertStrictDocumentPolicy(response);
+  await expect(page.getByTestId('real-panel')).toHaveCSS('color', 'rgb(1, 2, 3)');
+  expect(await enforcedCspViolations(page)).toEqual([]);
+
+  // Insert harmless adversarial probes through browser DOM APIs. Playwright
+  // evaluates the insertion, but the browser itself must refuse execution and
+  // styling of the inserted elements under the actual response policy.
+  await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.id = 'csp-refusal-probe';
+    probe.textContent = 'CSP probe';
+    document.body.append(probe);
+    probe.setAttribute('style', 'color: rgb(111, 222, 123)');
+
+    const style = document.createElement('style');
+    style.textContent = '#csp-refusal-probe { background-color: rgb(222, 111, 123); }';
+    document.head.append(style);
+
+    const script = document.createElement('script');
+    script.textContent = "document.getElementById('csp-refusal-probe').setAttribute('data-executed', 'true')";
+    document.body.append(script);
+  });
+
+  await expect.poll(() => enforcedCspViolations(page)).toEqual(expect.arrayContaining([
+    'script-src-elem', 'style-src-elem', 'style-src-attr',
+  ]));
+  const probe = page.locator('#csp-refusal-probe');
+  await expect(probe).toBeVisible();
+  await expect(probe).not.toHaveAttribute('data-executed', 'true');
+  await expect(probe).not.toHaveCSS('color', 'rgb(111, 222, 123)');
+  await expect(probe).not.toHaveCSS('background-color', 'rgb(222, 111, 123)');
+});
 
 test('assigned site root renders the exact locale published landing and scoped CSS', async ({ page }) => {
   for (const [locale, title, blog, forum] of [
