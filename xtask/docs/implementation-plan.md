@@ -631,6 +631,23 @@ detail/codec regressions and independent GraphQL/HTTP title mutations.
 Actual production Index and Search relevance, cursor signing, remote
 projection readers and host admission remain distinct acceptance gates.
 
+**Generated FBA public Channel locale admission increment.** The accepted
+[Channel-owned language policy](../../DECISIONS/2027-01-01-channel-owned-language-policy.md)
+now supplies the neutral host `SiteLocaleAdmission`. Both emitted FBA public
+GraphQL and mounted JSON adapters forward that exact projection and the
+client preference to the same generated reader. The reader refuses absent,
+unbound, foreign/mismatched or inconsistent Channel policy before provider
+dispatch; an unadmitted display preference cannot select a stored copy and
+uses the already admitted effective locale instead. The standalone generated
+owner's transport and record storage are unchanged. The selected fixture
+explicitly supplies matching language projections (including the independent
+remote/Next harness helpers), not production host middleware. The existing
+collection API profile checks disabled preference, missing/foreign scope,
+public detail/browse/search, no new owner effects and deliberately bypasses
+the disposable locale resolution to require the exact consumer assertion.
+Native public transport and channel-scoped editing remain separate cutover
+gates; record execution evidence separately.
+
 **Selected native public projection transport increment.** Compose the
 generated native owner through the actual selected Distribution in an
 external PostgreSQL integration crate, without the default host or

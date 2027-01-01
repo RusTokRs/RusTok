@@ -81,11 +81,22 @@ fn context(tenant: Uuid, channel: Option<Uuid>) -> RequestContext {
     }
 }
 
+// Fixture-local exact host language projection (not a claim of production
+// locale middleware). The two admitted locales allow the existing cursor
+// cross-locale refusal control to exercise a different legitimate locale.
+fn site_admission(tenant: Uuid, channel: Uuid) -> rustok_api::SiteLocaleAdmission {
+    rustok_api::SiteLocaleAdmission::new(["en", "fr"], "en".into())
+        .with_channel_policy(rustok_api::ChannelPublicationScope {
+            tenant_id: tenant, channel_id: channel, slug: channel.to_string(), revision: 1,
+        }, Default::default()).unwrap()
+}
+
 fn list_request(tenant: Uuid, channel: Option<Uuid>, vars: Value) -> GraphqlRequest {
-    GraphqlRequest::new(LIST_DOCUMENT)
+    let request = GraphqlRequest::new(LIST_DOCUMENT)
         .variables(Variables::from_json(vars))
         .data(tenant_context(tenant))
-        .data(context(tenant, channel))
+        .data(context(tenant, channel));
+    match channel { Some(id) => request.data(site_admission(tenant, id)), None => request }
 }
 
 fn detail_request(tenant: Uuid, channel: Uuid, id: Uuid) -> GraphqlRequest {
@@ -93,6 +104,7 @@ fn detail_request(tenant: Uuid, channel: Uuid, id: Uuid) -> GraphqlRequest {
         .variables(Variables::from_json(json!({"id":id,"locale":"fr"})))
         .data(tenant_context(tenant))
         .data(context(tenant, Some(channel)))
+        .data(site_admission(tenant, channel))
 }
 
 fn success<T: serde::de::DeserializeOwned>(response: GraphqlResponse, path: &'static str) -> T {
@@ -172,6 +184,7 @@ async fn http(
                 resolution_source: ChannelResolutionSource::Host,
                 resolution_trace: Vec::new(),
             }));
+        request.extensions_mut().insert(site_admission(tenant, id));
     }
     request.extensions_mut().insert(ResolvedRequestLocale {
         requested_locale: Some("en".into()),

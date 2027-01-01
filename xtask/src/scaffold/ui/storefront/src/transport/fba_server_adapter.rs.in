@@ -13,7 +13,7 @@ pub(super) async fn load_public_records(
     };
     use __OWNER__::{PublicRecord, PublicRecordReader};
     use rustok_api::{
-        HostRuntimeContext, RequestContext, TenantContext,
+        HostRuntimeContext, RequestContext, SiteLocaleAdmission, TenantContext,
         localized_index::{LocalizedPublicSearch, LocalizedSearchTransport},
     };
 
@@ -25,6 +25,7 @@ pub(super) async fn load_public_records(
     let request = leptos_axum::extract::<RequestContext>()
         .await
         .map_err(|_| unavailable())?;
+    let admission = leptos_axum::extract::<SiteLocaleAdmission>().await.ok();
     let reader = PublicRecordReader::from_runtime(&host);
     let to_record = |record: PublicRecord| Record {
         id: record.id,
@@ -34,7 +35,7 @@ pub(super) async fn load_public_records(
         Route::Missing => Ok(View::Record(None)),
         Route::Detail(id) => {
             let record = reader
-                .get(&tenant, &request, locale.as_deref(), id)
+                .get(&tenant, &request, admission.as_ref(), locale.as_deref(), id)
                 .await
                 .map_err(|_| unavailable())?;
             Ok(View::Record(record.map(to_record)))
@@ -44,6 +45,7 @@ pub(super) async fn load_public_records(
                 .search(
                     &tenant,
                     &request,
+                    admission.as_ref(),
                     locale.as_deref(),
                     LocalizedPublicSearch {
                         first: PAGE_SIZE,
@@ -65,6 +67,7 @@ pub(super) async fn load_public_records(
                 .list(
                     &tenant,
                     &request,
+                    admission.as_ref(),
                     locale.as_deref(),
                     PAGE_SIZE,
                     after.as_deref(),

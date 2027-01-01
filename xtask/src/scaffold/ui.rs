@@ -585,6 +585,16 @@ mod tests {
         assert!(syn::parse_file(graphql).is_ok());
         assert!(graphql.contains("PublicSearchGuard"));
         assert!(graphql.contains("postgres_generated_fba_public_graphql_contract"));
+        assert!(graphql.contains("generated FBA public GraphQL Channel locale admission"));
+        assert!(fba.contains("generated FBA mounted Channel locale admission"));
+        let reader = content(&owner, "src/services/record/public_list.rs");
+        assert!(syn::parse_file(reader).is_ok());
+        assert!(reader.contains("policy.matches_request(request)"));
+        assert!(reader.contains("SiteLocaleAdmission::resolve"));
+        assert!(
+            content(&files, "storefront/src/transport/native_server_adapter.rs")
+                .contains("extract::<SiteLocaleAdmission>")
+        );
     }
 
     #[test]

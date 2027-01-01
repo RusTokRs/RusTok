@@ -1,5 +1,5 @@
 use rustok_api::{
-    HostRuntimeContext, PortError, RequestContext, TenantContext, TenantLocale,
+    HostRuntimeContext, PortError, RequestContext, SiteLocaleAdmission, TenantContext,
     localized_index::{
         LocalizedIndexPublicReader, LocalizedIndexPublicReaders, LocalizedIndexPublicScope,
         LocalizedPublicSearch,
@@ -30,11 +30,12 @@ impl PublicRecordReader {
         &self,
         tenant: &TenantContext,
         request: &RequestContext,
+        admission: Option<&SiteLocaleAdmission>,
         locale: Option<&str>,
         first: u32,
         after: Option<&str>,
     ) -> Result<PublicRecordPage, PortError> {
-        let Some(scope) = scope(tenant, request, locale)? else {
+        let Some(scope) = scope(tenant, request, admission, locale)? else {
             return Ok(PublicRecordPage::default());
         };
         self.reader()?
@@ -46,10 +47,11 @@ impl PublicRecordReader {
         &self,
         tenant: &TenantContext,
         request: &RequestContext,
+        admission: Option<&SiteLocaleAdmission>,
         locale: Option<&str>,
         id: Uuid,
     ) -> Result<Option<PublicRecord>, PortError> {
-        let Some(scope) = scope(tenant, request, locale)? else {
+        let Some(scope) = scope(tenant, request, admission, locale)? else {
             return Ok(None);
         };
         self.reader()?.get(&self.runtime, &scope, id).await
@@ -60,10 +62,11 @@ impl PublicRecordReader {
         &self,
         tenant: &TenantContext,
         request: &RequestContext,
+        admission: Option<&SiteLocaleAdmission>,
         locale: Option<&str>,
         query: LocalizedPublicSearch<'_>,
     ) -> Result<(PublicRecordPage, bool), PortError> {
-        let Some(scope) = scope(tenant, request, locale)? else {
+        let Some(scope) = scope(tenant, request, admission, locale)? else {
             return Ok((PublicRecordPage::default(), false));
         };
         self.reader()?.search(&self.runtime, &scope, query).await
@@ -80,6 +83,7 @@ impl PublicRecordReader {
 fn scope(
     tenant: &TenantContext,
     request: &RequestContext,
+    admission: Option<&SiteLocaleAdmission>,
     locale: Option<&str>,
 ) -> Result<Option<LocalizedIndexPublicScope>, PortError> {
     if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
@@ -91,13 +95,24 @@ fn scope(
     let Some(channel_id) = request.channel_id else {
         return Ok(None);
     };
-    let locale = TenantLocale::new(locale.unwrap_or(&request.locale))
-        .map_err(|_| PortError::validation("__SLUG__.public_records.locale", "Invalid locale"))?;
+    // A module cannot turn a transport preference into a publication grant.
+    // Only the host's exact Channel-bound language projection may admit it.
+    let Some(admission) = admission
+        .filter(|policy| policy.matches_request(request) && policy.admits(&request.locale))
+    else {
+        return Ok(None);
+    };
+    let locale = SiteLocaleAdmission::resolve(
+        Some(admission),
+        locale,
+        Some(&request.locale),
+        admission.default_locale(),
+    );
     Ok(Some(LocalizedIndexPublicScope {
         tenant_id: tenant.id,
         channel_id,
         channel_slug: request.channel_slug.clone(),
-        locale: locale.into_inner(),
+        locale,
         correlation_id: request.correlation_id.clone(),
     }))
 }
