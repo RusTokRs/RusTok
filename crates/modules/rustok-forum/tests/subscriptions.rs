@@ -59,6 +59,9 @@ async fn setup() -> (DatabaseConnection, TransactionalEventBus, Uuid) {
     )
     .await
     .expect("users table fixture should apply");
+    flex::cache_generation::create_field_definition_cache_generation_table(&schema)
+        .await
+        .expect("shared Flex cache generation fixture should apply");
     let module = ForumModule;
     for migration in module.migrations() {
         migration

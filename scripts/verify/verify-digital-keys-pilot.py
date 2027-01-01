@@ -10,7 +10,6 @@ import os
 import re
 from pathlib import Path
 import secrets
-import shlex
 import shutil
 import socket
 import socketserver
@@ -33,6 +32,10 @@ MANIFESTS = {
 }
 STOCK_MANIFESTS = {**MANIFESTS, "content": "modules.content.toml"}
 CORE_FEATURES = {"redis-cache", "mod-translation"}
+BACKUP_CONTROL_ENV = (
+    "RUSTOK_BACKUP_CONTROL_DATABASE_URL", "RUSTOK_BACKUP_CONTROL_DATABASE",
+    "RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER", "RUSTOK_BACKUP_CONTROL_DATABASE_OID",
+)
 EMAIL = "digital-pilot@example.invalid"
 TENANT = "default"
 POOL = "pilot"
@@ -289,9 +292,28 @@ def fixture_environment():
 
 
 def start_postgres(pg_bin, work, port):
+    # The installed Core always uses a TCP endpoint. Use that same explicit
+    # endpoint for fixture administration; never depend on a trusted local
+    # Unix socket (it may also be prohibited in an isolated runner).
     run(str(pg_bin / "pg_ctl"), "-D", work / "pgdata", "-l", work / "postgres.log",
-        "-o", f"-h 127.0.0.1 -p {port} -k {shlex.quote(str(work))}",
+        "-o", f"-h 127.0.0.1 -p {port} -c unix_socket_directories=''",
         "-w", "start", env=fixture_environment(), output=True)
+
+
+def postgres_client(db):
+    endpoint = urlsplit(db)
+    require(endpoint.scheme == "postgres" and endpoint.hostname == "127.0.0.1"
+            and endpoint.username == "pilot" and endpoint.port is not None
+            and re.fullmatch(r"[0-9a-f]{48}", endpoint.password or "")
+            and not (endpoint.path or endpoint.query or endpoint.fragment),
+            "PostgreSQL fixture administration requires its own disposable loopback endpoint")
+    args = ["-h", "127.0.0.1", "-p", str(endpoint.port), "-U", "pilot", "-w"]
+    return args, {**fixture_environment(), "PGPASSWORD": endpoint.password}
+
+
+def create_pilot_db(pg_bin, db, database):
+    args, env = postgres_client(db)
+    run(str(pg_bin / "createdb"), *args, database, env=env)
 
 
 def stop_postgres(pg_bin, work):
@@ -302,7 +324,7 @@ def stop_postgres(pg_bin, work):
 
 
 @contextlib.contextmanager
-def postgres(pg_bin, pg_share, work):
+def postgres(pg_bin, pg_share, work, databases=MANIFESTS):
     # libpq must not inherit ambient PGHOSTADDR / PGSERVICE settings.
     pg_env = fixture_environment()
     port = free_port()
@@ -312,17 +334,60 @@ def postgres(pg_bin, pg_share, work):
     pwfile.write_text(secret + "\n")
     args = ["-L", pg_share] if pg_share else []
     run(str(pg_bin / "initdb"), *args, "-D", data, "--username=pilot",
-        "--auth-host=scram-sha-256", "--auth-local=trust", f"--pwfile={pwfile}",
+        "--auth-host=scram-sha-256", "--auth-local=scram-sha-256", f"--pwfile={pwfile}",
         "--no-locale", "--encoding=UTF8", env=pg_env, output=True)
     pwfile.unlink()
     try:
         start_postgres(pg_bin, work, port)
-        for name in MANIFESTS:
-            run(str(pg_bin / "createdb"), "-h", work, "-p", str(port),
-                "-U", "pilot", "-w", name, env=pg_env)
-        yield f"postgres://pilot:{secret}@127.0.0.1:{port}"
+        db = f"postgres://pilot:{secret}@127.0.0.1:{port}"
+        for name in databases:
+            create_pilot_db(pg_bin, db, name)
+        yield db
     finally:
         stop_postgres(pg_bin, work)
+
+
+@contextlib.contextmanager
+def backup_control_fixture(pg_bin, pg_share, work, application_db, lease_test):
+    # Backup is mandatory Core and its health probe deliberately refuses
+    # absent or incorrect independent control configuration. Provision a
+    # genuinely separate PostgreSQL cluster, not another database in the
+    # application's restore domain. Only the real Backup owner initializes it.
+    control_work = work / "backup-control"
+    control_work.mkdir(mode=0o700)
+    app_system = pilot_sql(pg_bin, application_db, "postgres",
+                          "SELECT system_identifier FROM pg_control_system()")
+    with postgres(pg_bin, pg_share, control_work, databases=()) as control_admin:
+        system = pilot_sql(pg_bin, control_admin, "postgres",
+                           "SELECT system_identifier FROM pg_control_system()")
+        require(system.isdecimal() and app_system.isdecimal() and system != app_system,
+                "Backup control and application clusters must have different physical identities")
+        password = secrets.token_hex(24)
+        database = "rustok_backup_control_native_pilot"
+        owner = "backup_control_operator"
+        # Static names and a generated lowercase hex password, never caller SQL.
+        pilot_sql(pg_bin, control_admin, "postgres",
+                  f"CREATE ROLE {owner} LOGIN NOSUPERUSER PASSWORD '{password}'")
+        pilot_sql(pg_bin, control_admin, "postgres",
+                  f"CREATE DATABASE {database} OWNER {owner} TEMPLATE template0")
+        pilot_sql(pg_bin, control_admin, "postgres",
+                  f"REVOKE CONNECT ON DATABASE {database} FROM PUBLIC")
+        oid = pilot_sql(pg_bin, control_admin, "postgres",
+                        f"SELECT oid FROM pg_database WHERE datname='{database}'")
+        require(oid.isdecimal() and 0 < int(oid) <= 4294967295, "invalid Backup control database OID")
+        binding = dict(zip(BACKUP_CONTROL_ENV, (
+            f"postgres://{owner}:{password}@127.0.0.1:{urlsplit(control_admin).port}/{database}",
+            database, system, oid,
+        )))
+        init_env = {**fixture_environment(), **binding,
+                    "RUSTOK_NATIVE_PILOT_BACKUP_CONTROL_INIT": "isolated-native-pilot",
+                    "RUSTOK_NATIVE_PILOT_APPLICATION_SYSTEM_IDENTIFIER": app_system}
+        evidence = run(lease_test, "initialize_native_pilot_backup_control", "--ignored", "--exact",
+                       "--nocapture", env=init_env, output=True)
+        marker = "PASS: independent Backup control cluster initialized and healthy"
+        require(marker in evidence.splitlines(), "Backup control owner initialization was not verified")
+        print(marker, flush=True)
+        yield binding
 
 
 def http(base, path, *, payload=None, token=None, raw=None, headers=None, status=200):
@@ -600,7 +665,7 @@ def pilot_environment(work, config, jwt, password):
     return env
 
 
-def check_scoped_schema(pg_bin, work, db, profile, *, database=None):
+def check_scoped_schema(pg_bin, db, profile, *, database=None):
     excluded = (
         "ai", "alloy", "blog", "comments", "content", "customer", "forms", "forum", "region",
         "cart", "commerce", "fulfillment", "inventory", "order", "payment", "marketplace_allocation", "marketplace_balance", "marketplace_commission",
@@ -613,7 +678,7 @@ def check_scoped_schema(pg_bin, work, db, profile, *, database=None):
         excluded += ("accounting", "digital_key", "media")
     digest = sha256(",".join(sorted(excluded)).encode("ascii")).hexdigest()
     binding = f"m20250101_000000_bind_standard_scope_{digest}"
-    observed = pilot_sql(pg_bin, work, db, database or profile, f"""
+    observed = pilot_sql(pg_bin, db, database or profile, f"""
         SELECT to_regclass('public.media_assets') IS {expectation}
            AND to_regclass('public.accounting_journal_transactions') IS {expectation}
            AND to_regclass('public.digital_key_batches') IS {expectation}
@@ -790,7 +855,7 @@ def stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixtur
     controller = os.environ["RUSTOK_PREPARED_CORE_TEST_CONTROLLER"]
     agent = os.environ["RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY"]
     names = ("RUSTOK_ENV", "RUSTOK_CONFIG_DIR", "RUSTOK_JWT_KEYRING_FILE",
-             "JWT_ISSUER", "RUSTOK_MODULES_MANIFEST")
+             "JWT_ISSUER", "RUSTOK_MODULES_MANIFEST", *BACKUP_CONTROL_ENV)
     fixture = work / f"{profile}-stock-environment.json"
     fixture.write_text(json.dumps({name: env[name] for name in names}))
     fixture.chmod(0o600)
@@ -824,6 +889,9 @@ def stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixtur
         "PASS: repeat stock apply refused before writes; existing Active rollout still serves" in result,
         "stock installer fixture did not report the expected installation and refusal evidence",
     )
+    cache_evidence = f"PASS: {profile} stock installer populated an empty cache and the native agent materialized the exact Active image"
+    require(cache_evidence in result.splitlines(), "stock installer fixture did not prove its own artifact cache handoff")
+    print(cache_evidence, flush=True)
     receipt_evidence = f"PASS: {profile} deployment receipt matches the signed bundle and Active role"
     require(receipt_evidence in result, "stock installer fixture did not verify the deployment receipt")
     print(receipt_evidence, flush=True)
@@ -853,17 +921,21 @@ def run_stock_profile(profile, binary, work, pg_bin, pg_share, lease_test, tls_f
     config = work / "config"
     env = pilot_environment(work, config, jwt, "Unused-Aa1!" + secrets.token_hex(16))
     env["RUSTOK_MODULES_MANIFEST"] = str(ROOT / STOCK_MANIFESTS[profile])
-    with smtp_readiness_fixture(work) as (smtp_port, smtp_ca, _), postgres(pg_bin, pg_share, work) as db:
+    with (smtp_readiness_fixture(work) as (smtp_port, smtp_ca, _),
+          postgres(pg_bin, pg_share, work) as db,
+          backup_control_fixture(pg_bin, pg_share, work, db, lease_test) as backup):
+        env.update(backup)
         configure_smtp_readiness(config, smtp_port, smtp_ca)
         stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixture,
                       other_server=other_server, stock_cli=stock_cli, demo_mode=demo_mode)
 
 
 def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, smtp_enabled,
-                   lease_test=None, tls_fixture=None, *, other_server=None):
+                   lease_test, tls_fixture, backup, *, other_server=None):
     require(sys.platform == "linux", "exact process validation requires Linux /proc")
     password = "Pilot-Aa1!" + secrets.token_hex(16)
     env = pilot_environment(work, config, jwt, password)
+    env.update(backup)
     env.update(DATABASE_URL=f"{db}/core", RUSTOK_MODULES_MANIFEST=str(ROOT / MANIFESTS["core"]))
     configure_smtp_readiness(config, smtp_port, smtp_ca)
     host_token = secrets.token_hex(32)
@@ -887,7 +959,7 @@ def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, sm
     require(binary_digest(snapshot) == digest, "Core changed while taking a private copy")
 
     with host(snapshot, env, work, "core-readiness", exact=True, managed=True) as (base, process):
-        check_scoped_schema(pg_bin, work, db, "core")
+        check_scoped_schema(pg_bin, db, "core")
         public = wait_exact_core_ok(base, process, snapshot, operator)
         require(set(public) == {"status"}, "public readiness leaked diagnostic data")
         details = exact_readiness(base, process, snapshot, headers=operator)
@@ -925,17 +997,16 @@ def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, sm
         # not the wider inventory of a default-feature test build.
         journal = work / "core-migration-journal.json"
         journal.write_text(pilot_sql(
-            pg_bin, work, db, "core",
+            pg_bin, db, "core",
             "SELECT json_agg(version ORDER BY version) FROM public.seaql_migrations",
         ))
         # The real owner test must install into a second clean target with
         # the installer schema ports, not reuse the warm-up Core's database.
         for database in ("managed_core", "managed_wrong"):
-            run(str(pg_bin / "createdb"), "-h", work, "-p", str(urlsplit(db).port),
-                "-U", "pilot", "-w", database, env=fixture_environment())
+            create_pilot_db(pg_bin, db, database)
         fixture = work / "managed-environment.json"
         names = ("RUSTOK_ENV", "RUSTOK_CONFIG_DIR", "RUSTOK_JWT_KEYRING_FILE",
-                 "JWT_ISSUER", "RUSTOK_MODULES_MANIFEST")
+                 "JWT_ISSUER", "RUSTOK_MODULES_MANIFEST", *BACKUP_CONTROL_ENV)
         managed_env = {name: env[name] for name in names}
         managed_env["DATABASE_URL"] = f"{db}/managed_core"
         fixture.write_text(json.dumps(managed_env))
@@ -951,7 +1022,7 @@ def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, sm
             test_env["RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY"] = str(Path(local_agent).resolve(strict=True))
         run(lease_test, "postgres_owner_assignment_launches_real_managed_core",
             "--ignored", "--exact", env=test_env)
-        check_scoped_schema(pg_bin, work, db, "core", database="managed_core")
+        check_scoped_schema(pg_bin, db, "core", database="managed_core")
         if os.environ.get("RUSTOK_STOCK_INSTALL_CLI_BINARY"):
             stock_install("core", binary, work, db, env, pg_bin, lease_test, tls_fixture,
                           other_server=other_server)
@@ -999,19 +1070,19 @@ def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, sm
     print(f"PASS: exact Core sha256:{digest}, restart, and fail-closed recovery")
 
 
-def pilot_sql(pg_bin, work, db, database, statement):
+def pilot_sql(pg_bin, db, database, statement):
+    args, env = postgres_client(db)
     result = subprocess.run(
-        [pg_bin / "psql", "-X", "-w", "-h", work, "-p", str(urlsplit(db).port), "-U", "pilot",
-         "-d", database, "-At", "-v", "ON_ERROR_STOP=1"],
+        [pg_bin / "psql", "-X", *args, "-d", database, "-At", "-v", "ON_ERROR_STOP=1"],
         input=statement, text=True, stdout=subprocess.PIPE, timeout=10,
-        env=fixture_environment(), check=True,
+        env=env, check=True,
     )
     return result.stdout.strip()
 
 
 def verify_candidate(binary, env, work, db, pg_bin, predecessor, password):
     def sql(database, statement):
-        return pilot_sql(pg_bin, work, db, database, statement)
+        return pilot_sql(pg_bin, db, database, statement)
 
     candidate = {**env, "DATABASE_AUTO_MIGRATE": "false", "RUSTOK_BINDING": "0.0.0.0"}
     rejected = subprocess.run(
@@ -1122,11 +1193,11 @@ def pilot(bins, work, db, config, jwt, pg_bin):
             profile_env.update(PILOT_ENCRYPTION=secrets.token_hex(32), PILOT_FINGERPRINT=secrets.token_hex(32))
         print(f"[{name}] migration, startup, login and registry", flush=True)
         with host(bins / name, profile_env, work, name) as (base, _process):
-            check_scoped_schema(pg_bin, work, db, name)
+            check_scoped_schema(pg_bin, db, name)
             login_event_count = "SELECT count(*) FROM public.sys_events WHERE event_type = 'user.logged_in'"
-            before = int(pilot_sql(pg_bin, work, db, name, login_event_count))
+            before = int(pilot_sql(pg_bin, db, name, login_event_count))
             token = login(base, password)
-            after = int(pilot_sql(pg_bin, work, db, name, login_event_count))
+            after = int(pilot_sql(pg_bin, db, name, login_event_count))
             require(after == before + 1, f"{name}: login did not commit exactly one SQL Outbox event")
             print(f"[{name}] login committed one Outbox event without an Iggy broker", flush=True)
             registry(base, token, expected)
@@ -1219,7 +1290,7 @@ def main():
                                          (None, None))
     stock_server = stock_install_binary or args.core_readiness_binary
     pair = args.stock_install_pair
-    if args.managed_lease_test or args.native_tls_fixture or stock_install_binary or pair:
+    if args.managed_lease_test or args.native_tls_fixture or stock_install_binary or args.core_readiness_binary or pair:
         if not ((stock_server or pair) and args.managed_lease_test and args.native_tls_fixture):
             parser.error("managed install verification requires a server, test binary and TLS fixture")
     other_server = None
@@ -1304,11 +1375,14 @@ def main():
         if args.core_readiness_binary:
             binary = args.core_readiness_binary.resolve(strict=True)
             require(binary.is_file(), "Core binary must be a regular file")
-            with smtp_readiness_fixture(work) as (smtp_port, smtp_ca, smtp_enabled), postgres(pg_bin, args.pg_share, work) as db:
-                lease_test = args.managed_lease_test.resolve(strict=True) if args.managed_lease_test else None
-                tls_fixture = args.native_tls_fixture.resolve(strict=True) if args.native_tls_fixture else None
+            lease_test = args.managed_lease_test.resolve(strict=True)
+            tls_fixture = args.native_tls_fixture.resolve(strict=True)
+            with (smtp_readiness_fixture(work) as (smtp_port, smtp_ca, smtp_enabled),
+                  postgres(pg_bin, args.pg_share, work) as db,
+                  backup_control_fixture(pg_bin, args.pg_share, work, db, lease_test) as backup):
                 core_readiness(binary, work, db, work / "config", jwt, pg_bin, smtp_port,
-                               smtp_ca, smtp_enabled, lease_test, tls_fixture, other_server=other_server)
+                               smtp_ca, smtp_enabled, lease_test, tls_fixture, backup,
+                               other_server=other_server)
             return
         bins = (args.binaries or args.save_binaries or work).resolve()
         if args.save_binaries:
@@ -1319,7 +1393,7 @@ def main():
             require((bins / name).is_file(), f"missing server binary: {name}")
         with postgres(pg_bin, args.pg_share, work) as db:
             pilot(bins, work, db, work / "config", jwt, pg_bin)
-    print("PASS: Core (13), Digital Case (18), restart, Accounting, Flex and DigiSeller toggles and exactly-one posting")
+    print("PASS: Core (14), Digital Case (19), restart, Accounting, Flex and DigiSeller toggles and exactly-one posting")
 
 
 if __name__ == "__main__":

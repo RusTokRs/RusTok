@@ -71,6 +71,9 @@ async fn create_category(
     parent_id: Option<Uuid>,
 ) -> Uuid {
     CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
@@ -106,7 +109,9 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
     let sibling = create_category(&db, tenant_id, admin.clone(), "sibling", Some(root)).await;
     let foreign = create_category(&db, foreign_tenant_id, admin.clone(), "foreign", None).await;
 
-    let service = ForumCategoryVisibilityPolicyService::new(db.clone());
+    let service = ForumCategoryVisibilityPolicyService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     let default_policy = service
         .get(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -181,6 +186,9 @@ async fn authenticated_visibility_inherits_and_cannot_be_broadened() {
     assert!(broaden_error.to_string().contains("cannot broaden"));
 
     CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set_topic_policy(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             child,

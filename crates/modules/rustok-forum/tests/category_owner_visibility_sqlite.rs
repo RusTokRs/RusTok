@@ -95,7 +95,9 @@ async fn inherited_authenticated_floor_guards_category_exact_page_and_tree_reads
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let authenticated = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let public = SecurityContext::public_read();
-    let categories = CategoryService::new(db.clone());
+    let categories = CategoryService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
 
     let root = create_category(&categories, tenant_id, admin.clone(), "root", None).await;
     let public_child = create_category(
@@ -123,7 +125,8 @@ async fn inherited_authenticated_floor_guards_category_exact_page_and_tree_reads
     )
     .await;
 
-    ForumCategoryVisibilityPolicyService::new(db)
+    ForumCategoryVisibilityPolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(db))
         .set(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             restricted_child,

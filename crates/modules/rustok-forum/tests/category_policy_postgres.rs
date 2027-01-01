@@ -41,10 +41,11 @@ async fn postgres_standalone_topic_policy_waits_for_category_tree_writer() -> Te
             ))
             .await?;
 
+        let storage = rustok_api::StorageScope::try_from(tenant)?;
         let mut writer = tokio::spawn(async move {
             CategoryService::new(peer)
                 .set_topic_policy(
-                    rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                    storage,
                     category,
                     admin,
                     UpdateCategoryTopicPolicyInput {

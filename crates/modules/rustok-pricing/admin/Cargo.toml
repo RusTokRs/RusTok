@@ -62,7 +62,9 @@ rustok-channel.workspace = true
 rustok-commerce = { workspace = true, features = ["server"] }
 rustok-customer.workspace = true
 rustok-fulfillment.workspace = true
+rustok-fulfillment-ports.workspace = true
 rustok-inventory.workspace = true
+rustok-inventory-ports.workspace = true
 rustok-order = { workspace = true, features = ["server"] }
 rustok-payment.workspace = true
 rustok-pricing.workspace = true

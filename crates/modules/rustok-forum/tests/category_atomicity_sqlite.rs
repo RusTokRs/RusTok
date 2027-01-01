@@ -109,7 +109,7 @@ END
     assert!(!persisted.moderated);
     let category_view = service
         .get(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant_id)?,
             admin_security(),
             category.id,
             "en",
@@ -172,7 +172,7 @@ END
     assert!(!persisted.moderated);
     let category_view = service
         .get(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant_id)?,
             admin_security(),
             category.id,
             "en",
@@ -306,7 +306,7 @@ END
     assert!(
         !service
             .topic_policy(
-                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                rustok_api::StorageScope::try_from(tenant_id)?,
                 category.id,
                 admin_security()
             )
@@ -355,7 +355,7 @@ END
     assert!(!persisted.moderated);
     let category_view = service
         .get(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant_id)?,
             admin_security(),
             category.id,
             "en",
@@ -365,7 +365,7 @@ END
     assert!(
         !service
             .topic_policy(
-                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                rustok_api::StorageScope::try_from(tenant_id)?,
                 category.id,
                 admin_security()
             )
@@ -387,7 +387,7 @@ END
         .await?;
     let updated = service
         .get(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant_id)?,
             admin_security(),
             category.id,
             "en",
@@ -398,7 +398,7 @@ END
     assert!(
         service
             .topic_policy(
-                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                rustok_api::StorageScope::try_from(tenant_id)?,
                 category.id,
                 admin_security()
             )

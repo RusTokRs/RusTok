@@ -130,6 +130,33 @@ pub(super) fn validate_environment(environment: &BTreeMap<String, String>) -> Re
     Ok(())
 }
 
+/// Serving Core includes the mandatory Backup owner. The non-serving
+/// candidate still receives no Backup database credentials. Admit only the
+/// complete, explicitly provisioned control database binding; Backup itself
+/// authenticates the endpoint and checks the physical pin and control schema.
+pub(super) fn validate_managed_environment(
+    environment: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    const BACKUP_CONTROL: [&str; 4] = [
+        "RUSTOK_BACKUP_CONTROL_DATABASE_URL",
+        "RUSTOK_BACKUP_CONTROL_DATABASE",
+        "RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER",
+        "RUSTOK_BACKUP_CONTROL_DATABASE_OID",
+    ];
+    let mut shared = environment.clone();
+    if BACKUP_CONTROL.iter().any(|name| shared.contains_key(*name)) {
+        for name in BACKUP_CONTROL {
+            if shared
+                .remove(name)
+                .is_none_or(|value| value.trim().is_empty() || value.trim() != value)
+            {
+                return Err("managed Backup control database binding must be complete".into());
+            }
+        }
+    }
+    validate_environment(&shared)
+}
+
 async fn observe_candidate(
     http: &Client,
     snapshot: &NativeRoleProbeSnapshot,
@@ -223,14 +250,48 @@ mod tests {
             ),
         ]);
         assert!(validate_environment(&input).is_ok());
+        let mut managed = input.clone();
+        assert!(validate_managed_environment(&managed).is_ok());
+        for (name, value) in [
+            (
+                "RUSTOK_BACKUP_CONTROL_DATABASE_URL",
+                "postgres://example.invalid/backup",
+            ),
+            (
+                "RUSTOK_BACKUP_CONTROL_DATABASE",
+                "rustok_backup_control_test",
+            ),
+            ("RUSTOK_BACKUP_CONTROL_SYSTEM_IDENTIFIER", "1234"),
+        ] {
+            managed.insert(name.into(), value.into());
+            assert!(validate_managed_environment(&managed).is_err());
+        }
+        managed.insert("RUSTOK_BACKUP_CONTROL_DATABASE_OID".into(), "42".into());
+        assert!(validate_managed_environment(&managed).is_ok());
+        assert!(validate_environment(&managed).is_err());
+        managed.insert("RUSTOK_BACKUP_CONTROL_DATABASE_OID".into(), " ".into());
+        assert!(validate_managed_environment(&managed).is_err());
+        managed.insert("RUSTOK_BACKUP_CONTROL_DATABASE_OID".into(), "42".into());
+        managed.insert(
+            "RUSTOK_BACKUP_MANUAL_VAULT_ID".into(),
+            "not-authorized".into(),
+        );
+        assert!(validate_managed_environment(&managed).is_err());
+        managed.remove("RUSTOK_BACKUP_MANUAL_VAULT_ID");
         for name in ["LD_PRELOAD", "PATH", "DATABASE_AUTO_MIGRATE", "RUSTOK_PORT"] {
             input.insert(name.into(), "value".into());
             assert!(validate_environment(&input).is_err());
+            managed.insert(name.into(), "value".into());
+            assert!(validate_managed_environment(&managed).is_err());
+            managed.remove(name);
             input.remove(name);
         }
         for name in ["RUSTOK_CONFIG_DIR", "RUSTOK_JWT_KEYRING_FILE"] {
             let absolute = input.insert(name.into(), "relative".into()).unwrap();
             assert!(validate_environment(&input).is_err());
+            let managed_absolute = managed.insert(name.into(), "relative".into()).unwrap();
+            assert!(validate_managed_environment(&managed).is_err());
+            managed.insert(name.into(), managed_absolute);
             input.insert(name.into(), absolute);
         }
     }

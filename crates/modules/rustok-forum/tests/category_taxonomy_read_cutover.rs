@@ -55,7 +55,7 @@ async fn forum_category_get_and_list_read_canonical_taxonomy_copy_and_presentati
 
     let category = service
         .get_with_locale_fallback(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant_id)?,
             admin(),
             support.id,
             "fr-CA",
@@ -78,7 +78,7 @@ async fn forum_category_get_and_list_read_canonical_taxonomy_copy_and_presentati
 
     let (items, total) = service
         .list_paginated_with_locale_fallback(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant_id)?,
             admin(),
             "fr-CA",
             1,

@@ -24,7 +24,7 @@ pub async fn exercise_category_topic_policy(db: &DatabaseConnection) -> TestResu
 
     let default_policy = service
         .topic_policy(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant_id)?,
             category_id,
             security.clone(),
         )
@@ -33,7 +33,7 @@ pub async fn exercise_category_topic_policy(db: &DatabaseConnection) -> TestResu
 
     let disabled = service
         .set_topic_policy(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant_id)?,
             category_id,
             security.clone(),
             UpdateCategoryTopicPolicyInput {
@@ -56,7 +56,7 @@ pub async fn exercise_category_topic_policy(db: &DatabaseConnection) -> TestResu
 
     match service
         .set_topic_policy(
-            rustok_api::StorageScope::try_from(foreign_tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(foreign_tenant_id)?,
             category_id,
             security.clone(),
             UpdateCategoryTopicPolicyInput {
@@ -76,7 +76,7 @@ pub async fn exercise_category_topic_policy(db: &DatabaseConnection) -> TestResu
 
     service
         .set_topic_policy(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant_id)?,
             category_id,
             security,
             UpdateCategoryTopicPolicyInput {
@@ -165,7 +165,7 @@ async fn exercise_visibility_replay(db: &DatabaseConnection) -> TestResult<()> {
 
     CategoryService::new(db.clone())
         .set_topic_policy(
-            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant)?,
             category,
             admin.clone(),
             UpdateCategoryTopicPolicyInput {

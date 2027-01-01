@@ -8,7 +8,10 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource, StorageScope, bound_table::{PARTITION, begin_storage_write}};
+use rustok_api::{
+    Action, Resource, StorageScope,
+    bound_table::{PARTITION, begin_storage_write},
+};
 use rustok_core::SecurityContext;
 
 use crate::dto::{CategoryTopicPolicyResponse, UpdateCategoryTopicPolicyInput};
@@ -33,7 +36,8 @@ impl CategoryTopicPolicyService {
     ) -> ForumResult<CategoryTopicPolicyResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::Read)?;
         ensure_category_exists(&self.db, storage, category_id).await?;
-        let policy = storage.rows::<forum_category_policy::Entity>()
+        let policy = storage
+            .rows::<forum_category_policy::Entity>()
             .filter(forum_category_policy::Column::CategoryId.eq(category_id))
             .one(&self.db)
             .await?;
@@ -79,7 +83,8 @@ impl CategoryTopicPolicyService {
         if category_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let policies = storage.rows::<forum_category_policy::Entity>()
+        let policies = storage
+            .rows::<forum_category_policy::Entity>()
             .filter(forum_category_policy::Column::CategoryId.is_in(category_ids.to_vec()))
             .all(&self.db)
             .await?;
@@ -130,7 +135,8 @@ async fn ensure_category_exists(
     storage: StorageScope,
     category_id: Uuid,
 ) -> ForumResult<()> {
-    let exists = storage.rows::<forum_category::Entity>()
+    let exists = storage
+        .rows::<forum_category::Entity>()
         .filter(forum_category::Column::Id.eq(category_id))
         .one(db)
         .await?;

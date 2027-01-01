@@ -95,7 +95,7 @@ async fn forum_category_tree_and_mutation_responses_use_taxonomy_canonical_data(
 
     let tree = service
         .tree(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant_id)?,
             admin(),
             CategoryTreeQuery {
                 locale: Some("fr-CA".to_string()),
@@ -134,7 +134,7 @@ async fn forum_category_tree_and_mutation_responses_use_taxonomy_canonical_data(
         .await?;
     let missing_binding = service
         .tree(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            rustok_api::StorageScope::try_from(tenant_id)?,
             admin(),
             CategoryTreeQuery {
                 locale: Some("en".to_string()),

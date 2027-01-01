@@ -1,6 +1,6 @@
 use async_graphql::{Context, InputObject, Object, Result, SimpleObject};
-use rustok_api::{Permission, StorageScope};
 use rustok_api::graphql::require_module_enabled;
+use rustok_api::{Permission, StorageScope};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
