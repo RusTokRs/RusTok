@@ -108,6 +108,18 @@ The Next exception register contains no entries and the source gate observes **0
 
 The Next storefront request-local policy is enforced in production (or with `RUSTOK_STRICT_CSP=1`); Next admin is not yet part of this proxy integration. Host-generated nonce/policy headers, HTML/RSC precedence, and explicit subresource classification remain enforced. The zero ratchet does not prove work across real services or all browser UI stacks.
 
+### Next admin shell preparation
+
+Next Admin now keeps color scheme and transition suppression in bundled CSS,
+synchronizes the browser theme-color meta from the effective class, and uses a
+native indeterminate route-loading progress control. The custom root inline
+bootstrap and NProgress runtime have been removed. The focused production-host
+browser suite checks persisted/system theme and slow-route loading with a
+fixture public login-options endpoint; this is not an enforced CSP or
+authenticated dashboard acceptance run. The next-themes framework bootstrap
+still requires an explicit document nonce; remaining library interaction
+styles must be verified under the actual enforced policy.
+
 ### Classic admin boundary
 
 The bundled classic admin bootstrap no longer writes `document.documentElement.style`. It toggles only the `dark` class, while `apps/admin/input.css` owns `color-scheme: light` and `color-scheme: dark`; the document declares `<meta name="color-scheme" content="light dark">`.
