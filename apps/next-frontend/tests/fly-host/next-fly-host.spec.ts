@@ -25,14 +25,18 @@ type MockRequest = {
 type MockState = { requests: MockRequest[] };
 
 type CspViolation = { directive: string; disposition: SecurityPolicyViolationEvent['disposition'] };
-type CspWindow = Window & { __rustokCspViolations: CspViolation[] };
+declare global {
+  interface Window {
+    __rustokCspViolations?: CspViolation[];
+  }
+}
 
 async function observeCsp(page: Page) {
   // Run before any document scripts or styles. Keep only bounded directive
   // names, never the nonce, URL, or potentially sensitive sample text.
   await page.addInitScript(() => {
     const violations: CspViolation[] = [];
-    (window as CspWindow).__rustokCspViolations = violations;
+    window.__rustokCspViolations = violations;
     document.addEventListener('securitypolicyviolation', (event) => {
       violations.push({ directive: event.effectiveDirective, disposition: event.disposition });
     });
@@ -43,7 +47,9 @@ async function enforcedCspViolations(page: Page) {
   return page.evaluate(async () => {
     // Allow render-triggered violation events to reach the document listener.
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    return (window as CspWindow).__rustokCspViolations
+    const violations = window.__rustokCspViolations;
+    if (!violations) throw new Error('CSP observer was not installed');
+    return violations
       .filter(({ disposition }) => disposition === 'enforce')
       .map(({ directive }) => directive);
   });
