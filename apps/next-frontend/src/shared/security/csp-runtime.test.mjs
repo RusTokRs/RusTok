@@ -71,7 +71,7 @@ async function fetchHtml(path, headers = {}) {
   });
 }
 
-function assertNonceResponse(response, { status = 200 } = {}) {
+function assertPolicyResponse(response, status) {
   assert.equal(response.status, status);
   assert.match(response.headers.get("cache-control") ?? "", /private/);
   assert.match(response.headers.get("cache-control") ?? "", /no-store/);
@@ -81,7 +81,17 @@ function assertNonceResponse(response, { status = 200 } = {}) {
     [...policy.matchAll(/'nonce-([A-Za-z0-9+/=_-]+)'/g)].map((match) => match[1]),
   );
   assert.equal(policyNonces.size, 1, "the response policy must contain one nonce");
+  const [nonce] = policyNonces;
+  assert.ok(policy.includes(`script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`));
+  assert.ok(policy.includes(`style-src 'self' 'nonce-${nonce}'`));
+  assert.match(policy, /style-src-attr 'none'/);
+  assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval/);
+  return policyNonces;
+}
 
+function assertNonceResponse(response, { status = 200 } = {}) {
+  const policyNonces = assertPolicyResponse(response, status);
+  assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/);
   return response.text().then((html) => {
     const htmlNonces = new Set(
       [...html.matchAll(/\bnonce="([A-Za-z0-9+/=_-]+)"/g)].map((match) => match[1]),
@@ -138,14 +148,30 @@ test("HTML 404 responses, including dotted paths, receive the strict policy", as
 
 test("document navigation cannot bypass strict CSP with conflicting fetch hints", async () => {
   const path = "/en/__csp-runtime-test-not-found__/missing.html";
+  // A real HTML route must keep its renderer nonce even when a resource
+  // hint conflicts with Accept. For unmatched resource requests, Next 16
+  // deliberately sends a plain text 404 (no SSR): check that the strict
+  // policy is still installed by the proxy, and refuse unexpected HTML.
+  const rendered = await fetchHtml("/en", { "sec-fetch-dest": "image" });
+  await assertNonceResponse(rendered);
+
   const conflicting = await fetchHtml(path, { "sec-fetch-dest": "image" });
-  await assertNonceResponse(conflicting, { status: 404 });
+  assertPolicyResponse(conflicting, 404);
+  assert.match(conflicting.headers.get("content-type") ?? "", /^text\/plain\b/);
+  assert.equal(await conflicting.text(), "Not Found");
 
   const ambiguous = await fetchHtml(path, {
     Accept: "*/*",
     "sec-fetch-dest": "document",
   });
   await assertNonceResponse(ambiguous, { status: 404 });
+});
+
+test("document-capable object and embed requests remain protected", async () => {
+  for (const destination of ["object", "embed"]) {
+    const rendered = await fetchHtml("/en", { Accept: "*/*", "sec-fetch-dest": destination });
+    await assertNonceResponse(rendered);
+  }
 });
 
 test("Next static assets remain cacheable and outside the document CSP", async () => {

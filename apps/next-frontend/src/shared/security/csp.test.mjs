@@ -29,13 +29,15 @@ test("accepts only bounded nonce source values", () => {
 test("document and RSC signals take precedence over subresource hints", () => {
   for (const headers of [
     { accept: "text/html", "sec-fetch-dest": "image" },
-    { accept: "application/xhtml+xml", "sec-fetch-dest": "object" },
+    { accept: "application/xhtml+xml", "sec-fetch-dest": "image" },
     { accept: "text/x-component", "sec-fetch-dest": "script" },
     { rsc: "1", "sec-fetch-dest": "style" },
     { "next-router-state-tree": "state", "sec-fetch-dest": "script" },
     { "sec-fetch-dest": "document", accept: "*/*" },
     { "sec-fetch-dest": "iframe" },
     { "sec-fetch-dest": "frame" },
+    { "sec-fetch-dest": "object", accept: "*/*" },
+    { "sec-fetch-dest": "embed", accept: "*/*" },
   ]) {
     assert.equal(shouldBypassCspForNonDocumentResource(new Headers(headers)), false);
   }

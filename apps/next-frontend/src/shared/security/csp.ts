@@ -51,13 +51,13 @@ export function isValidCspNonce(value: string | null | undefined): value is stri
   return typeof value === "string" && NONCE_PATTERN.test(value);
 }
 
+// Only destinations that cannot display an HTML document qualify. In
+// particular, object and embed can display HTML and must remain protected.
 const NON_DOCUMENT_FETCH_DESTINATIONS = new Set([
   "audio",
-  "embed",
   "font",
   "image",
   "manifest",
-  "object",
   "script",
   "serviceworker",
   "sharedworker",
