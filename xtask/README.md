@@ -638,8 +638,12 @@ through `RUSTOK_SCAFFOLD_TEST_IGGY_USERNAME` and
 broker-only relay, registered persistent group and real Index/Search check
 independent broker acceptance, handler/cursor obligations, retention holds,
 redelivery after owner recovery and replay after source retention. A
-restricted computer may use `--compile-only` to compile the named harness
-without services; that result is not runtime evidence. The dedicated Generated FBA broker evidence workflow executes only this
+restricted computer may use `cargo xtask module verify-scaffold
+--generated-selected-fba-broker-api-tests-only --compile-only` (without
+`--postgres`) to compile the same named harness without PostgreSQL, Iggy,
+OpenSSL or fixture credentials. The dry-run lists no runtime service
+requirements or runtime assertions; the two modes are mutually exclusive.
+Compilation is not runtime evidence. The dedicated Generated FBA broker evidence workflow executes only this
 profile on a pinned Iggy release and disposable PostgreSQL, not the general
 platform suite.
 

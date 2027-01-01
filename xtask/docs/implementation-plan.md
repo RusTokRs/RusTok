@@ -1192,7 +1192,11 @@ record or duplicating completion evidence. This is isolated external-process
 broker acceptance, not production deployment or broker TLS/PKI qualification.
 Use explicit disposable PostgreSQL, Iggy socket/credentials and OpenSSL.
 `--compile-only` checks the exact harness and graph with no services and
-must never report a runtime pass. A dedicated path-scoped PR workflow runs this profile with the same
+must never report a runtime pass. Select it instead of `--postgres`: the
+runtime-only database, broker and TLS prerequisites are not checked or
+listed by the compile preview, and its only test command is the named
+harness with `--no-run`. Contradictory mode flags fail before any writes
+or builds. A dedicated path-scoped PR workflow runs this profile with the same
 pinned Iggy and PostgreSQL images as existing RusToK evidence workflows,
 without changing kernel or sandbox privileges. Existing workflows remain
 unchanged.
