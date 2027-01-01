@@ -742,6 +742,26 @@ require a disposable raw-locale-selector bypass to fail at the actual Index
 assertion, in addition to the mounted title control. This is selected-provider
 evidence, not production host locale middleware; record execution separately.
 
+**Selected native projection Channel locale evidence, 2027-01-02 (MSK).**
+PR [#4966](https://github.com/RusTokRs/RusTok/pull/4966), base `d28ae0ec`,
+code head `6cc459c56f9f77144759a1f73834eb714fac8e4f`, source snapshot
+`ee1f598bc720e2e5c29b5e36504cf85eddfee327be5d15841197ca53da35fe64`.
+`--generated-selected-public-projection-api-tests-only --postgres` exited
+0 on private PostgreSQL 17.12 with `pg_trgm`: the exact named
+`postgres_generated_selected_public_projection_contract` passed (1/1), and
+both the disposable mounted title mutation and the raw Channel locale
+bypass failed at their specified actual Index assertions (2/2). The
+unchanged publication/replay, stale revision/title, withdrawal and no
+read-side Outbox controls passed, as did the English-only real Index/Search
+results, missing/unbound/foreign policy denial and cross-locale cursor
+refusal in both transports. Matching scaffold previews, architecture and
+publish metadata, selected dependency/feature isolation, two exact xtask
+unit tests and both profile CLI dry-runs passed. The post-run database
+catalog contained only `postgres`, `template0`, `template1`; the server
+was stopped. The latest main was checked at `d28ae0ec`. No general suite,
+production host middleware, broker or remote projection runtime was run.
+This evidence record is documentation only.
+
 **Selected remote FBA administration increment.** The dedicated
 `--generated-selected-fba-admin-api-tests-only --postgres` profile compiles
 an external selected Distribution and the actual generated owner service,
