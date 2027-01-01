@@ -408,11 +408,16 @@ async fn assert_contract(
             .data(tenant_context(tenant))
             .data(context(tenant, Some(channel)))
             .data(english_only.clone());
-        let actual: Option<WireRecord> = success(public.execute(request).await, DETAIL);
-        assert_eq!(
-            actual, expected,
-            "generated selected FBA remote detail locale admission"
-        );
+        let response = public.execute(request).await;
+        if let Some(expected) = expected.as_ref() {
+            let actual: WireRecord = success(response, DETAIL);
+            assert_eq!(
+                &actual, expected,
+                "generated selected FBA remote detail locale admission"
+            );
+        } else {
+            null_detail(response);
+        }
         let result = http_with_admission(
             host.clone(),
             tenant,
