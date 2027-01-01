@@ -41,6 +41,7 @@ const baseConfig = {
     ]
   },
   transpilePackages: [
+    '@rustok/next-security',
     'geist',
     '@rustok/ai-admin',
     '@rustok/blog-admin',

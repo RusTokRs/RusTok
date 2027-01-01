@@ -106,7 +106,23 @@ This does not register any Rust-hosted markup exception.
 
 The Next exception register contains no entries and the source gate observes **0 JSX style props / 0 runtime style elements / 0 direct DOM style writes**. Package-owned static host CSS contains containment, capability and Forum fallback rules. Nonempty authored CSS is served through a same-document-path resource: the trusted host proxy accepts an explicit stylesheet request, strips caller-supplied routing capabilities, and rewrites to the internal stylesheet handler. The existing public Pages projection re-admits the tenant, selected Channel and locale, and requires the current artifact hash and effective artifact locale before returning scoped CSS with private/no-store, nosniff and same-origin resource policy. The document path stays the stylesheet URL base, including query-only and relative media references; the stylesheet scope contains that path and exact artifact identity. No inline style or secondary cache is introduced.
 
-The Next storefront request-local policy is enforced in production (or with `RUSTOK_STRICT_CSP=1`); Next admin is not yet part of this proxy integration. Host-generated nonce/policy headers, HTML/RSC precedence, and explicit subresource classification remain enforced. The zero ratchet does not prove work across real services or all browser UI stacks.
+The shared `@rustok/next-security` package owns policy building, nonce
+issuance and ingress-header stripping for both Next hosts. The storefront
+remains enforced in production (or with `RUSTOK_STRICT_CSP=1`). Next Admin
+now forwards its renderer nonce/policy and emits the strict target as
+`Content-Security-Policy-Report-Only` by default in production. The explicit
+`RUSTOK_STRICT_CSP=1` profile emits the identical policy enforced for controlled
+validation; production default enforcement is still an open HARD-101 task.
+The admin permits secure HTTPS/WSS connections and forbids framing the admin
+document, while admitting the separately secured same-origin RichText child
+frame. Ingress nonce and both CSP headers are discarded, including normal
+API/subresource requests; ambiguous document, dotted path and RSC signals
+retain policy handling. Nonce-bearing responses are private/no-store. The
+Next Admin process does not advertise a report collector it does not own;
+browser violation evidence is collected in the scoped fixture. The reserved
+Auth.js API, framework assets and isolated richtext frame retain their own
+boundaries. The zero source ratchet does not prove all real-service or
+authenticated browser interactions.
 
 ### Next admin shell preparation
 
@@ -117,7 +133,7 @@ bootstrap and NProgress runtime have been removed. The focused production-host
 browser suite checks persisted/system theme and slow-route loading with a
 fixture public login-options endpoint; this is not an enforced CSP or
 authenticated dashboard acceptance run. The next-themes framework bootstrap
-still requires an explicit document nonce. The former Sonner runtime stylesheet
+now receives the root document nonce; client navigation retains that nonce. The former Sonner runtime stylesheet
 and dynamic toast positioning are removed: the host owns one ephemeral
 notification store and a static-class flow layout with localized dismissal,
 live status/alert messages and paused timers for focus, hover and hidden
@@ -126,8 +142,13 @@ internal callers moved to the host contract, the dependency and old adapter
 are removed, and the gate forbids reintroducing them. The production-shell
 fixture exercises public reset request success/failure and notification
 dismissal/expiry, asserts no inline styles in the notification subtree and
-no added runtime styles. Scoped verification pending; authenticated
-interaction and enforced document CSP/deployment remain open.
+no added runtime styles. [CI 53212127508](https://github.com/RusTokRs/RusTok/actions/runs/53212127508)
+passed 5/5 state and 4/4 production browser cases before PR #4967 merged.
+The next focused fixture runs the actual enforced target on public auth
+documents, including nonce rotation, real browser refusal, redirects and
+isolated frame; a separate production HTTP run checks default report-only
+delivery. Authenticated dashboard interactions and default enforcement
+remain open; a passing fixture is not deployed evidence.
 
 ### Classic admin boundary
 
@@ -137,7 +158,16 @@ The bundled classic admin bootstrap no longer writes `document.documentElement.s
 
 Browser smoke runs use the current default enforced policy directly; there is no executable `RUSTOK_CSP_STRICT_STYLE_ATTRIBUTES` switch in the current hosts.
 
-The main server and standalone admin enforce `style-src-attr 'none'` by default, preserve per-response nonces for trusted script/style elements, keep production connections on HTTPS/WSS, and retain the dedicated isolated richtext-frame exception. The Next storefront now enforces its request-local policy in production (or when `RUSTOK_STRICT_CSP=1`); Next admin has not yet been confirmed against this new host boundary. Browser smoke must exercise each surface's production-equivalent policy rather than a simulated opt-in policy.
+The main server and standalone admin enforce `style-src-attr 'none'` by
+default, preserve per-response nonces for trusted script/style elements, keep
+production connections on HTTPS/WSS, and retain the dedicated isolated richtext
+frame exception. Next Storefront enforces its request-local policy in production
+(or when `RUSTOK_STRICT_CSP=1`). Next Admin's default production report-only
+delivery is a bounded rollout stage; its explicit strict fixture uses the
+identical enforcing header, not a style-permissive simulation. Before making
+strict enforcement the default, run the authenticated dashboard journeys under
+that policy and resolve all unexplained violations. Real deployment smoke
+must then use each host's actual production default.
 
 The report-only policy remains independently bounded and continues to surface unexplained `style-src` or `style-src-attr` dependencies without weakening enforced policy. Cross-stack browser evidence remains required across embedded admin, standalone admin, Next admin and storefront journeys; local source gates and the production HTTP nonce test do not satisfy this requirement.
 
@@ -168,7 +198,7 @@ Rollback for a smoke environment should use the last known reviewed release/poli
 - the classic admin theme bootstrap uses classes and stylesheet-owned color-scheme declarations;
 - Next textarea resize modes map a closed union to finite classes;
 - Next overview skeleton heights are deterministic classes;
-- the Sonner adapter exposes no `style` prop and uses static token classes;
+- Next Admin notification viewport replaces Sonner with static layout, accessible announcements and a bounded host store;
 - shared Next progress uses SVG width geometry;
 - the data-table skeleton removed its unused free-form width API;
 - Next infobar and sidebar fixed widths, transition state and skeleton widths use classes and data attributes;
@@ -192,7 +222,11 @@ Rollback for a smoke environment should use the last known reviewed release/poli
 
 ## Cross-Stack CSP Acceptance Criteria
 
-The enforced policy is already active on the Rust-hosted surfaces, and request-local strict CSP is active on the Next storefront in production (or with `RUSTOK_STRICT_CSP=1`). Remaining acceptance work is evidence and boundary completion, not promotion from a report-only style-attribute mode:
+The enforced policy is already active on the Rust-hosted surfaces and
+Next storefront production. Next Admin emits the strict policy report-only
+by default and exercises its opt-in enforced target in production-like
+verification. Complete the authenticated boundary evidence and activate
+default admin enforcement before calling HARD-101 complete:
 
 - browser smoke for embedded admin, standalone admin, Next admin and storefront produces no unexplained `style-src`, `style-src-elem` or `style-src-attr` violations and no visual or interaction regression;
 - the Rust style-attribute register remains empty and its source gate remains at zero;

@@ -6,7 +6,7 @@ import {
   createCspNonce,
   isValidCspNonce,
   shouldBypassCspForNonDocumentResource,
-} from "./csp.ts";
+} from "../../../../../packages/rustok-next-security/src/csp.ts";
 
 test("issues unique CSP nonces with 128 bits of random entropy", () => {
   const first = createCspNonce();

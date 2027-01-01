@@ -189,3 +189,5 @@ Explicit host locale matching delegates to the pinned next-fluent Unicode
 locale utility after raw and canonical length checks. Invalid tags do not
 become supported locales by chopping their first subtag. Storefront middleware
 negotiation remains owned by the pinned next-fluent package.
+
+The request-local CSP primitives shared with Next Admin live in `@rustok/next-security`; the storefront keeps its same-origin connection policy and enforced production behavior.

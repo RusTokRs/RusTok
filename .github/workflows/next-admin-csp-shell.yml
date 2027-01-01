@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/next-admin-csp-shell.yml'
       - 'apps/next-admin/src/app/layout.tsx'
+      - 'apps/next-admin/src/proxy.ts'
+      - 'apps/next-admin/src/shared/security/**'
+      - 'packages/rustok-next-security/**'
       - 'apps/next-admin/src/app/loading.tsx'
       - 'apps/next-admin/src/shared/lib/themes/**'
       - 'apps/next-admin/src/shared/ui/toast/**'
@@ -51,11 +54,15 @@ jobs:
         run: node ../../scripts/verify/verify-csp-next-style-boundary.mjs
       - name: Verify notification state and promise outcomes
         run: node --experimental-strip-types --test src/shared/ui/toast/store.test.mjs
+      - name: Verify document CSP mode, nonce and boundaries
+        run: node --experimental-strip-types --test src/shared/security/admin-csp.test.mjs
       - name: Typecheck Next Admin
         run: npm run typecheck
       - name: Lint affected shell
-        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts src/shared/ui/toast/store.ts src/shared/ui/toast/toaster.tsx
+        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts src/shared/ui/toast/store.ts src/shared/ui/toast/toaster.tsx src/shared/security/admin-csp.ts src/proxy.ts
       - name: Install Chromium
         run: npx --no-install playwright install --with-deps chromium
       - name: Build production host and verify focused browser shell cases
         run: npx --no-install playwright test --config=playwright.csp-shell.config.ts
+      - name: Verify default production report-only response
+        run: node --test src/shared/security/admin-csp-runtime.test.mjs

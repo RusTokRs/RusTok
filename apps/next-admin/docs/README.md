@@ -44,7 +44,13 @@ Local documentation for `apps/next-admin`.
   browser theme-color meta follows the class after hydration. The App Router
   owns pending route content through a native, localized progress control.
   No root NProgress runtime or custom inline meta bootstrap is shipped.
-  Full document nonce integration and authenticated strict CSP evidence remain open;
+  the Next proxy now issues one request-local nonce, strips caller policy
+  headers, and forwards the strict target policy to the renderer. Theme
+  initialization uses the actual document nonce across RSC navigation.
+  Production uses report-only delivery pending authenticated interaction
+  acceptance; `RUSTOK_STRICT_CSP=1` enforces the identical production target.
+  The isolated richtext frame and reserved Auth.js API retain their owner
+  boundaries. Default enforcement and deployed evidence remain open;
 
 - the host notification store (`@/shared/ui/toast/store`) owns transient
   success, error, warning and upload promise notifications for all mounted
