@@ -24,10 +24,10 @@ The Blog, Forum and Shop marker plans parse the published fragment using parse5 
 Rather than isolating the public storefront within a sandboxed `<iframe>`, `@rustok/pages-frontend` performs direct SSR HTML and CSS injection:
 
 1. **Server Component (`PageBuilderContent`):**
-   - Automatically scopes the stylesheet via `scopeLandingCss` using modern CSS `@scope (.fly-page-container)` and remaps root selectors (`body`, `html`) to `:scope`.
+   - Sends only the stylesheet descriptor (source, requested locale, effective artifact locale and exact artifact hash) to its client frame. A same-origin CSS-only owner read scopes the stylesheet via `scopeLandingCss` using `@scope` over the frame identity (artifact, locale and public path), remapping root selectors (`body`, `html`) to `:scope`.
    - Applies `isolation: isolate; contain: style layout` via the package-owned static `landing-host.css` imported by the host (not a style attribute or per-page style element) to the container: its own stacking context, and `position: fixed`/`absolute` content of the landing is laid out against the container instead of the viewport. Keeping landing *styles* off the host shell, navbar and footer is the job of the `@scope` wrapper above, not of `contain`.
    - `@scope` requires Chrome/Edge 118+, Safari 17.4+ or Firefox 128+; older browsers ignore the block and render the landing unstyled (the host is unaffected).
-   - Injects a scoped, nonce-bearing `<style>` only for nonempty authored CSS. Empty authored styles use the bundled host stylesheet without any runtime style element. Host capability guards and matching Forum heading fallback rules live in the same static layer, whose important declarations outrank unlayered authored CSS.
+   - Links a same-origin stylesheet only for nonempty authored CSS. Its URL uses the exact public document pathname with a reserved query, so relative and query-only CSS resource references keep their meaning. The host proxy admits a stylesheet request before locale negotiation and rewrites it to the internal CSS handler. No inline style element is emitted, including for empty CSS. Host capability guards and matching Forum heading fallback rules live in the same static layer, whose important declarations outrank unlayered authored CSS.
    - Injects the sanitized HTML into `<div className="fly-page-body" dangerouslySetInnerHTML={{ __html: html }} />`.
    - Mounts the client island `<FlyActionBridge />`.
 
@@ -49,7 +49,7 @@ The locale root reads `storefrontHomePage(locale)` only when Pages is effective.
 Metadata and rendering share one request-local owner projection including the
 published landing. The landing replaces the built-in home content at the same
 root URL, with the normal storefront layout, module providers, scoped styles,
-CSP nonce and Fly bridge. The assigned title and description feed root metadata
+same-origin stylesheet and Fly bridge. The assigned title and description feed root metadata
 without changing root routing or robots. Unset, ineligible, partial or failed
 results leave the built-in home intact. No draft document or page-by-slug
 follow-up is read.
@@ -61,7 +61,7 @@ the storefront's verified Product categories. It is read via
 `storefrontCategoryLayout(locale)` only after Product admits the category and
 Pages, Commerce and Product are effective. The artifact appears below the normal category
 heading and above the live Product filters and results. The ordinary scoped
-renderer, request CSP nonce and Fly bridge remain in use. No draft, raw
+renderer, same-origin stylesheet and Fly bridge remain in use. No draft, raw
 category ID, buyer parameters, catalog metadata or result controls are used in
 selecting the artwork. Missing, failed and unpublished layouts are omitted.
 
@@ -102,7 +102,9 @@ the bridge does not call `addItem` or infer a locale, currency or product varian
 
 ## Caching
 
-The page route is rendered per request and keeps nothing in the Next.js data cache: `storefrontGraphql` sends every request with `cache: "no-store"`. `generateMetadata` and the page component share one read per request through React `cache`.
+The page route and its optional stylesheet are rendered per request and keep nothing in the Next.js data cache: `storefrontGraphql` sends every request with `cache: "no-store"`. `generateMetadata` and the page component share one read per request through React `cache`.
+
+Nonempty authored CSS incurs a second, narrow GraphQL read (only locale, hash and CSS, plus page status where needed). The CSS handler independently re-admits the current publication and requires the exact hash and effective artifact locale; changed, disabled, or withdrawn publications never serve earlier CSS. A publication race can leave the preceding document unstyled until reload, but never attach mismatching styles. The link has a document-path-specific scope so retained resources cannot style another landing. All resource responses are private/no-store and nosniff; there is no new cache or public history endpoint.
 
 The cache of the published landing lives in one place, on the server: `pageBySlug.landing` is read through the generation-aware Pages cache (60 s TTL, key rotated by every page event), the same cache the Rust storefront and the REST artifact endpoint use. A publish, an unpublish or a channel change is therefore visible on the next request, and there is no second cache to invalidate: the application has no revalidation endpoint and no revalidation secret.
 
@@ -122,8 +124,8 @@ Both storefronts render the published landing and nothing else, and both receive
 - **At-rules that define document-wide names are not confined.** `@keyframes`, `@font-face`, `@property` and similar keep their names global where a browser accepts them inside `@scope`.
 - **No channel scoping.** The page request carries the tenant and the locale; the Next storefront has no channel selection, so the server applies its default channel resolution to both the page and its landing.
 - **Landing markup is injected as received.** The package trusts the sanitized landing markup and adds no second sanitization pass before `dangerouslySetInnerHTML`.
-- **Strict Next CSP host wiring is implemented, but acceptance is incomplete.** The Next storefront proxy issues a request-local nonce and strict policy in production (or with `RUSTOK_STRICT_CSP=1`); the published-page route passes the validated nonce to `PageBuilderContent`, whose optional scoped authored `<style>` carries it and has no style attribute. The static host stylesheet is shared, not per-page. The production HTTP test (`npm run test:csp-runtime` after `npm run build`) verifies nonce/policy agreement and rotation on the home response, rejection of a client-supplied nonce, no-store headers and nonce-compliant custom 404. It does not exercise a published landing or blog JSON-LD against live services. Fatal `global-error` rendering, broader Chromium coverage, real services and deployed CSP remain unverified. Removing the last authored-style exception requires a revision-fenced same-origin resource that preserves CSS URL resolution relative to the actual public document (including aliases and clean shopper routes). The published policy permits document-relative resources, so a root CSS endpoint would silently change their resolution. A second storefront content cache is forbidden; any stylesheet retrieval must re-admit the exact published artifact through the existing owner and refuse superseded or withdrawn bindings.
-- **Every page view costs one GraphQL request.** The Next storefront keeps no cache of its own; the server answers the landing part of that request from the Pages cache. The page record (status, translation, channel list) is read from the database on every request.
+- **Strict Next CSP host wiring is implemented, but acceptance is incomplete.** The Next storefront proxy issues a request-local nonce and strict policy in production (or with `RUSTOK_STRICT_CSP=1`); the published-page route passes the validated nonce to `PageBuilderContent`, uses an independently admitted same-origin authored stylesheet, while JSON-LD retains the HTML document nonce. The static host stylesheet is shared, not per-page. There are zero reviewed runtime style elements. The production HTTP test (`npm run test:csp-runtime` after `npm run build`) verifies nonce/policy agreement and rotation on the home response, rejection of a client-supplied nonce, no-store headers and nonce-compliant custom 404. It does not exercise a published landing or blog JSON-LD against live services. Fatal `global-error` rendering, broader Chromium coverage, real services and deployed CSP remain unverified. The same-path query resource preserves browser URL resolution without a CSS rewriting grammar; real channel/alias deployment and live owner acceptance remain separate from the fixture tests.
+- **The HTML uses one GraphQL owner read; nonempty authored CSS requires one additional CSS-only owner read.** The Next storefront keeps no cache of its own; the server answers the landing part of that request from the Pages cache. The page record (status, translation, channel list) is read from the database on every request.
 - **Mounted acceptance remains open.** `npm --prefix apps/next-frontend run test:e2e:fly` exercises the shipped browser assets and real React bridge, Product buyer and Cart components with fake router/translation/GraphQL boundaries, not a deployed Next host, live Product/Pricing services, or full accessibility/CSP/navigation behavior. It requires Playwright's Chromium (`npm --prefix apps/next-frontend run test:e2e:install`) or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`. The Leptos Cart event consumer and the Leptos Product buyer's host-capability guard remain unwired.
 
 

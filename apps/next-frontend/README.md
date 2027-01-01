@@ -79,7 +79,7 @@ Use the actual distinct origins with default RU/EN routes, a fresh unmodified
 demo seed on one tenant and no content on the other. The harness starts neither
 server, installs nothing, does not intercept the API, and uses anonymous
 browser sessions. It follows real links and allocated Forum reply IDs, checks
-the active production landing stylesheet/nonce and localized article bodies,
+the active same-document-path stylesheet, production document nonce and localized article bodies,
 and requires explicit empty Blog/Forum views on the clean tenant.
 Retain the backend installation receipts separately: browser observations do
 not prove release signing or that the two origins refer to different installed

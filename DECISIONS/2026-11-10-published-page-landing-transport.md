@@ -298,8 +298,7 @@ One cutover, no compatibility layer:
 
 ## Consequences
 
-- Every Next page view is one GraphQL request. The landing part of it is answered from the
-  server cache; the page record is read from the database.
+- The Next HTML uses one GraphQL owner read. When authored CSS is nonempty, a same-document-path stylesheet request performs one narrow CSS-only read of the same public owner projection. The resource uses a reserved query on the public document pathname to preserve relative CSS URL semantics (including query-only references and aliases), and requires the exact current artifact hash and effective locale under the current admitted Channel policy. The stylesheet never reads a draft, raw historical artifact or second cache. Publication racing the resource read refuses the stale stylesheet; the old document can require reload instead of mixing revisions. The landing part is answered by the owner cache and the page record is read through the owner.
 - A page published without a reviewed landing has no storefront route on either storefront.
   The production publish command always binds a landing; only the non-builder service
   lifecycle (`publish_non_builder`) produces such a page.
