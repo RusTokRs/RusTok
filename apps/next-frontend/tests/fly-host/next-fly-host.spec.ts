@@ -75,9 +75,11 @@ test('production CSP keeps published Forum styles active across client navigatio
   const response = await page.goto('/ru/modules/forum', { waitUntil: 'load' });
   const documentNonce = assertStrictDocumentPolicy(response);
   const documentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
-  const layoutStyle = page.locator('[data-rustok-forum-layout-host] style[data-fly-landing-styles="true"]');
+  const layoutStyle = page.locator('[data-rustok-forum-layout-host] .fly-page-container:visible > style[data-fly-landing-styles="true"]');
+  const topicMarker = page.locator('[data-testid="topic-layout-marker"]:visible');
   const faq = page.getByRole('link', { name: faqTitle, exact: true });
   await expect(faq).toHaveAttribute('href', faqPath);
+  await expect(layoutStyle).toHaveCount(1);
   await expect.poll(() => layoutStyle.evaluate((element, expected) => {
     const style = element as HTMLStyleElement;
     return style.nonce === expected && Boolean(style.sheet);
@@ -86,9 +88,13 @@ test('production CSP keeps published Forum styles active across client navigatio
 
   await faq.click();
   await expect(page).toHaveURL(new RegExp(faqPath + '$'));
-  await expect(page.getByTestId('topic-layout-marker')).toHaveCSS('color', 'rgb(20, 30, 40)');
+  // Production RSC streaming can retain a hidden copy; assert the one
+  // actually rendered to the customer, never a positional first match.
+  await expect(topicMarker).toHaveCount(1);
+  await expect(topicMarker).toHaveCSS('color', 'rgb(20, 30, 40)');
   await expect(page.getByRole('heading', { name: faqTitle, level: 1 })).toBeVisible();
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
+  await expect(layoutStyle).toHaveCount(1);
   await expect.poll(() => layoutStyle.evaluate((element, expected) => {
     const style = element as HTMLStyleElement;
     return style.nonce === expected && Boolean(style.sheet);
@@ -99,7 +105,11 @@ test('production CSP keeps published Forum styles active across client navigatio
   const reloaded = await page.reload({ waitUntil: 'load' });
   const nextNonce = assertStrictDocumentPolicy(reloaded);
   expect(nextNonce === documentNonce).toBe(false);
-  await expect(page.getByTestId('topic-layout-marker')).toHaveCSS('color', 'rgb(20, 30, 40)');
+  // Production RSC streaming can retain a hidden copy; assert the one
+  // actually rendered to the customer, never a positional first match.
+  await expect(topicMarker).toHaveCount(1);
+  await expect(topicMarker).toHaveCSS('color', 'rgb(20, 30, 40)');
+  await expect(layoutStyle).toHaveCount(1);
   await expect.poll(() => layoutStyle.evaluate((element, expected) => {
     const style = element as HTMLStyleElement;
     return style.nonce === expected && Boolean(style.sheet);
@@ -110,14 +120,35 @@ test('production CSP keeps published Forum styles active across client navigatio
 test('production CSP refuses unnonced inline script, style element and style attribute', async ({ page }) => {
   test.skip(process.env.FLY_HOST_NEXT_MODE === 'dev', 'requires the enforced production policy');
   await observeCsp(page);
+  // Test a parser-inserted inline script, not script injection from a trusted
+  // JS execution context: strict-dynamic intentionally permits trusted scripts
+  // to load dependencies. Preserve the actual server's policy exactly and
+  // change only the test document's markup, not the application or its headers.
+  let originalPolicy: string | undefined;
+  await page.route('**/en/pages/smoke', async (route) => {
+    const upstream = await route.fetch();
+    expect(upstream.status()).toBe(200);
+    const headers = { ...upstream.headers() };
+    originalPolicy = headers['content-security-policy'];
+    const html = await upstream.text();
+    expect(html).toContain('</head>');
+    const script = '<script data-rustok-csp-probe="true">document.documentElement.setAttribute("data-csp-probe-executed", "true")</script>';
+    const body = html.replace('</head>', script + '</head>');
+    // The replacement body is decoded and has a different byte count.
+    delete headers['content-length'];
+    delete headers['content-encoding'];
+    await route.fulfill({ response: upstream, headers, body });
+  }, { times: 1 });
   const response = await page.goto('/en/pages/smoke', { waitUntil: 'load' });
   assertStrictDocumentPolicy(response);
+  expect(Boolean(originalPolicy) && response?.headers()['content-security-policy'] === originalPolicy).toBe(true);
+  await expect(page.locator('script[data-rustok-csp-probe="true"]')).toHaveCount(1);
+  await expect(page.locator('html')).not.toHaveAttribute('data-csp-probe-executed', 'true');
   await expect(page.getByTestId('real-panel')).toHaveCSS('color', 'rgb(1, 2, 3)');
-  expect(await enforcedCspViolations(page)).toEqual([]);
+  await expect.poll(() => enforcedCspViolations(page)).toEqual(['script-src-elem']);
 
-  // Insert harmless adversarial probes through browser DOM APIs. Playwright
-  // evaluates the insertion, but the browser itself must refuse execution and
-  // styling of the inserted elements under the actual response policy.
+  // Insert the two harmless style probes through DOM APIs. The actual
+  // response policy must reject both without breaking the published CSS.
   await page.evaluate(() => {
     const probe = document.createElement('div');
     probe.id = 'csp-refusal-probe';
@@ -128,10 +159,6 @@ test('production CSP refuses unnonced inline script, style element and style att
     const style = document.createElement('style');
     style.textContent = '#csp-refusal-probe { background-color: rgb(222, 111, 123); }';
     document.head.append(style);
-
-    const script = document.createElement('script');
-    script.textContent = "document.getElementById('csp-refusal-probe').setAttribute('data-executed', 'true')";
-    document.body.append(script);
   });
 
   await expect.poll(() => enforcedCspViolations(page)).toEqual(expect.arrayContaining([
@@ -139,7 +166,7 @@ test('production CSP refuses unnonced inline script, style element and style att
   ]));
   const probe = page.locator('#csp-refusal-probe');
   await expect(probe).toBeVisible();
-  await expect(probe).not.toHaveAttribute('data-executed', 'true');
+  await expect(page.locator('html')).not.toHaveAttribute('data-csp-probe-executed', 'true');
   await expect(probe).not.toHaveCSS('color', 'rgb(111, 222, 123)');
   await expect(probe).not.toHaveCSS('background-color', 'rgb(222, 111, 123)');
 });
