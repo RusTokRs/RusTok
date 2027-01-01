@@ -577,7 +577,9 @@ generated source into a private CAS, create and read two immutable native
 composition build candidates, verify intake/lease replay and authorization,
 and prove the serving snapshot has not changed. This is the native candidate
 boundary, not dynamic module installation, a signed native release, or
-production deployment. No full server compilation or general suite is needed.
+production deployment. The dry-run lists two separate fully qualified Cargo
+commands with `--exact --ignored`; execution attempts both individually even
+if one fails. No full server compilation or general suite is needed.
 
 Use `cargo xtask module verify-scaffold --generated-native-server-publication-tests-only --postgres`
 for the next isolated native publication boundary. It creates a real generated
@@ -587,7 +589,8 @@ Ed25519 signature, and settles/reverifies the real owner receipt against
 disposable PostgreSQL. Wrong code, lease, toolchain, signer, layer, revoked
 authority, receipt conflicts and immutable-row mutations fail closed. This
 does not compile production Core, contact a registry, use KMS/Cosign, authorize
-installation, or change serving state.
+installation, or change serving state. Its preview and execution select only
+the exact named publication case.
 
 The publication profile also exercises the mandatory owner reservation and
 exact signing attempt, refusal before reservation, checks of the same

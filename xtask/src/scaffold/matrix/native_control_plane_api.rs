@@ -8,7 +8,6 @@ use std::{fs, path::Path};
 use toml::{Table, Value};
 
 const PUBLICATION_CASE: &str = "postgres_generated_native_server_publication_contract";
-const CASE_PREFIX: &str = "postgres_generated_native_control_plane_";
 const CASES: &[&str] = &[
     "postgres_generated_native_control_plane_governance_contract",
     "postgres_generated_native_control_plane_candidate_contract",
@@ -18,27 +17,61 @@ const GOVERNANCE: &str = include_str!("native_control_plane_governance.rs.in");
 const CANDIDATE: &str = include_str!("native_control_plane_candidate.rs.in");
 const PUBLICATION: &str = include_str!("native_control_plane_publication.rs.in");
 
-fn test_args(manifest: &str, publication: bool) -> Vec<&str> {
+fn selected_cases(publication: bool) -> &'static [&'static str] {
+    if publication {
+        &[PUBLICATION_CASE]
+    } else {
+        CASES
+    }
+}
+
+fn test_args<'a>(manifest: &'a str, case: &'a str) -> Vec<&'a str> {
     vec![
         "--locked",
         "--manifest-path",
         manifest,
         "--test",
         "native_control_plane",
-        if publication {
-            PUBLICATION_CASE
-        } else {
-            CASE_PREFIX
-        },
+        case,
         "--",
+        "--exact",
         "--ignored",
         "--show-output",
         "--test-threads=1",
     ]
 }
 
+fn run_selected_cases(publication: bool, mut run: impl FnMut(&str) -> Result<()>) -> Result<()> {
+    let mut failures = Vec::new();
+    for case in selected_cases(publication) {
+        if let Err(error) = run(case) {
+            failures.push(format!("{case}: {error:#}"));
+        }
+    }
+    ensure!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+fn assert_single_case_passed(case: &str, success: bool, log: &str) -> Result<()> {
+    ensure!(
+        success
+            && log
+                .lines()
+                .any(|line| line == format!("test {case} ... ok"))
+            && log
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
+        "Expected exactly one successful {case}:\n{log}"
+    );
+    Ok(())
+}
+
 pub(super) fn preview(offline: bool, postgres: bool, publication: bool) -> serde_json::Value {
     let manifest = "<disposable>/native-control-plane/Cargo.toml";
+    let positive: Vec<_> = selected_cases(publication)
+        .iter()
+        .map(|case| preview_cargo(offline, "test", &test_args(manifest, case)))
+        .collect();
     if publication {
         return serde_json::json!({
             "profile": "generated-native-server-publication-tests-only",
@@ -50,7 +83,7 @@ pub(super) fn preview(offline: bool, postgres: bool, publication: bool) -> serde
             "negative": ["signed wrong code/lease/toolchain, wrong signer, mismatched layer, missing independent file proof, stale lease, revoked authority, receipt conflict and mutation"],
             "boundary": "fixture signature over the exact OCI reference and local executable hash; not production Cosign/KMS, compiled Core, full release or serving activation",
             "graph": preview_cargo(offline, "tree", &port_api::external_graph(manifest)),
-            "positive": preview_cargo(offline, "test", &test_args(manifest, true)),
+            "positive": positive,
         });
     }
     serde_json::json!({
@@ -63,7 +96,7 @@ pub(super) fn preview(offline: bool, postgres: bool, publication: bool) -> serde
         "negative": ["wrong actor, mismatched attachment checksum, wrong version bundle, missing canonical publication evidence, unready candidate cannot publish or change serving composition", "unreviewed source, conflicting intake, unauthorized worker, competing lease"],
         "boundary": "native source/metadata and build-intake admission; no fake WASM/sidecar artifact, no signing, serving activation or external deployment",
         "graph": preview_cargo(offline, "tree", &port_api::external_graph(manifest)),
-        "positive": preview_cargo(offline, "test", &test_args(manifest, false)),
+        "positive": positive,
     })
 }
 
@@ -181,55 +214,80 @@ impl Matrix {
                 "rustok-accounting",
             ],
         )?;
-        let result = self
-            .cargo_process("test")
-            .args(test_args(manifest, publication))
-            .env(
-                "RUSTOK_SCAFFOLD_NATIVE_SOURCE",
-                fs::canonicalize(&self.source)?,
-            )
-            .env(
-                "RUSTOK_SCAFFOLD_NATIVE_BASE_MANIFEST",
-                harness.join("base-modules.toml"),
-            )
-            .output()?;
-        let log = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let cases = if publication {
-            &[PUBLICATION_CASE][..]
-        } else {
-            CASES
-        };
-        ensure!(
-            result.status.success()
-                && cases
-                    .iter()
-                    .all(|case| log.contains(&format!("test {case} ... ok")))
-                && log.contains(&format!(
-                    "test result: ok. {} passed; 0 failed",
-                    cases.len()
-                )),
-            "Expected actual native control-plane case:\n{log}"
-        );
-        for line in log
-            .lines()
-            .filter(|line| line.starts_with("NATIVE_CONTROL_EVIDENCE "))
-        {
-            println!("{line}");
-        }
-        for case in cases {
+        // Execute each reviewed case individually: a newly added test with a
+        // similar name must not silently expand this profile. Keep collecting
+        // independent evidence even if a preceding case fails.
+        let source = fs::canonicalize(&self.source)?;
+        let base_manifest = harness.join("base-modules.toml");
+        run_selected_cases(publication, |case| {
+            let result = self
+                .cargo_process("test")
+                .args(test_args(manifest, case))
+                .env("RUSTOK_SCAFFOLD_NATIVE_SOURCE", &source)
+                .env("RUSTOK_SCAFFOLD_NATIVE_BASE_MANIFEST", &base_manifest)
+                .output()
+                .context("Cannot execute selected native control-plane case")?;
+            let log = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr),
+            );
+            assert_single_case_passed(case, result.status.success(), &log)?;
+            for line in log
+                .lines()
+                .filter(|line| line.starts_with("NATIVE_CONTROL_EVIDENCE "))
+            {
+                println!("{line}");
+            }
             println!("Generated API contract {case}: 1 passed, 0 failed.");
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_control_plane_runs_both_exact_cases_despite_first_failure() {
+        let mut attempted = Vec::new();
+        let error = run_selected_cases(false, |case| {
+            attempted.push(case.to_owned());
+            ensure!(case != CASES[0], "intentional governance failure");
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(attempted, CASES);
+        assert!(error.to_string().contains("intentional governance failure"));
+        let mut attempted = Vec::new();
+        run_selected_cases(true, |case| {
+            attempted.push(case.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(attempted, [PUBLICATION_CASE]);
+    }
+
+    #[test]
+    fn native_control_plane_rejects_zero_extra_or_wrong_test_results() {
+        let case = CASES[0];
+        let log = format!(
+            "running 1 test\ntest {case} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 2 filtered out; finished in 0.01s\n"
+        );
+        assert_single_case_passed(case, true, &log).unwrap();
+        assert!(assert_single_case_passed(case, false, &log).is_err());
+        assert!(assert_single_case_passed(CASES[1], true, &log).is_err());
+        assert!(
+            assert_single_case_passed(case, true, &log.replace("1 passed", "0 passed")).is_err()
+        );
+        assert!(
+            assert_single_case_passed(case, true, &log.replace("1 passed", "2 passed")).is_err()
+        );
+        assert!(
+            assert_single_case_passed(case, true, &log.replace("0 ignored", "1 ignored")).is_err()
+        );
+    }
+
     #[test]
     fn native_control_plane_preview_requires_real_owner_and_postgres() {
         let workspace: Value = toml::from_str(include_str!("../../../../Cargo.toml")).unwrap();
@@ -242,14 +300,37 @@ mod tests {
         );
         assert!(manifest["dependencies"].get("rustok-server").is_none());
         let plan = preview(false, true, false);
-        assert!(plan["positive"].to_string().contains(CASE_PREFIX));
+        assert_eq!(plan["positive"].as_array().unwrap().len(), CASES.len());
         assert!(plan["boundary"].as_str().unwrap().contains("no fake"));
         syn::parse_file(SOURCE).unwrap();
         syn::parse_file(GOVERNANCE).unwrap();
         syn::parse_file(CANDIDATE).unwrap();
         syn::parse_file(PUBLICATION).unwrap();
         let signed = preview(false, true, true);
-        assert!(signed["positive"].to_string().contains(PUBLICATION_CASE));
-        assert!(!signed["positive"].to_string().contains(CASE_PREFIX));
+        assert_eq!(signed["positive"].as_array().unwrap().len(), 1);
+        for (profile, publication) in [(plan, false), (signed, true)] {
+            for (command, case) in profile["positive"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(selected_cases(publication))
+            {
+                let exact = [
+                    "--test",
+                    "native_control_plane",
+                    case,
+                    "--",
+                    "--exact",
+                    "--ignored",
+                    "--show-output",
+                    "--test-threads=1",
+                ];
+                assert_eq!(command.as_array().unwrap().len(), 5 + exact.len());
+                assert_eq!(
+                    &command.as_array().unwrap()[5..],
+                    exact.map(serde_json::Value::from).as_slice()
+                );
+            }
+        }
     }
 }

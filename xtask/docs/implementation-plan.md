@@ -1356,8 +1356,11 @@ survive. An empty rollback/reapply succeeded on PostgreSQL 18.7. The actual
 enqueue path also exposed an INT4/INT8 mismatch in attempt-number aggregates;
 cast the aggregate to BIGINT before applying the checked i32 successor.
 The claim query must project JSONB metadata and warnings as TEXT for the
-shared row decoder. Use two named tests, so a registry failure cannot hide
-native candidate evidence.
+shared row decoder. Select each of the two reviewed cases by its full name
+and `--exact`, rather than a prefix that can collect additional tests. The
+preview and execution use the same commands; a failed governance case does
+not prevent the independent candidate case from reporting its own verdict.
+The publication profile likewise executes only its exact reviewed case.
 
 Exercise the separate native path with real generated source archived into
 the private, integrity-checked source CAS and a selected composition manifest.
