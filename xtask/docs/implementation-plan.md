@@ -1200,6 +1200,25 @@ or builds. A dedicated path-scoped PR workflow runs this profile with the same
 pinned Iggy and PostgreSQL images as existing RusToK evidence workflows,
 without changing kernel or sandbox privileges. Existing workflows remain
 unchanged.
+**Broker compile-mode regression verification, 2027-01-01.** PR
+[#4960](https://github.com/RusTokRs/RusTok/pull/4960): the previous CLI
+incorrectly required `--postgres` for compile-only and advertised three
+runtime service prerequisites. The corrected `--compile-only` command
+exited 0 without fixture credentials, PostgreSQL or Iggy, after compiling
+only `broker_transport` with `--no-run`; the selected graph excluded the
+default host and unrelated owners. Initial implementation head
+`dadddb98cc008673e74370c208d42def985791dd`, snapshot
+`20a46b5dfe517d28d87ed45016e662a55d67e34a3bd4afc4ccd78db392d3ac81`.
+After synchronizing the changed Channel/locale main `b3432ce8`, the same
+isolated compile-only command passed again on
+`e66d6736ece30660e7f28b07c1a8c7793d200b9e`, snapshot
+`31b017bccab713493056ff0d1afb1854df19d087c036de1599f5013539c2014a`.
+Six exact broker/native xtask unit tests and sixteen CLI preview,
+refusal and no-services preflight controls passed after the sync. The
+preflight control uses an empty executable search path and a deliberately
+blocked build target. The actual compile-only result remains compilation
+only; no new live Iggy/PostgreSQL runtime evidence or general test suite.
+
 **Restricted local runner, 2026-12-26.** The pinned Iggy 0.10.0 release
 binary was extracted and digest-verified from the existing CI image.
 Its local startup returned exit 101 because io_uring is prohibited
