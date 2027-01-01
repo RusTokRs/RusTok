@@ -105,6 +105,21 @@ async fn assert_contract(db: DatabaseConnection) {
         .create(foreign, &security, title("Magnolia other tenant"))
         .await
         .unwrap();
+    let english = owner
+        .create(
+            tenant,
+            &security,
+            SaveProductTitle {
+                locale: "en".into(),
+                title: "Magnolia English".into(),
+            },
+        )
+        .await
+        .unwrap();
+    owner
+        .set_publication(tenant, &security, english.id, english.revision, true, "en")
+        .await
+        .unwrap();
     let a = owner
         .set_publication(tenant, &security, a.id, a.revision, true, "fr")
         .await
@@ -141,12 +156,12 @@ async fn assert_contract(db: DatabaseConnection) {
     empty(success(public.execute(ranked(25, 1)).await, RECORDS));
     let before = SysEvents::find().count(&db).await.unwrap();
     assert_eq!(
-        before, 8,
-        "four publications, each with Index and Search effects"
+        before, 10,
+        "five publications, each with Index and Search effects"
     );
     let mut seen = HashSet::new();
     replay(&db, &handlers, &mut seen).await;
-    assert_eq!(seen.len(), 8);
+    assert_eq!(seen.len(), 10);
     let expected: BTreeMap<Uuid, String> = BTreeMap::from([
         (a.id, "Magnolia Alpha".into()),
         (b.id, "Magnolia Beta".into()),
@@ -239,6 +254,118 @@ async fn assert_contract(db: DatabaseConnection) {
         )
         .await,
     );
+
+    // The host negotiated en; the raw wire preference fr is now disabled.
+    // Both real projection engines must select the exact English copy rather
+    // than reveal a French row, or merely return an empty list.
+    let english_only = site_admission_for(tenant, channel, &["en"]);
+    let english_expected = BTreeMap::from([(english.id, "Magnolia English".into())]);
+    let browse_vars = json!({"first":25,"locale":"fr"});
+    let search_vars = json!({"first":25,"search":"Magnolia","page":1,"locale":"fr"});
+    for (vars, route) in [
+        (browse_vars.clone(), json!({"Browse":{"after":null}})),
+        (
+            search_vars.clone(),
+            json!({"Search":{"term":"Magnolia","page":1}}),
+        ),
+    ] {
+        let selected = success::<WirePage>(
+            public
+                .execute(list_request_with_admission(
+                    tenant,
+                    Some(channel),
+                    vars.clone(),
+                    Some(english_only.clone()),
+                ))
+                .await,
+            RECORDS,
+        );
+        assert_eq!(
+            title_map(selected),
+            english_expected,
+            "generated selected native Channel locale admission"
+        );
+        let selected = http_with_admission(
+            host.clone(),
+            tenant,
+            Some(channel),
+            route.clone(),
+            StatusCode::OK,
+            Some(english_only.clone()),
+        )
+        .await;
+        let WireView::List(page) = selected.check().json().unwrap() else {
+            panic!("expected mounted collection page");
+        };
+        assert_eq!(
+            title_map(page),
+            english_expected,
+            "generated selected mounted Channel locale admission"
+        );
+        // Actual Channel identity and module policy remain valid; only the
+        // trusted locale projection is missing, unbound, or foreign.
+        for denied in [
+            None,
+            Some(rustok_api::SiteLocaleAdmission::new(
+                ["en", "fr"],
+                "en".into(),
+            )),
+            Some(site_admission(foreign, foreign_channel)),
+        ] {
+            empty(success(
+                public
+                    .execute(list_request_with_admission(
+                        tenant,
+                        Some(channel),
+                        vars.clone(),
+                        denied.clone(),
+                    ))
+                    .await,
+                RECORDS,
+            ));
+            let result = http_with_admission(
+                host.clone(),
+                tenant,
+                Some(channel),
+                route.clone(),
+                StatusCode::OK,
+                denied,
+            )
+            .await;
+            let WireView::List(page) = result.check().json().unwrap() else {
+                panic!("expected denied mounted collection page");
+            };
+            empty(page);
+        }
+    }
+    let cross_locale = public
+        .execute(list_request_with_admission(
+            tenant,
+            Some(channel),
+            json!({"first":25,"after":cursor,"locale":"fr"}),
+            Some(english_only.clone()),
+        ))
+        .await;
+    assert_eq!(cross_locale.errors.len(), 1);
+    assert_eq!(
+        cross_locale.errors[0].message,
+        "Invalid continuation cursor"
+    );
+    let cross_locale = http_with_admission(
+        host.clone(),
+        tenant,
+        Some(channel),
+        json!({"Browse":{"after":cursor}}),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Some(english_only),
+    )
+    .await;
+    cross_locale
+        .header(
+            axum::http::HeaderName::from_static("serverfnerror"),
+            ENDPOINT,
+        )
+        .unwrap();
 
     for id in [draft.id, other.id] {
         null_detail(public.execute(detail_request(tenant, channel, id)).await);
