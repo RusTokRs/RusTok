@@ -9,7 +9,7 @@ use axum::{
 use leptos::prelude::provide_context;
 use rustok_api::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
-    PortError, ResolvedRequestLocale, Resource, SharedStaticModuleSettingsReader,
+    PortError, ResolvedRequestLocale, Resource, SharedStaticModuleSettingsReader, SiteLocaleAdmission,
     StaticModuleSettingsReader, StaticModuleSettingsSnapshot, TenantContext, TenantContextExtension,
 };
 use rustok_channel_ports::ActiveChannelSelectionPort;
@@ -114,12 +114,25 @@ async fn public_response(
     channel: Option<ChannelContext>,
     route: serde_json::Value,
 ) -> axum::response::Response {
+    let admission = channel.as_ref().map(|channel| public_policy::site_admission(channel.tenant_id, channel.id, &channel.slug, &["en", "fr"], "en"));
+    public_response_with_admission(host, tenant, channel, route, "fr", "en", admission).await
+}
+
+async fn public_response_with_admission(
+    host: HostRuntimeContext,
+    tenant: Option<&TenantContext>,
+    channel: Option<ChannelContext>,
+    route: serde_json::Value,
+    locale: &str,
+    effective: &str,
+    admission: Option<SiteLocaleAdmission>,
+) -> axum::response::Response {
     // Explicit JSON retains Browse with an absent cursor; default PostUrl lost
     // that empty enum variant. Exercise the real generated Leptos codec.
     let mut request = Request::post(ENDPOINT)
         .header("content-type", "application/json")
         .header("accept", "application/json")
-        .body(Body::from(json!({"route":route,"locale":"fr"}).to_string()))
+        .body(Body::from(json!({"route":route,"locale":locale}).to_string()))
         .unwrap();
     if let Some(tenant) = tenant {
         request.extensions_mut().insert(TenantContextExtension(tenant.clone()));
@@ -127,9 +140,10 @@ async fn public_response(
     if let Some(channel) = channel {
         request.extensions_mut().insert(ChannelContextExtension(channel));
     }
+    if let Some(admission) = admission { request.extensions_mut().insert(admission); }
     request.extensions_mut().insert(ResolvedRequestLocale {
-        requested_locale: Some("en".into()),
-        effective_locale: "en".into(),
+        requested_locale: Some(effective.into()),
+        effective_locale: effective.into(),
     });
     leptos_axum::handle_server_fns_with_context(
         move || provide_context(host.clone()),
@@ -183,15 +197,36 @@ async fn assert_public_mounted_detail(db: DatabaseConnection) {
     let id = record.id;
     let own_scope = || Some(channel(own.id, own_channel, "main"));
     assert_eq!(detail(allowed.clone(), &own, own_scope(), id).await, WireView::Record(None));
-    let published = owner.set_publication(own.id, &security, id, 1, true, "en").await.unwrap();
+    let edited = owner.save_title(own.id, &security, id, 1, Save__ENTITY__Title { locale: "fr".into(), title: "French mounted title".into() }).await.unwrap();
+    let published = owner.set_publication(own.id, &security, id, edited.revision, true, "en").await.unwrap();
     let before = SysEvents::find().count(&db).await.unwrap();
     assert!(before > 0, "publication must persist its refresh effect");
     let WireView::Record(Some(found)) = detail(allowed.clone(), &own, own_scope(), id).await else {
         panic!("published record missing from mounted storefront");
     };
-    // Request locale is fr; owner fallback is the actual persisted English title.
     assert_eq!(found.id, id);
-    assert_eq!(found.title, "Public mounted title", "generated mounted public title");
+    assert_eq!(found.title, "French mounted title", "generated mounted public title");
+    let english_only = public_policy::site_admission(own.id, own_channel, "main", &["en"], "en");
+    let actual: WireView = collect(ENDPOINT, StatusCode::OK,
+        public_response_with_admission(allowed.clone(), Some(&own), own_scope(), json!({"Detail":id}), "fr", "en", Some(english_only)).await, 64 * 1024)
+        .await.unwrap().check().json().unwrap();
+    assert_eq!(actual, WireView::Record(Some(WireRecord { id, title:"Public mounted title".into() })), "generated native mounted Channel locale admission");
+    let de_only = public_policy::site_admission(own.id, own_channel, "main", &["de"], "de");
+    let actual: WireView = collect(ENDPOINT, StatusCode::OK,
+        public_response_with_admission(allowed.clone(), Some(&own), own_scope(), json!({"Detail":id}), "fr", "de", Some(de_only)).await, 64 * 1024)
+        .await.unwrap().check().json().unwrap();
+    assert_eq!(actual, WireView::Record(None), "native public detail cannot use a disabled lexical fallback");
+    let default_en = public_policy::site_admission(own.id, own_channel, "main", &["de", "en"], "en");
+    let actual: WireView = collect(ENDPOINT, StatusCode::OK,
+        public_response_with_admission(allowed.clone(), Some(&own), own_scope(), json!({"Detail":id}), "de", "de", Some(default_en)).await, 64 * 1024)
+        .await.unwrap().check().json().unwrap();
+    assert_eq!(actual, WireView::Record(Some(WireRecord {id,title:"Public mounted title".into()})));
+    for policy in [None, Some(public_policy::site_admission(foreign.id, own_channel, "main", &["en","fr"], "en")), Some(public_policy::site_admission(own.id, own_channel, "main", &["fr"], "fr"))] {
+        let actual: WireView = collect(ENDPOINT, StatusCode::OK,
+            public_response_with_admission(allowed.clone(), Some(&own), own_scope(), json!({"Detail":id}), "fr", "en", policy).await, 64 * 1024)
+            .await.unwrap().check().json().unwrap();
+        assert_eq!(actual, WireView::Record(None));
+    }
     for scope in [None, Some(channel(own.id, Uuid::new_v4(), "main")),
         Some(channel(own.id, own_channel, "wrong"))] {
         assert_eq!(detail(allowed.clone(), &own, scope, id).await, WireView::Record(None));
@@ -217,6 +252,12 @@ async fn assert_public_mounted_detail(db: DatabaseConnection) {
     for route in [json!({"Browse":{"after":null}}), json!({"Search":{"term":"alpha & beta","page":1}})] {
         let actual: WireView = collect(ENDPOINT, StatusCode::OK,
             public_response(allowed.clone(), Some(&own), None, route).await, 64 * 1024)
+            .await.unwrap().check().json().unwrap();
+        assert_eq!(actual, WireView::List(WirePage{items:Vec::new(),has_more:false,next_cursor:None}));
+    }
+    for route in [json!({"Browse":{"after":null}}), json!({"Search":{"term":"alpha & beta","page":1}})] {
+        let actual: WireView = collect(ENDPOINT, StatusCode::OK,
+            public_response_with_admission(allowed.clone(), Some(&own), own_scope(), route, "fr", "en", None).await, 64 * 1024)
             .await.unwrap().check().json().unwrap();
         assert_eq!(actual, WireView::List(WirePage{items:Vec::new(),has_more:false,next_cursor:None}));
     }

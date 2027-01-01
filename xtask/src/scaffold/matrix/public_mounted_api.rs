@@ -20,6 +20,9 @@ const POLICY_ARGS: &[&str] = &[
 const STOREFRONT: &str = "rustok-scaffold-matrix-public-mounted-storefront";
 const CASE: &str = "tests::native::generated_public_mounted_detail_contract";
 const POSTGRES_CASE: &str = "tests::native::postgres_generated_public_mounted_detail_contract";
+const LOCALE_ASSERTION: &str = "generated native public GraphQL Channel locale admission";
+const CACHE_ASSERTION: &str =
+    "generated native public Channel cache must reject owner-local fallback";
 const FIXTURE: &[&str] = &[
     "scaffold_matrix_public_mounted",
     "--with-db",
@@ -29,6 +32,7 @@ const FIXTURE: &[&str] = &[
     "Posts",
     "--ui",
     "storefront",
+    "--with-public-cache",
 ];
 
 pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
@@ -37,7 +41,7 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
     serde_json::json!({
         "profile": "generated-public-mounted-api-tests-only",
         "fixture": FIXTURE,
-        "providers": ["real owner migrations and publication commands", "registered Leptos storefront handler", "fixture-local active Channel selection, effective module policy and static settings", "transactional Outbox"],
+        "providers": ["real owner migrations and publication commands", "registered Leptos storefront handler", "fixture-local active Channel selection, Channel-bound language policy, effective module policy and static settings", "optional exact-copy cache and transactional Outbox"],
         "database": if postgres { "disposable in-memory SQLite and one supervised PostgreSQL database" } else { "disposable in-memory SQLite" },
         "external_services": if postgres { vec![format!("explicit disposable PostgreSQL with CREATE DATABASE via {GENERATED_POSTGRES_URL}")] } else { Vec::new() },
         "dependency_graph": cargo("tree", mounted_api::tree_args(STOREFRONT)),
@@ -45,7 +49,11 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
         "positive": positive,
         "shared_policy_regression": cargo("test", POLICY_ARGS.to_vec()),
         "postgres_positive": if postgres { vec![cargo("test", mounted_api::postgres_args(STOREFRONT, POSTGRES_CASE))] } else { Vec::new() },
-        "negative": { "mutation": "replace disposable native storefront title mapping", "command": positive, "expected_failure": "generated mounted public title" }
+        "negative": { "mutation": "replace disposable native storefront title mapping", "command": positive, "expected_failure": "generated mounted public title" },
+        "channel_locale_negative": [
+            {"mutation":"bypass disposable Channel locale selector with raw preference","command":cargo("test", POLICY_ARGS.to_vec()),"expected_failure":LOCALE_ASSERTION},
+            {"mutation":"accept a cached owner-local fallback as an exact Channel copy","command":cargo("test", POLICY_ARGS.to_vec()),"expected_failure":CACHE_ASSERTION}
+        ]
     })
 }
 
@@ -140,6 +148,55 @@ impl Matrix {
         println!(
             "Disposable native storefront response regression rejected at the generated mounted public title assertion."
         );
+        self.native_channel_locale_negative(
+            "src/services/record/public_list.rs",
+            "selected.locale = SiteLocaleAdmission::resolve(\n        Some(admission),\n        locale,\n        Some(&request.locale),\n        admission.default_locale(),\n    );",
+            "selected.locale = locale.unwrap_or(admission.default_locale()).to_owned();",
+            LOCALE_ASSERTION,
+        )?;
+        self.native_channel_locale_negative(
+            "src/integrations/cache.rs",
+            "&& (!exact || view.effective_locale == scope.requested_locale)",
+            "&& (!exact || view.requested_locale == scope.requested_locale)",
+            CACHE_ASSERTION,
+        )?;
+        Ok(())
+    }
+
+    fn native_channel_locale_negative(
+        &self,
+        relative: &str,
+        marker: &str,
+        replacement: &str,
+        assertion: &str,
+    ) -> Result<()> {
+        let path = self
+            .source
+            .join("crates/modules")
+            .join(OWNER)
+            .join(relative);
+        let original = fs::read_to_string(&path)?;
+        ensure!(
+            original.matches(marker).count() == 1,
+            "Expected one exact native Channel guard in {relative}"
+        );
+        fs::write(&path, original.replace(marker, replacement))?;
+        let result = self.cargo_process("test").args(POLICY_ARGS).output();
+        fs::write(path, original)?;
+        let result = result?;
+        let log = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        ensure!(
+            !result.status.success()
+                && log.contains(&format!("test {POLICY_CASE} ... FAILED"))
+                && log.contains("test result: FAILED. 0 passed; 1 failed")
+                && log.contains(assertion),
+            "Expected exact native Channel assertion {assertion}:\n{log}"
+        );
+        println!("Disposable native Channel regression rejected at {assertion}.");
         Ok(())
     }
 }
@@ -173,6 +230,26 @@ mod tests {
                 "--exact"
             ])
         );
+        assert!(
+            default["fixture"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|arg| arg == "--with-public-cache")
+        );
+        assert_eq!(
+            default["channel_locale_negative"].as_array().unwrap().len(),
+            2
+        );
+        for (negative, expected) in default["channel_locale_negative"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip([LOCALE_ASSERTION, CACHE_ASSERTION])
+        {
+            assert_eq!(negative["command"], default["shared_policy_regression"]);
+            assert_eq!(negative["expected_failure"], expected);
+        }
         let configured = preview(false, true);
         assert_eq!(
             configured["postgres_positive"],

@@ -533,6 +533,26 @@ mod tests {
         assert!(source.contains("ProductService"));
         assert!(source.contains("public_policy.rs"));
         assert!(source.contains("application/json"));
+        assert!(source.contains("generated native mounted Channel locale admission"));
+        assert!(
+            content(&files, "storefront/src/transport/native_server_adapter.rs")
+                .contains("extract::<SiteLocaleAdmission>")
+        );
+        let native = super::super::persistence::render(
+            &request,
+            "product",
+            "ModuleExampleModule",
+            "m20270102_000001",
+        );
+        let reader = content(&native, "src/services/record/public_list.rs");
+        assert!(syn::parse_file(reader).is_ok());
+        assert!(reader.contains("policy.matches_request(request)"));
+        assert!(reader.contains("admission.exact_candidates(locale)"));
+        let cache = content(&native, "src/integrations/cache.rs");
+        assert!(syn::parse_file(cache).is_ok());
+        assert!(cache.contains("!exact || view.effective_locale == scope.requested_locale"));
+        assert!(syn::parse_file(content(&native, "src/services/record/repository/mod.rs")).is_ok());
+        assert!(syn::parse_file(content(&native, "src/services/record/queries.rs")).is_ok());
         assert!(
             content(&files, "storefront/src/transport/native_server_adapter.rs")
                 .contains("input = leptos::server_fn::codec::Json")

@@ -415,7 +415,7 @@ pub(super) fn documentation(
     };
     let graphql_doc = options.admin_resource.as_ref().map_or_else(String::new, |resource| {
         format!(
-            "\n\n## GraphQL\n\nThe server's module feature selects the `graphql` contribution. Its admin list, detail, draft, title edit and publication operations use `Resource::{resource}` with the required action. Tenant and actor come from authenticated request context. Edit revisions are decimal strings.\n\nThe public records operation uses the host-resolved tenant, channel and exact locale. It checks Channel availability and reads currently published rows through Index. The module's discovery setting must be enabled for the tenant. The operation accepts a bounded page size and an opaque continuation cursor. [Operation documents](./contracts/graphql/)"
+            "\n\n## GraphQL\n\nThe server's module feature selects the `graphql` contribution. Its admin list, detail, draft, title edit and publication operations use `Resource::{resource}` with the required action. Tenant and actor come from authenticated request context. Edit revisions are decimal strings.\n\nThe public records operation uses the host-resolved tenant, verified Channel language projection and exact admitted locale. It checks Channel availability, reads currently published rows through Index, and resolves detail only through the Channel policy's exact fallback chain. The module's discovery setting must be enabled for the tenant. The operation accepts a bounded page size and an opaque continuation cursor. [Operation documents](./contracts/graphql/)"
         )
     });
     let readme = format!(
@@ -460,7 +460,7 @@ Store tenant-owned records with localized titles and explicit edit revisions.
 {ui}
 
 Compose the service with the owner permission resource. A public transport derives tenant and authorization from platform context and checks the resolved channel. Storefront Search admission is configured by its host. Distribution composes the Index source, listener and query admission from the owner declaration. Index applies current publication, revision and the tenant discovery setting before pagination and counting.
-An embedding host can call `with_public_cache` with the selected public-record cache port. Each hit is gated by the current database publication and owner revision. Keys include requested and fallback locales.
+An embedding host can call `with_public_cache` with the selected public-record cache port. Each hit is gated by the current database publication and owner revision. Keys include requested and fallback locales. The Channel-scoped public reader uses only its admitted exact candidates and rejects fallback cache values that do not match the candidate locale; owner-local reads retain their separate fallback behavior.
 Use `with_settings_reader` with the platform static settings reader to apply the tenant's `admin_page_size` to lists without an explicit page size.
 Public record reads also use that reader. The snapshot must explicitly enable this optional module and set `public_discovery_enabled` to `true` before a published record can be read or returned from cache.
 

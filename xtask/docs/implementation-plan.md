@@ -588,6 +588,26 @@ title-response regression. It is detail-only, not FBA storefront,
 remote Index/Search or production host policy/middleware evidence. Record
 actual acceptance separately.
 
+**Generated native public Channel locale admission increment.** Apply the
+same accepted [Channel-owned language policy](../../DECISIONS/2027-01-01-channel-owned-language-policy.md)
+to the emitted native GraphQL and mounted JSON adapters. Both forward the
+host's neutral Channel-bound projection and untrusted display preference to
+the shared reader. The reader refuses missing, foreign, unbound or inconsistent
+projection before dispatch, selects only an admitted effective/preferred
+locale for browse and ranked search, and reads detail through the configured
+exact fallback candidate chain rather than the owner-local lexical fallback.
+The optional host cache can reuse a current exact locale copy but must reject
+an owner-local cached fallback under that candidate's key. This leaves the
+owner-local administration/read semantics unchanged. The existing selected
+native mounted profile now opts into cache and explicitly witnesses both
+missing/no-cache and cached exact-read paths. Reuse its two named real
+SQLite consumers (and opt-in PostgreSQL detail), retain the title negative
+control, and deliberately bypass locale selection and exact-cache validation
+in disposable copies. Update the existing native direct/search/discovery
+fixtures to supply the exact Channel projection; actual independent
+projection engines and production admission remain separate gates. Record
+execution evidence separately.
+
 **Generated FBA public mounted and independent remote increments.** The
 generated FBA storefront SSR detail case invokes the real Leptos server
 function and verifies exact localized response, publication/withdrawal,

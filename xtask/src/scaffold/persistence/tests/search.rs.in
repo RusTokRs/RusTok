@@ -138,7 +138,7 @@ impl SearchFixture {
         };
         let schema = schema_for(self.host.clone(), None);
         let request = |document: &str, variables, channel_id: Option<Uuid>| {
-            Request::new(document)
+            let request = Request::new(document)
                 .variables(Variables::from_json(variables))
                 .data(TenantContext {
                     id: tenant_id,
@@ -157,7 +157,11 @@ impl SearchFixture {
                     channel_resolution_source: None,
                     locale: "en".into(),
                     correlation_id: Uuid::new_v4().to_string(),
-                })
+                });
+            match channel_id {
+                Some(id) => request.data(super::public_policy::site_admission(tenant_id, id, "main", if locale == "en" { &["en"] } else { &["en", locale] }, "en")),
+                None => request,
+            }
         };
         let list = include_str!("../../contracts/graphql/storefront_records.graphql");
         let detail = include_str!("../../contracts/graphql/storefront_record.graphql");

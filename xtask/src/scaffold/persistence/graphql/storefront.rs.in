@@ -1,8 +1,8 @@
 use crate::StorefrontSearchTransport;
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::{
-    PortError, PortErrorKind, RequestContext, TenantContext,
-    graphql::{GraphQLError, PublicSearchGuard, resolve_graphql_locale},
+    PortError, PortErrorKind, RequestContext, SiteLocaleAdmission, TenantContext,
+    graphql::{GraphQLError, PublicSearchGuard},
 };
 use uuid::Uuid;
 
@@ -25,7 +25,7 @@ impl StorefrontQuery {
         page: Option<u32>,
         locale: Option<String>,
     ) -> Result<StorefrontPage> {
-        let request = trusted_request(ctx, locale.as_deref())?;
+        let request = trusted_request(ctx)?;
         if search
             .as_deref()
             .is_some_and(|term| !term.trim().is_empty())
@@ -37,7 +37,9 @@ impl StorefrontQuery {
             .public_records
             .list(
                 ctx.data::<TenantContext>()?,
-                &request,
+                request,
+                ctx.data_opt::<SiteLocaleAdmission>(),
+                locale.as_deref(),
                 first,
                 after,
                 search.as_deref(),
@@ -56,26 +58,26 @@ impl StorefrontQuery {
         id: Uuid,
         locale: Option<String>,
     ) -> Result<Option<StorefrontRecord>> {
-        let request = trusted_request(ctx, locale.as_deref())?;
+        let request = trusted_request(ctx)?;
         let runtime = ctx.data::<__MODULE_STEM__GraphqlData>()?;
         runtime
             .public_records
-            .get(ctx.data::<TenantContext>()?, &request, id)
+            .get(
+                ctx.data::<TenantContext>()?,
+                request,
+                ctx.data_opt::<SiteLocaleAdmission>(),
+                locale.as_deref(),
+                id,
+            )
             .await
             .map(|row| row.map(Into::into))
             .map_err(public_error)
     }
 }
 
-fn trusted_request(ctx: &Context<'_>, locale: Option<&str>) -> Result<RequestContext> {
-    let mut request = ctx
-        .data_opt::<RequestContext>()
-        .cloned()
-        .ok_or_else(|| FieldError::permission_denied("Trusted public request context required"))?;
-    request.locale = crate::domain::locale(&resolve_graphql_locale(ctx, locale))
-        .map_err(|error| FieldError::bad_user_input(&error.to_string()))?
-        .into_inner();
-    Ok(request)
+fn trusted_request<'a>(ctx: &'a Context<'_>) -> Result<&'a RequestContext> {
+    ctx.data_opt::<RequestContext>()
+        .ok_or_else(|| FieldError::permission_denied("Trusted public request context required"))
 }
 
 fn public_error(error: PortError) -> FieldError {
