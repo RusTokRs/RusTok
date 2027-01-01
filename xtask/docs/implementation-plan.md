@@ -588,6 +588,45 @@ title-response regression. It is detail-only, not FBA storefront,
 remote Index/Search or production host policy/middleware evidence. Record
 actual acceptance separately.
 
+**Generated native public Channel locale admission increment.** Apply the
+same accepted [Channel-owned language policy](../../DECISIONS/2027-01-01-channel-owned-language-policy.md)
+to the emitted native GraphQL and mounted JSON adapters. Both forward the
+host's neutral Channel-bound projection and untrusted display preference to
+the shared reader. The reader refuses missing, foreign, unbound or inconsistent
+projection before dispatch, selects only an admitted effective/preferred
+locale for browse and ranked search, and reads detail through the configured
+exact fallback candidate chain rather than the owner-local lexical fallback.
+The optional host cache can reuse a current exact locale copy but must reject
+an owner-local cached fallback under that candidate's key. This leaves the
+owner-local administration/read semantics unchanged. The existing selected
+native mounted profile now opts into cache and explicitly witnesses both
+missing/no-cache and cached exact-read paths. Reuse its two named real
+SQLite consumers (and opt-in PostgreSQL detail), retain the title negative
+control, and deliberately bypass locale selection and exact-cache validation
+in disposable copies. Update the existing native direct/search/discovery
+fixtures to supply the exact Channel projection; actual independent
+projection engines and production admission remain separate gates. Record
+execution evidence separately.
+
+**Executed native Channel locale evidence, 2027-01-02.** PR
+[#4964](https://github.com/RusTokRs/RusTok/pull/4964), base `6887e87d`.
+The selected `--generated-public-mounted-api-tests-only` SQLite run on
+`6f59a277eb5754de529db7ba999df7694b6f50d8` (source snapshot
+`520cb24e4cd4fd1df7a5e97979e9756043a4167fc43cb1f50523314a9dc18572`)
+passed both named real GraphQL and mounted HTTP cases (2/2), including the
+title-response negative control. The raw-locale bypass returned null; the
+typed response decoder failed before the expected assertion and the matrix
+exited nonzero. On fixture-only head
+`83dbc338c63ec534c7fd29b218470871beb0df89`, the exact GraphQL case was rerun
+against the preserved generated snapshot with only the corresponding wire
+assertion amendment: positive passed, both disposable bypasses failed at
+their named assertions, and the restored original positive passed again.
+Four selected xtask renderer/preview/golden tests and two CLI preview
+controls passed. This is split exact-case evidence, not a successful rerun
+of the complete selected matrix on the amended head. PostgreSQL, independent
+remote projection engines, production host admission and general workspace
+suites were not run.
+
 **Generated FBA public mounted and independent remote increments.** The
 generated FBA storefront SSR detail case invokes the real Leptos server
 function and verifies exact localized response, publication/withdrawal,

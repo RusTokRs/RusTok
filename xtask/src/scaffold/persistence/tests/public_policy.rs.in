@@ -1,5 +1,5 @@
 use rustok_api::{
-    PortContext, PortError, SharedStaticModuleSettingsReader,
+    ChannelPublicationScope, PortContext, PortError, SharedStaticModuleSettingsReader, SiteLocaleAdmission,
     module_policy::{
         ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
         ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
@@ -11,6 +11,12 @@ use rustok_channel_ports::{
     ChannelSelection,
 };
 use uuid::Uuid;
+
+pub(crate) fn site_admission(tenant_id: Uuid, channel_id: Uuid, slug: &str, enabled: &[&str], default: &str) -> SiteLocaleAdmission {
+    SiteLocaleAdmission::new(enabled.iter().copied(), default.into())
+        .with_channel_policy(ChannelPublicationScope { tenant_id, channel_id, slug: slug.into(), revision: 1 }, Default::default())
+        .unwrap()
+}
 
 pub(crate) struct FixtureChannel(pub Vec<(Uuid, Uuid)>);
 

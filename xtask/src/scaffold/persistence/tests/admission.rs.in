@@ -139,10 +139,11 @@ impl Read {
             default_locale: "en".into(),
             is_active: true,
         };
+        let admission = super::public_policy::site_admission(tenant.id, channel, "main", &["en"], "en");
         match self {
             Self::Detail => PublicRecordPage {
                 items: reader
-                    .get(&tenant, &scope, id)
+                    .get(&tenant, &scope, Some(&admission), None, id)
                     .await
                     .unwrap()
                     .into_iter()
@@ -153,6 +154,8 @@ impl Read {
                 .list(
                     &tenant,
                     &scope,
+                    Some(&admission),
+                    None,
                     1,
                     None,
                     matches!(self, Self::Search).then_some("Published"),

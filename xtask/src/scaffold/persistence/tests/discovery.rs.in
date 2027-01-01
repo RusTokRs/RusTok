@@ -197,10 +197,13 @@ impl StorefrontDetail {
     async fn detail(&self, channel_id: Option<Uuid>) -> serde_json::Value {
         let mut context = self.request.clone();
         context.channel_id = channel_id;
-        let request = async_graphql::Request::new(include_str!("../../contracts/graphql/storefront_record.graphql"))
+        let mut request = async_graphql::Request::new(include_str!("../../contracts/graphql/storefront_record.graphql"))
             .variables(async_graphql::Variables::from_json(json!({ "id": self.id, "locale": "en" })))
             .data(self.tenant.clone())
             .data(context);
+        if let Some(channel) = channel_id {
+            request = request.data(super::public_policy::site_admission(self.tenant.id, channel, "main", &["en"], "en"));
+        }
         let response = self.schema.execute(request).await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         response.data.into_json().unwrap()["storefront__MODULE_STEM__Record"].clone()
@@ -233,16 +236,17 @@ async fn assert_storefront_cache(db: &DatabaseConnection, tenant_id: Uuid, id: U
         tenant_id, user_id: None, channel_id: Some(PUBLIC_CHANNEL), channel_slug: Some("main".into()),
         channel_resolution_source: None, locale: "en".into(), correlation_id: Uuid::new_v4().to_string(),
     };
+    let admission = super::public_policy::site_admission(tenant_id, PUBLIC_CHANNEL, "main", &["en"], "en");
     let without_cache = HostRuntimeContext::new(db.clone())
         .with_shared_value(fixture_policy(settings.clone()))
         .with_shared_value(host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>().unwrap());
     assert_eq!(
         PublicRecordReader::from_runtime(&without_cache, settings.clone())
-            .get(&tenant, &request, id).await.unwrap().unwrap().title,
+            .get(&tenant, &request, Some(&admission), None, id).await.unwrap().unwrap().title,
         "Published",
     );
     let native = PublicRecordReader::from_runtime(&host, settings);
-    assert_eq!(native.get(&tenant, &request, id).await.unwrap().unwrap().title, "Published");
+    assert_eq!(native.get(&tenant, &request, Some(&admission), None, id).await.unwrap().unwrap().title, "Published");
     let schema = Schema::build(__MODULE_STEM__Query::default(), EmptyMutation, EmptySubscription)
         .data(attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap()).finish();
     let checked = StorefrontDetail { schema, tenant, request, id };

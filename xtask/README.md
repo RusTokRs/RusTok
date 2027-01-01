@@ -492,9 +492,7 @@ real owner command produces the publication; no Index or Search runtime,
 host or unrelated owner is selected for this detail-only fixture.
 Use `--postgres` for the same contract on an explicitly disposable
 supervised PostgreSQL database, or `--dry-run` to preview the named
-commands. The existing named public GraphQL admission case also runs to verify the shared fixture extraction. A disposable storefront response title mutation must fail at its
-named assertion. FBA storefront, real browse/search provider and production
-host middleware evidence are separate gates.
+commands. The existing named public GraphQL admission case also runs to verify the shared fixture. The fixture selects public cache and supplies the exact Channel-bound language projection: a disabled transport preference uses the admitted effective language, and detail follows only the policy's exact fallback candidates. Missing, foreign or inconsistent policy refuses provider dispatch; an owner-local cached fallback cannot satisfy an exact Channel candidate. Three disposable controls (storefront title, raw preference and wrong cached copy) must fail at their named assertions. FBA storefront, real browse/search provider and production host middleware evidence are separate gates.
 
 For the FBA storefront use
 `cargo xtask module verify-scaffold --generated-fba-public-mounted-api-tests-only`.

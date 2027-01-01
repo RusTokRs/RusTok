@@ -8,7 +8,7 @@ use __OWNER___ports::{RecordOperation, RecordPort, RecordView, SaveTitle};
 use rustok_api::{
     HostRuntimeContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     SharedStaticModuleSettingsReader, StaticModuleSettingsReader, StaticModuleSettingsSnapshot,
-    ChannelPublicationScope, SiteLocaleAdmission, TenantContext,
+    TenantContext,
     localized_index::{LocalizedIndexBinding, LocalizedIndexKey, LocalizedIndexPublicPage,
         LocalizedIndexPublicReader, LocalizedIndexPublicReaders, LocalizedIndexPublicRecord,
         LocalizedIndexPublicScope, LocalizedIndexReader, LocalizedIndexSources, LocalizedPublicSearch,
@@ -30,11 +30,7 @@ pub(crate) const TERM: &str = "alpha & beta";
 pub(crate) const FIRST_TITLE: &str = "Alpha & Beta A";
 pub(crate) const SECOND_TITLE: &str = "Alpha & Beta B";
 
-pub(crate) fn site_admission(tenant_id: Uuid, channel_id: Uuid, slug: &str, enabled: &[&str], default: &str) -> SiteLocaleAdmission {
-    SiteLocaleAdmission::new(enabled.iter().copied(), default.into())
-        .with_channel_policy(ChannelPublicationScope { tenant_id, channel_id, slug: slug.into(), revision: 1 }, Default::default())
-        .unwrap()
-}
+pub(crate) use public_policy::site_admission;
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
