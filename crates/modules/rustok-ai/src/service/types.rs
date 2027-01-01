@@ -56,7 +56,7 @@ pub struct AiHostRuntime {
     language_policy: Option<Arc<dyn rustok_api::LocalePolicyPort>>,
     blog_draft_port: Option<Arc<dyn AiBlogDraftPort>>,
     generated_image_sink: Option<Arc<dyn GeneratedImageSink>>,
-    alloy_runtime: Option<alloy::SharedAlloyRuntime>,
+    alloy_script_assist: Option<alloy_ports::SharedAlloyScriptAssistPort>,
     secret_registry: SecretResolverRegistry,
     egress_policy: crate::ProviderEgressPolicy,
     provider_targets: crate::AiProviderTargetCatalog,
@@ -139,7 +139,7 @@ pub fn ai_host_runtime_from_context(
             .shared_get::<SharedGeneratedImageSinkFactory>()
             .and_then(|factory| (factory.0)(context)),
     )
-    .with_alloy_runtime(context.shared_get::<alloy::SharedAlloyRuntime>())
+    .with_alloy_script_assist(context.shared_get::<alloy_ports::SharedAlloyScriptAssistPort>())
     .with_order_status_port(order_status_port)
     .with_product_catalog_read_port(product_catalog_read_port)
     .with_product_catalog_command_port(product_catalog_command_port)
@@ -163,7 +163,7 @@ impl AiHostRuntime {
             language_policy: None,
             blog_draft_port: None,
             generated_image_sink: None,
-            alloy_runtime: None,
+            alloy_script_assist: None,
             secret_registry,
             egress_policy,
             provider_targets,
@@ -208,11 +208,11 @@ impl AiHostRuntime {
         self
     }
 
-    pub(crate) fn with_alloy_runtime(
+    pub(crate) fn with_alloy_script_assist(
         mut self,
-        alloy_runtime: Option<alloy::SharedAlloyRuntime>,
+        alloy_script_assist: Option<alloy_ports::SharedAlloyScriptAssistPort>,
     ) -> Self {
-        self.alloy_runtime = alloy_runtime;
+        self.alloy_script_assist = alloy_script_assist;
         self
     }
 
@@ -340,10 +340,10 @@ impl AiHostRuntime {
         self.generated_image_sink.as_deref()
     }
 
-    pub fn scoped_alloy_runtime(&self, tenant_id: Uuid) -> Option<alloy::ScopedAlloyRuntime> {
-        self.alloy_runtime
+    pub(crate) fn alloy_script_assist(&self) -> Option<&dyn alloy_ports::AlloyScriptAssistPort> {
+        self.alloy_script_assist
             .as_ref()
-            .map(|runtime| runtime.0.scoped(tenant_id))
+            .map(|port| port.0.as_ref())
     }
 }
 

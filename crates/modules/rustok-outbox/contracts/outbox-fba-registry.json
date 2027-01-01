@@ -48,6 +48,7 @@
   "in_process_provider_impl": {
     "service": "OutboxRelay",
     "source": "crates/modules/rustok-outbox/src/ports.rs",
+    "declaration_source": "crates/modules/rustok-outbox/ports/src/lib.rs",
     "status": "implemented"
   },
   "contract_tests": {

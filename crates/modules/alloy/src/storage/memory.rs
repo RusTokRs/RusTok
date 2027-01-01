@@ -1243,7 +1243,8 @@ mod tests {
         RustComponentSourceFile, RustComponentWorkspace, TestCommand, TestRunClaim,
         TestRunCompletion,
     };
-    use rustok_modules::{ModuleAuthoringBuildSubmission, ModuleCommandContext};
+    use rustok_modules_ports::ModuleAuthoringBuildSubmission;
+    use rustok_modules_ports::ModuleCommandContext;
     use uuid::Uuid;
 
     fn named_script(name: &str, status: ScriptStatus) -> Script {

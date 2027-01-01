@@ -87,6 +87,15 @@ hasAll(directSource, [
   'AlloyOperation::RunScript',
 ], 'Alloy direct runtime dispatch');
 if (directSource.includes('AiAlloyOperation')) fail('Alloy direct runtime must consume the adapter operation catalog');
+const assistPort = read('crates/modules/alloy/ports/src/lib.rs');
+hasAll(assistPort, ['pub trait AlloyScriptAssistPort', 'pub struct SharedAlloyScriptAssistPort', 'Permission::SCRIPTS_MANAGE'], 'selected Alloy owner contract');
+hasAll(directSource, ['runtime\n            .alloy_script_assist()', 'script_assist_actor(&context', 'page.matches_tenant(operator.tenant_id)', 'result.matches(operator.tenant_id, operator.user_id'], 'AI verifies selected Alloy boundary');
+for (const forbidden of ['use alloy::', 'scoped_alloy_runtime', 'record_with_context(', 'rhai::Scope']) {
+  if (directSource.includes(forbidden)) fail('AI direct handler must not access native Alloy: ' + forbidden);
+}
+hasAll(read('crates/modules/alloy/src/script_assist.rs'), ['impl AlloyScriptAssistPort for AlloyRuntime', '.run_manual_snapshot(', 'Some(context.actor.id)'], 'native owner executes selected snapshot');
+hasAll(read('apps/server/src/services/host_runtime.rs'), ['alloy::SharedAlloyScriptAssistPort(alloy_runtime.0.clone())'], 'real host selects Alloy capability');
+
 
 const runtimeSource = read('crates/modules/rustok-ai/src/service.rs') + '\n' + read('crates/modules/rustok-ai/src/service');
 hasAll(runtimeSource, [

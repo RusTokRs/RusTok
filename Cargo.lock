@@ -163,6 +163,7 @@ checksum = "c880a97d28a3681c0267bd29cff89621202715b065127cd445fa0f0fe0aa2880"
 name = "alloy"
 version = "0.1.0"
 dependencies = [
+ "alloy-ports",
  "async-graphql",
  "async-trait",
  "axum",
@@ -176,7 +177,6 @@ dependencies = [
  "rustok-core",
  "rustok-module-sdk",
  "rustok-module-template",
- "rustok-modules",
  "rustok-modules-ports",
  "rustok-runtime",
  "rustok-sandbox",
@@ -191,6 +191,19 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "alloy-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rustok-api",
+ "rustok-sandbox",
+ "serde",
+ "serde_json",
  "uuid",
 ]
 
@@ -12761,7 +12774,7 @@ name = "rustok-ai"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
- "alloy",
+ "alloy-ports",
  "async-graphql",
  "async-trait",
  "base64 0.23.1",
@@ -12771,7 +12784,6 @@ dependencies = [
  "jsonschema",
  "once_cell",
  "reqwest 0.13.5",
- "rhai",
  "rig",
  "rig-bedrock",
  "rig-fastembed",
@@ -14927,6 +14939,7 @@ dependencies = [
  "rustok-iggy",
  "rustok-iggy-connector",
  "rustok-outbox",
+ "rustok-outbox-ports",
  "rustok-outbox-storage",
  "rustok-runtime",
  "rustok-secrets",
@@ -16404,7 +16417,7 @@ name = "rustok-module-template"
 version = "0.1.0"
 dependencies = [
  "rustok-module-sdk",
- "rustok-modules",
+ "rustok-modules-ports",
  "rustok-sandbox",
  "serde_json",
  "thiserror 2.0.21",
@@ -16490,16 +16503,22 @@ dependencies = [
 name = "rustok-modules-ports"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "chrono-tz",
  "cron",
+ "hex",
  "jsonschema",
  "rustok-api",
+ "rustok-build-source",
  "rustok-sandbox",
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -16780,6 +16799,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-iggy",
+ "rustok-outbox-ports",
  "rustok-outbox-storage",
  "rustok-telemetry",
  "sea-orm",
@@ -16810,6 +16830,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-outbox-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "rustok-outbox-storage"
 version = "0.1.0"
 dependencies = [
@@ -16819,6 +16851,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-events",
+ "rustok-outbox-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -18371,6 +18404,7 @@ dependencies = [
  "rustok-order",
  "rustok-order-ports",
  "rustok-outbox",
+ "rustok-outbox-ports",
  "rustok-page-builder",
  "rustok-pages",
  "rustok-pages-storefront",

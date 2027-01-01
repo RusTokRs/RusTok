@@ -83,10 +83,12 @@ pub use alloy_authoring::{
     TOOL_ALLOY_REVIEW_SCRIPT, TOOL_ALLOY_RUN_SCRIPT, TOOL_ALLOY_RUN_WORKSPACE_TEST,
     TOOL_ALLOY_UPDATE_SCRIPT, TOOL_ALLOY_VALIDATE_SCRIPT, is_remote_alloy_authoring_tool,
 };
+#[cfg(feature = "alloy-owner")]
+pub use alloy_import::import_published_release;
 #[cfg(feature = "runtime")]
 pub use alloy_import::{
     AlloyPublishedReleaseImportRequest, AlloyPublishedReleaseImportResponse,
-    AlloyPublishedReleaseRef, TOOL_ALLOY_IMPORT_PUBLISHED_RELEASE, import_published_release,
+    AlloyPublishedReleaseRef, TOOL_ALLOY_IMPORT_PUBLISHED_RELEASE,
 };
 #[cfg(feature = "runtime")]
 pub use alloy_scaffold::{

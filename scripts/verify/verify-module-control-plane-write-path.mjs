@@ -51,7 +51,7 @@ const ownerManifestPath = path.join(
 );
 const ownerContractsPath = path.join(
   root,
-  "crates/modules/rustok-modules/src/contracts.rs",
+  "crates/modules/rustok-modules/ports/src/contracts.rs",
 );
 const lifecycleOwnerPath = path.join(
   root,
@@ -689,8 +689,9 @@ try {
     );
   }
 
+  const moduleBuildContract = readTree(path.join(root, "crates/modules/rustok-modules/ports/src/build_protocol.rs"), "utf8");
   const moduleBuildContextFields =
-    moduleBuildOwner.match(/pub context: ModuleCommandContext,/g) ?? [];
+    moduleBuildContract.match(/pub context: ModuleCommandContext,/g) ?? [];
   const moduleBuildCommandEnvelopes =
     moduleBuildOwner.match(/event_envelope_for_command\(/g) ?? [];
   if (
@@ -2236,6 +2237,7 @@ try {
     "utf8",
   );
   const alloyOwnerSource = readTree(alloyOwnerSourcePath, "utf8");
+  const alloyStagingContract = readTree(path.join(root, "crates/modules/rustok-modules/ports/src/alloy_staging.rs"), "utf8");
   const registryPublicationEvidenceMigration = readTree(
     registryPublicationEvidenceMigrationPath,
     "utf8",
@@ -2909,9 +2911,10 @@ try {
     );
   }
   if (
-    !alloySandboxRuntime.includes(
+    !read("crates/modules/rustok-modules/ports/src/installed_parent_policy.rs").includes(
       "pub trait AlloyImportedDraftPolicyProvider",
     ) ||
+    !alloySandboxRuntime.includes("evidence.matches_parent(script.tenant_id, parent_release)") ||
     !alloySandboxRuntime.includes(
       "async fn policy_for(&self, script: &Script)",
     ) ||
@@ -2925,8 +2928,9 @@ try {
     !alloyImportModel.includes(
       "descriptor.runtime_abi != rustok_sandbox::RHAI_SANDBOX_RUNTIME_ABI",
     ) ||
-    !alloyServerImport.includes("ArtifactInstallationResolver::resolve(") ||
-    !alloyServerImport.includes("ArtifactSandboxPolicyResolver::resolve(") ||
+    !read("apps/server/src/services/registry_governance/mod.rs").includes(".artifact_sandbox_policy()") ||
+    !read("crates/modules/rustok-modules/src/installation/store/queries.rs").includes("impl AlloyImportedDraftPolicyProvider for SeaOrmArtifactSandboxPolicyResolver") ||
+    !read("crates/modules/rustok-modules/src/installation/store/queries.rs").includes("resolve_sandbox_policy_evidence_on(&tx, &artifact, tenant_id)") ||
     !serverAppRuntime.includes(".with_imported_draft_policy_provider(")
   ) {
     fail(
@@ -2943,13 +2947,15 @@ try {
     !alloyReleaseStager.includes(
       "sandbox_scenario_digest: smoke_evidence.scenario_digest",
     ) ||
-    !alloyOwnerSource.includes(
+    !alloyStagingContract.includes(
       "pub parent_release: Option<crate::ArtifactReleaseRef>",
     ) ||
-    !alloyOwnerSource.includes(
+    !alloyStagingContract.includes(
       "pub fn alloy_publication_smoke_scenario_digest",
     ) ||
     !alloyOwnerSource.includes("sandbox_scenario_digest") ||
+    !alloyReleaseStager.includes("result.matches_command(&owner_command)") ||
+    alloyReleaseStager.includes("SeaOrmModuleGovernanceService") ||
     !alloyOwnerSource.includes("active_published_rhai_parent_exists") ||
     !alloyOwnerSource.includes(
       "parent_release.digest == command.source_digest",

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use rustok_core::{Error, Result};
 #[cfg(feature = "outbox-worker")]
-use rustok_outbox::RelayConfig;
+use rustok_outbox_ports::RelayConfig;
 use rustok_outbox_storage::MAX_RETENTION_BATCH_SIZE as MAX_OUTBOX_RETENTION_BATCH_SIZE;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
@@ -120,6 +120,10 @@ pub fn resolve_outbox_relay_config(
 pub fn resolve_outbox_retention(
     db: &DatabaseConnection,
     settings: &OutboxRetentionSettings,
+    factory: &dyn rustok_outbox_ports::OutboxRuntimeFactory<
+        Database = DatabaseConnection,
+        Target = dyn rustok_core::events::EventTransport,
+    >,
 ) -> Result<Option<OutboxRetentionRuntimeConfig>> {
     let Some(receipts) = resolve_owner_receipt_retention(db, settings)? else {
         return Ok(None);
@@ -135,7 +139,7 @@ pub fn resolve_outbox_retention(
             "events.outbox_retention.failed_retention_days must be between 0 (keep forever) and {MAX_OUTBOX_RETENTION_DAYS}"
         )));
     }
-    let retention = rustok_outbox::OutboxRetentionConfig {
+    let retention = rustok_outbox_ports::OutboxRetentionConfig {
         retention: chrono::Duration::days(i64::try_from(settings.retention_days).map_err(
             |_| Error::Validation("outbox retention window is out of range".to_string()),
         )?),
@@ -152,7 +156,10 @@ pub fn resolve_outbox_retention(
 
     Ok(Some(OutboxRetentionRuntimeConfig {
         interval: receipts.interval,
-        retention: rustok_outbox::OutboxRetention::new(receipts.db).with_config(retention),
+        policy: retention,
+        retention: factory
+            .retention(&receipts.db, retention)
+            .map_err(|error| Error::Validation(error.to_string()))?,
     }))
 }
 
@@ -202,7 +209,11 @@ mod tests {
             interval_seconds: 60,
             ..Default::default()
         };
-        let error = match resolve_outbox_retention(&db, &settings) {
+        let error = match resolve_outbox_retention(
+            &db,
+            &settings,
+            &rustok_outbox::NativeOutboxRuntimeFactory,
+        ) {
             Err(error) => error,
             Ok(_) => panic!("retention batch size must respect the storage bound"),
         };
@@ -222,7 +233,11 @@ mod tests {
             interval_seconds: MAX_OUTBOX_RETENTION_INTERVAL_SECONDS + 1,
             ..Default::default()
         };
-        let error = match resolve_outbox_retention(&db, &settings) {
+        let error = match resolve_outbox_retention(
+            &db,
+            &settings,
+            &rustok_outbox::NativeOutboxRuntimeFactory,
+        ) {
             Err(error) => error,
             Ok(_) => panic!("retention polling must remain bounded"),
         };
@@ -261,6 +276,9 @@ mod tests {
             .expect("enabled");
         assert!(receipts.window.is_none());
         #[cfg(feature = "outbox-worker")]
-        assert!(resolve_outbox_retention(&db, &settings).is_err());
+        assert!(
+            resolve_outbox_retention(&db, &settings, &rustok_outbox::NativeOutboxRuntimeFactory)
+                .is_err()
+        );
     }
 }

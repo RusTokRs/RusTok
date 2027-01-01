@@ -154,11 +154,13 @@ ordered(eventsPreparation, [
   "let legacy = request.profile == EventDeliveryProfile::OutboxIggy;",
   "historical_local_drain: legacy",
   "crate::legacy_iggy_relay(",
-  "crate::local_outbox_relay(request.db, target)",
+  ".local_relay(request.db, target, &request.relay_admission.policy)",
   "transport,",
 ], "Events-owned outbox relay target ordering");
-const localRelay = read("crates/modules/rustok-events-module/src/outbox_relay_worker.rs");
-need(localRelay, 'OutboxRelay::new(db.clone(), target).with_delivery_route("server-local")', "stable local delivery route");
+const localRelay = read("crates/modules/rustok-outbox/src/ports.rs");
+const localContract = read("crates/modules/rustok-outbox/ports/src/runtime_factory.rs");
+need(localContract, 'LOCAL_OUTBOX_ROUTE: &str = "server-local"', "stable local delivery identity");
+ordered(localRelay, ["let route = rustok_outbox_ports::LOCAL_OUTBOX_ROUTE;", "OutboxRelay::new(db.clone(), target)", ".with_delivery_route(route)"], "Outbox-owned local factory");
 ordered(factory, [
   "TenantGenerationDeliveryGate::with_runtime_link",
   "if _historical_local_drain",

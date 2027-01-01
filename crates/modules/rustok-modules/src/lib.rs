@@ -23,7 +23,6 @@ mod claim_heartbeat;
 mod collection_absence;
 mod composition;
 mod conflict_fences;
-mod contracts;
 mod control_plane;
 mod data;
 pub mod data_backfill;
@@ -461,10 +460,6 @@ pub use composition::{
     StaticInstalledModuleReaderError, StaticModuleRegistryQuery, StaticModuleRegistryReader,
     StaticModuleRegistryReaderError,
 };
-pub use contracts::{
-    ControlPlaneRevision, ModuleCommandContext, ModuleControlPlaneError,
-    ModuleControlPlaneSnapshot, ModuleErrorCode, ModuleSnapshotKind, RevisionedModuleCommand,
-};
 pub use control_plane::{EffectivePolicyService, ModuleControlPlane};
 pub use data::direct_write_reconciliation::{
     ArtifactDataDirectWriteReconciliationService, DirectWriteDisposition, DirectWriteKind,
@@ -853,6 +848,10 @@ pub use rustok_modules_ports::{
     ModuleRuntimeBinding, ModuleRuntimeBindingKind, ModuleScheduleBinding,
     ModuleScheduleDeduplication, ModuleScheduleMisfirePolicy, ModuleScheduleOverlapPolicy,
     canonical_artifact_descriptor_digest, canonical_schema_digest, schedule_binding_digest,
+};
+pub use rustok_modules_ports::{
+    ControlPlaneRevision, ModuleCommandContext, ModuleControlPlaneError,
+    ModuleControlPlaneSnapshot, ModuleErrorCode, ModuleSnapshotKind, RevisionedModuleCommand,
 };
 pub use schedule_delivery::{
     ARTIFACT_SCHEDULE_DELIVERY_WORKER, ArtifactScheduleDeliveryConfig,

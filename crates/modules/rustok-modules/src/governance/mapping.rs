@@ -557,16 +557,7 @@ fn governance_principal_identity(
         .map(|_| GovernancePrincipalIdentity::Runner(bare))
 }
 
-pub(crate) fn governance_principal_user_id(principal: &serde_json::Value) -> Option<&str> {
-    (principal.get("kind").and_then(serde_json::Value::as_str) == Some("user"))
-        .then(|| {
-            principal
-                .get("user_id")
-                .or_else(|| principal.get("id"))
-                .and_then(serde_json::Value::as_str)
-        })
-        .flatten()
-}
+pub(crate) use rustok_modules_ports::governance_principal_user_id;
 
 pub(crate) fn derive_governance_actions(
     latest_request: Option<&ModuleGovernanceRequestSnapshot>,

@@ -16,7 +16,7 @@ const generated = fs.readFileSync(generatedPath, 'utf8');
 const manifest = fs.readFileSync(path.join(sdkRoot, 'Cargo.toml'), 'utf8');
 const sdk = fs.readFileSync(path.join(root, 'crates/utils/rustok-module-sdk/src/lib.rs'), 'utf8');
 const host = fs.readFileSync(path.join(root, 'crates/workers/rustok-sandbox/src/wasm.rs'), 'utf8');
-const build = fs.readFileSync(path.join(root, 'crates/modules/rustok-modules/src/build.rs'), 'utf8');
+const build = fs.readFileSync(path.join(root, 'crates/modules/rustok-modules/ports/src/build_protocol.rs'), 'utf8');
 
 for (const marker of [
   'package rustok:module@1.0.0;',

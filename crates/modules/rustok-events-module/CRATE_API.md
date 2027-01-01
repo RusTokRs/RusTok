@@ -128,7 +128,7 @@ decorators; stable route identities remain unchanged. The host still
 orchestrates preparation, shutdown fencing and publication of the runtime.
 `journal_transport` is available with `iggy-publisher`, the canonical
 `journal_module_delivery` constructor with `iggy-worker`, and
-`local_outbox_relay` and `verify_local_outbox_resume` with `outbox-worker`.
+`verify_local_outbox_resume` with `outbox-worker`. SQL graph preparation requires the host-selected `OutboxRuntimeFactory` for local relay and retention; the Events graph does not construct the native local relay.
 The local resume check shares the storage-level consumer-obligation query
 with the historical Iggy cutover implementation; an Outbox-only worker can
 reject outstanding obligations on another route without linking Iggy.
@@ -328,3 +328,12 @@ retirement obligations; exact broker incarnation and drain checks still apply.
 External or separately deployed consumers must declare their groups in deployment
 configuration. Released successor generations continue to use their separately
 admitted route inventory.
+
+`OutboxRetentionRuntimeConfig` contains the selected `SharedOutboxRetentionPort`
+and exact `OutboxRetentionConfig`; the supervisor consumes and validates the
+portable `OutboxRetentionProjection`, with no native fallback. Receipt-only
+maintenance retains its independent storage capability.
+
+`RuntimePreparation`, profile reversal and offline successor retirement receive
+the host-selected `RelayAdmissionBinding<DatabaseTransaction>`; Events owns
+the transaction settlement and rejects absent or foreign admission evidence.

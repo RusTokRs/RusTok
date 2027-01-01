@@ -81,6 +81,16 @@ export function verifyOwnerFbaRuntimeOrder({ root = defaultRoot, modules = owner
       fail(`${module} must declare its module-owned in-process provider source`);
     }
     const source = read(sourcePath);
+    const declarationPath = registry.in_process_provider_impl.declaration_source;
+    let declarationSource = source;
+    if (declarationPath !== undefined) {
+      const declarationRoot = path.resolve(root, `crates/modules/rustok-${module}/ports/src`);
+      if (typeof declarationPath !== 'string' || path.isAbsolute(declarationPath) ||
+          !path.resolve(root, declarationPath).startsWith(declarationRoot + path.sep)) {
+        fail(`${module} must declare its module-owned portable contract source`);
+      }
+      declarationSource = read(declarationPath);
+    }
     const implementationSource = providerImplementationSource(source, registry, module);
     const fallback = registryFallback(registry);
 
@@ -98,7 +108,7 @@ export function verifyOwnerFbaRuntimeOrder({ root = defaultRoot, modules = owner
     if (!sameSet(smoke.fallback_profiles, fallback.profiles)) fail(`${module} fallback profile drift`);
     if (!sameSet(smoke.degraded_modes, fallback.modes)) fail(`${module} degraded mode drift`);
     for (const marker of smoke.source_markers ?? []) {
-      if (!source.includes(marker)) fail(`${module} support source marker missing: ${marker}`);
+      if (!declarationSource.includes(marker)) fail(`${module} support source marker missing: ${marker}`);
     }
 
     const operations = registry.ports[0].operations;

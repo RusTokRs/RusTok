@@ -95,7 +95,7 @@ async fn drain_allows_unbound_events_and_blocks_pinned_retry_and_dlq() {
         .to_string();
     assert!(error.contains(&event.id.to_string()) && error.contains("failed status"));
     txn.rollback().await.unwrap();
-    let standalone = IggyCutover::verify_standalone_drain(&db)
+    let standalone = rustok_outbox_storage::drain::verify_standalone_drain(&db)
         .await
         .unwrap_err()
         .to_string();
@@ -118,7 +118,7 @@ async fn standalone_drain_checks_pending_events_and_consumer_settlement_postgres
     writer
         .execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE")
         .await?;
-    let error = IggyCutover::verify_standalone_drain(&db)
+    let error = rustok_outbox_storage::drain::verify_standalone_drain(&db)
         .await
         .unwrap_err()
         .to_string();
@@ -128,7 +128,7 @@ async fn standalone_drain_checks_pending_events_and_consumer_settlement_postgres
     let cutover = db
         .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
         .await?;
-    IggyCutover::verify_standalone_drain_in_tx(&cutover).await?;
+    rustok_outbox_storage::drain::verify_standalone_drain_in_tx(&cutover).await?;
     let writer = db.begin().await?;
     let error = writer
         .execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE NOWAIT")
@@ -151,23 +151,39 @@ async fn check_standalone_drain(db: DatabaseConnection) -> Result<()> {
 
     let schema = SchemaManager::new(&db);
     crate::migration::drop_outbox_consumer_completions(&schema).await?;
-    IggyCutover::verify_standalone_drain(&db).await?;
-    let error = IggyCutover::verify_local_resume(&db).await.unwrap_err();
+    rustok_outbox_storage::drain::verify_standalone_drain(&db).await?;
+    let error = OutboxConsumer::verify_local_resume(&db).await.unwrap_err();
     assert!(
         error
             .to_string()
             .contains("outbox_consumer_completed_events"),
         "{error}"
     );
+    // Commit-time local admission must refuse the same missing storage,
+    // even when the standalone queue itself is already settled.
+    let missing = db.begin().await?;
+    let error = rustok_outbox_storage::drain::verify_local_resume_in_tx(&missing)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("outbox_consumer_completed_events"),
+        "{error}"
+    );
+    missing.rollback().await?;
     crate::migration::create_outbox_consumer_completions(&schema).await?;
-    IggyCutover::verify_local_resume(&db).await?;
+    OutboxConsumer::verify_local_resume(&db).await?;
+    let settled = db.begin().await?;
+    rustok_outbox_storage::drain::verify_local_resume_in_tx(&settled).await?;
+    settled.commit().await?;
 
-    IggyCutover::verify_standalone_drain(&db).await?;
+    rustok_outbox_storage::drain::verify_standalone_drain(&db).await?;
     let event = event();
     OutboxTransport::new(db.clone())
         .publish(event.clone())
         .await?;
-    let pending = IggyCutover::verify_standalone_drain(&db)
+    let pending = rustok_outbox_storage::drain::verify_standalone_drain(&db)
         .await
         .unwrap_err()
         .to_string();
@@ -196,7 +212,7 @@ async fn check_standalone_drain(db: DatabaseConnection) -> Result<()> {
     let relay = OutboxRelay::new(db.clone(), local).with_delivery_route(ROUTE);
     assert_eq!(relay.process_pending_once(None).await?, 1);
     assert_eq!(received.try_recv().unwrap().id, event.id);
-    let pending = IggyCutover::verify_standalone_drain(&db)
+    let pending = rustok_outbox_storage::drain::verify_standalone_drain(&db)
         .await
         .unwrap_err()
         .to_string();
@@ -216,17 +232,21 @@ async fn check_standalone_drain(db: DatabaseConnection) -> Result<()> {
             .prepare_position(&scope, &source, 1, 0, &envelope)
             .await?
     );
-    let pending = IggyCutover::verify_standalone_drain(&db)
+    let pending = rustok_outbox_storage::drain::verify_standalone_drain(&db)
         .await
         .unwrap_err()
         .to_string();
     assert!(pending.contains(&source.id.to_string()) && pending.contains("unsettled Iggy cursor"));
     consumer.settle_position(&scope, &source, 1, 0).await?;
-    assert!(IggyCutover::verify_standalone_drain(&db).await.is_err());
+    assert!(
+        rustok_outbox_storage::drain::verify_standalone_drain(&db)
+            .await
+            .is_err()
+    );
     consumer
         .acknowledge_existing("other.unscoped", source.id)
         .await?;
-    IggyCutover::verify_standalone_drain(&db).await?;
+    rustok_outbox_storage::drain::verify_standalone_drain(&db).await?;
     assert!(
         crate::SysEvents::find_by_id(source.id)
             .one(&db)
@@ -343,7 +363,7 @@ async fn prepared_cutover_resumes_after_broker_commit_and_sql_failure() -> Resul
         .await?;
     let relay = OutboxRelay::new_broker_only(db.clone(), target.clone()).with_delivery_route(route);
     assert_eq!(relay.process_pending_once(None).await?, 1);
-    assert!(IggyCutover::verify_local_resume(&db).await.is_err());
+    assert!(OutboxConsumer::verify_local_resume(&db).await.is_err());
 
     let mut replacement_config = broker.config().clone();
     replacement_config.topology.stream_name = format!("replacement-{}", Uuid::new_v4().simple());
@@ -389,13 +409,13 @@ async fn prepared_cutover_resumes_after_broker_commit_and_sql_failure() -> Resul
     consumer
         .acknowledge_existing("cutover.handlers", next.id)
         .await?;
-    assert!(IggyCutover::verify_local_resume(&db).await.is_err());
+    assert!(OutboxConsumer::verify_local_resume(&db).await.is_err());
     assert!(switch.ensure_initialized().await.is_err());
     group.acknowledge(&message).await?;
     consumer
         .acknowledge_existing("cutover.cursor", next.id)
         .await?;
-    IggyCutover::verify_local_resume(&db).await?;
+    OutboxConsumer::verify_local_resume(&db).await?;
     resumed.ensure_initialized().await?;
     assert_eq!(
         broker.committed_group_offsets(GROUP, TOPIC).await?,

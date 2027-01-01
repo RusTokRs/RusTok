@@ -486,7 +486,7 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
         assert_ne!(first_category, second_category);
         assert_eq!(worker_calls.load(Ordering::SeqCst), 2);
         let refusal = new_observer.retire_successor_to_outbox(
-            &db, &new_groups, &owners, &old_route, observation, actor, rustok_outbox::RelayConfig::default(),
+            &db, &new_groups, &owners, &old_route, observation, actor, rustok_outbox_ports::RelayAdmissionBinding::new(rustok_outbox_ports::RelayConfig::default(), Some(std::sync::Arc::new(rustok_outbox::OutboxRelayAdmission))),
         ).await.expect_err("unresolved Forum inbox must veto retirement");
         assert!(refusal.to_string().contains("Forum Search inbox contains unresolved work"));
         assert!(!PostgresEventJournal::is_retired(&db).await?);
@@ -504,10 +504,10 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
         assert_eq!(settled["owner_pairs"].as_array().ok_or("missing owner pairs")?.len(), 3);
 
         assert!(new_observer.retire_successor_to_outbox(
-            &db, &new_groups, &owners, &old_route, Uuid::new_v4(), actor, rustok_outbox::RelayConfig::default(),
+            &db, &new_groups, &owners, &old_route, Uuid::new_v4(), actor, rustok_outbox_ports::RelayAdmissionBinding::new(rustok_outbox_ports::RelayConfig::default(), Some(std::sync::Arc::new(rustok_outbox::OutboxRelayAdmission))),
         ).await.is_err());
         let retired = new_observer.retire_successor_to_outbox(
-            &db, &new_groups, &owners, &old_route, observation, actor, rustok_outbox::RelayConfig::default(),
+            &db, &new_groups, &owners, &old_route, observation, actor, rustok_outbox_ports::RelayAdmissionBinding::new(rustok_outbox_ports::RelayConfig::default(), Some(std::sync::Arc::new(rustok_outbox::OutboxRelayAdmission))),
         ).await?;
         assert_eq!(retired["outbox_profile_committed"], true);
         assert!(PostgresEventJournal::is_retired(&db).await?);

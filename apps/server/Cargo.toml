@@ -162,7 +162,7 @@ mod-forms     = ["dep:rustok-forms", "rustok-distribution/mod-forms", "rustok-ad
 mod-newsletter = ["dep:rustok-newsletter", "rustok-newsletter/server", "rustok-distribution/mod-newsletter", "rustok-installer-persistence/newsletter-schema"]
 mod-page_builder = ["dep:rustok-page-builder", "rustok-distribution/mod-page_builder"]
 mod-taxonomy  = ["dep:rustok-taxonomy", "rustok-distribution/mod-taxonomy", "rustok-migrations/taxonomy-schema"]
-mod-alloy     = ["mcp-host", "dep:alloy", "rustok-distribution/mod-alloy", "rustok-migrations/alloy-schema"]
+mod-alloy     = ["mcp-host", "rustok-mcp/alloy-owner", "dep:alloy", "rustok-distribution/mod-alloy", "rustok-migrations/alloy-schema"]
 mcp-host      = ["dep:rustok-mcp", "mcp-schema"]
 mod-flex      = ["flex/server", "rustok-distribution/mod-flex"]
 mod-docs      = ["dep:rustok-docs", "mod-flex", "rustok-distribution/mod-docs"]
@@ -313,6 +313,7 @@ rustok-telemetry.workspace = true
 rustok-iggy = { path = "../../crates/modules/rustok-iggy", default-features = false }
 rustok-iggy-connector = { workspace = true, features = ["migrations"] }
 rustok-outbox.workspace = true
+rustok-outbox-ports.workspace = true
 rustok-installer = { path = "../../crates/utils/rustok-installer" }
 rustok-installer-persistence.workspace = true
 rustok-starter.workspace = true

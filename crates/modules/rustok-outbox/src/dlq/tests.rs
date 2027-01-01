@@ -1,3 +1,4 @@
+use crate::RelayExecutionAdmission;
 use crate::{
     OutboxRelay, OutboxTransport, SysEventsMigration,
     entity::{self, SysEventStatus},

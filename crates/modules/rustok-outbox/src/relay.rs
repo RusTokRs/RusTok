@@ -17,140 +17,51 @@ use rustok_core::{Error, Result};
 use rustok_events::{ContractEventEnvelope, EventEnvelope};
 
 use crate::entity::SysEventStatus;
-use crate::ports::OutboxRelayRunOnceProjection;
 use crate::{attempts, checkpoints, entity};
+use rustok_outbox_ports::{
+    MAX_RELAY_CONCURRENCY, OutboxRelayRunOnceProjection, RelayConfig, RelayMetricsSnapshot,
+    relay_poll_delay,
+};
 
-/// Upper bound on rows claimed in one relay pass. Matches the server
-/// runtime cap so a library caller cannot materialise an unbounded batch.
-pub const MAX_RELAY_BATCH_SIZE: u64 = 10_000;
-/// Upper bound on local and cluster-policy simultaneous dispatches.
-pub const MAX_RELAY_CONCURRENCY: usize = 1_024;
-const MAX_RELAY_INTERVAL: Duration = Duration::from_secs(3650 * 86_400);
-
-#[derive(Clone, Debug)]
-pub struct RelayConfig {
-    pub batch_size: u64,
-    pub max_attempts: i32,
-    pub backoff_base: Duration,
-    pub backoff_max: Duration,
-    pub max_concurrency: usize,
-    pub claim_ttl: Duration,
-    /// Hard bound on one transport dispatch. Must stay strictly below
-    /// `claim_ttl`: a dispatch that outlives its claim lease can be
-    /// reclaimed and delivered a second time while the first attempt is
-    /// still running, and its completion update is then rejected.
-    pub publish_timeout: Duration,
-    pub worker_id: String,
+/// Native owner-only admission used by the standalone relay and owner tests.
+#[async_trait::async_trait]
+pub trait RelayExecutionAdmission {
+    async fn verify_execution_admission(&self, db: &DatabaseConnection) -> Result<()>;
 }
 
-impl Default for RelayConfig {
-    fn default() -> Self {
-        Self {
-            batch_size: 100,
-            max_attempts: 5,
-            backoff_base: Duration::from_secs(1),
-            backoff_max: Duration::from_secs(60),
-            max_concurrency: 8,
-            claim_ttl: Duration::from_secs(60),
-            publish_timeout: Duration::from_secs(30),
-            worker_id: format!("relay-{}", Uuid::new_v4()),
-        }
-    }
-}
-
-impl RelayConfig {
-    pub fn validate(&self) -> Result<()> {
-        if self.batch_size == 0 || self.batch_size > MAX_RELAY_BATCH_SIZE {
-            return Err(Error::Validation(format!(
-                "outbox relay batch_size must be between 1 and {MAX_RELAY_BATCH_SIZE}"
-            )));
-        }
-        if self.max_concurrency > MAX_RELAY_CONCURRENCY {
-            return Err(Error::Validation(format!(
-                "outbox relay max_concurrency must not exceed {MAX_RELAY_CONCURRENCY}"
-            )));
-        }
-        if self.publish_timeout.is_zero() {
-            return Err(Error::Validation(
-                "outbox relay publish_timeout must be greater than zero".to_string(),
-            ));
-        }
-        if self.claim_ttl.saturating_sub(self.publish_timeout) <= Duration::from_millis(1) {
-            return Err(Error::Validation(
-                "outbox relay claim_ttl must exceed publish_timeout by more than one millisecond"
-                    .to_string(),
-            ));
-        }
-        if self.max_attempts <= 0 {
-            return Err(Error::Validation(
-                "outbox relay max_attempts must be greater than zero".to_string(),
-            ));
-        }
-        if self.max_concurrency == 0 {
-            return Err(Error::Validation(
-                "outbox relay max_concurrency must be greater than zero".to_string(),
-            ));
-        }
-        if self.claim_ttl.is_zero() {
-            return Err(Error::Validation(
-                "outbox relay claim_ttl must be greater than zero".to_string(),
-            ));
-        }
-        // `claimed_by` is capped at 128 bytes and also carries a per-claim
-        // fencing nonce (`{worker_id}:{uuid}`), so the worker id itself must
-        // leave room for it.
-        if self.worker_id.contains('\0')
-            || self.worker_id.trim().is_empty()
-            || self.worker_id.len() > 64
-        {
-            return Err(Error::Validation(
-                "outbox relay worker_id must contain 1 to 64 bytes without NUL".to_string(),
-            ));
-        }
-        if self.backoff_base < Duration::from_millis(1) {
-            return Err(Error::Validation(
-                "outbox relay backoff_base must be at least one millisecond".to_string(),
-            ));
-        }
-        if self.backoff_max < self.backoff_base {
-            return Err(Error::Validation(
-                "outbox relay backoff_max must be greater than or equal to backoff_base"
-                    .to_string(),
-            ));
-        }
-        if !self.backoff_base.subsec_nanos().is_multiple_of(1_000_000)
-            || !self.backoff_max.subsec_nanos().is_multiple_of(1_000_000)
-        {
-            return Err(Error::Validation(
-                "outbox retry backoff must use whole milliseconds".into(),
-            ));
-        }
-        if !self.claim_ttl.subsec_nanos().is_multiple_of(1_000_000) {
-            return Err(Error::Validation(
-                "outbox claim_ttl must use whole milliseconds".to_string(),
-            ));
-        }
-        if self.claim_ttl > MAX_RELAY_INTERVAL || self.backoff_max > MAX_RELAY_INTERVAL {
-            return Err(Error::Validation(
-                "outbox relay intervals must not exceed 3650 days".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
+#[async_trait::async_trait]
+impl RelayExecutionAdmission for RelayConfig {
     /// Verify the durable shared policy before starting broker resources.
-    pub async fn verify_execution_admission(&self, db: &DatabaseConnection) -> Result<()> {
+    async fn verify_execution_admission(&self, db: &DatabaseConnection) -> Result<()> {
         let txn = db.begin().await?;
         self.verify_execution_admission_in_tx(&txn).await?;
         txn.commit().await?;
         Ok(())
     }
+}
 
+// Native static dispatch keeps the hot claim path allocation-free.
+pub(crate) trait RelayPolicyStorage {
+    async fn verify_execution_admission_in_tx(&self, txn: &DatabaseTransaction) -> Result<u64>;
+    async fn lock_execution_policy(&self, txn: &DatabaseTransaction, claiming: bool)
+    -> Result<u64>;
+    async fn read_execution_policy(
+        txn: &DatabaseTransaction,
+    ) -> Result<(i64, Option<i64>, Option<i64>, Option<i64>, Option<i64>)>;
+    async fn verify_locked_execution_policy(
+        &self,
+        txn: &DatabaseTransaction,
+        cap: u64,
+    ) -> Result<()>;
+}
+
+impl RelayPolicyStorage for RelayConfig {
     /// Verify or bind the relay policy in the transaction activating Outbox.
     /// Call before any other SQL so PostgreSQL can select READ COMMITTED.
-    pub async fn verify_execution_admission_in_tx(&self, txn: &DatabaseTransaction) -> Result<()> {
-        self.validate()?;
-        self.lock_execution_policy(txn, false).await?;
+    async fn verify_execution_admission_in_tx(&self, txn: &DatabaseTransaction) -> Result<u64> {
+        self.validate()
+            .map_err(|error| Error::Validation(error.message))?;
+        let cap = self.lock_execution_policy(txn, false).await?;
         if txn.get_database_backend() == DatabaseBackend::Postgres {
             txn.execute_unprepared(
                 "LOCK TABLE outbox_admission_waiters IN ACCESS SHARE MODE NOWAIT",
@@ -163,7 +74,8 @@ impl RelayConfig {
         ))
         .await?;
         rustok_outbox_storage::database_now(txn).await?;
-        Ok(())
+        self.verify_locked_execution_policy(txn, cap).await?;
+        Ok(cap)
     }
 
     // Lock order: execution policy -> sys_events. No broker I/O under
@@ -337,16 +249,6 @@ struct RelayMetrics {
     dlq_total: AtomicU64,
     latency_ms_total: AtomicU64,
     processed_total: AtomicU64,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RelayMetricsSnapshot {
-    pub success_total: u64,
-    pub failure_total: u64,
-    pub retry_total: u64,
-    pub dlq_total: u64,
-    pub latency_ms_total: u64,
-    pub processed_total: u64,
 }
 
 impl RelayMetrics {
@@ -625,21 +527,6 @@ impl OutboxRelay {
         self.metrics.snapshot()
     }
 
-    // A positive bounded pause gives competing processes a chance to
-    // reserve released capacity and avoids synchronized polling. This is
-    // deliberately not a distributed fairness guarantee.
-    fn admission_delay(minimum: Duration, sample: u128) -> Duration {
-        let span_ms = (minimum.as_millis() / 10).clamp(8, 100);
-        minimum.saturating_add(Duration::from_millis(1 + (sample % span_ms) as u64))
-    }
-
-    /// Delay between background passes. Preserve the caller's minimum
-    /// polling interval and apply bounded independent jitter even on success.
-    /// Call outside any transaction; one-shot operator calls need no delay.
-    pub fn next_poll_delay(minimum: Duration) -> Duration {
-        Self::admission_delay(minimum, Uuid::new_v4().as_u128())
-    }
-
     pub async fn run(&self) -> Result<()> {
         self.validate_config()?;
         loop {
@@ -651,7 +538,7 @@ impl OutboxRelay {
                     Duration::from_secs(1)
                 }
             };
-            tokio::time::sleep(Self::next_poll_delay(minimum)).await;
+            tokio::time::sleep(relay_poll_delay(minimum)).await;
         }
     }
 
@@ -704,7 +591,7 @@ impl OutboxRelay {
                 // every newly released slot. The pause is outside SQL
                 // ownership; existing dispatch tasks continue independently.
                 if attempted_admission {
-                    tokio::time::sleep(Self::next_poll_delay(Duration::ZERO)).await;
+                    tokio::time::sleep(relay_poll_delay(Duration::ZERO)).await;
                 }
                 attempted_admission = true;
                 // A claim error must not abort already running publications.
@@ -767,7 +654,9 @@ impl OutboxRelay {
     }
 
     fn validate_config(&self) -> Result<()> {
-        self.config.validate()?;
+        self.config
+            .validate()
+            .map_err(|error| Error::Validation(error.message))?;
         if self.delivery_route.is_empty()
             || self.delivery_route.contains('\0')
             || self.delivery_route.len() > 128
@@ -2626,7 +2515,10 @@ mod tests {
                 ..RelayConfig::default()
             }
             .validate(),
-            Err(Error::Validation(_))
+            Err(rustok_api::PortError {
+                kind: rustok_api::PortErrorKind::Validation,
+                ..
+            })
         ));
     }
 
@@ -2779,13 +2671,54 @@ mod tests {
     async fn execution_admission_is_rolled_back_with_the_caller_transaction() -> Result<()> {
         let db = database().await;
         let config = RelayConfig::default();
+        let binding = rustok_outbox_ports::RelayAdmissionBinding::new(
+            config.clone(),
+            Some(Arc::new(crate::OutboxRelayAdmission)),
+        );
+        let context = || {
+            rustok_api::PortContext::new(
+                "platform",
+                rustok_api::PortActor::service("relay-admission-test"),
+                "und",
+                Uuid::new_v4().to_string(),
+            )
+            .with_idempotency_key(Uuid::new_v4().to_string())
+            .with_deadline(Duration::from_secs(5))
+        };
         let txn = db.begin().await?;
-        config.verify_execution_admission_in_tx(&txn).await?;
-        assert!(RelayConfig::read_execution_policy(&txn).await?.1.is_some());
+        let mut denied = context();
+        denied.tenant_id = "tenant-foreign".into();
+        assert_eq!(
+            binding.admit_in_tx(&txn, &denied).await.unwrap_err().kind,
+            rustok_api::PortErrorKind::Forbidden
+        );
+        let withdrawn = rustok_outbox_ports::RelayAdmissionBinding::new(config.clone(), None);
+        assert_eq!(
+            withdrawn
+                .admit_in_tx(&txn, &context())
+                .await
+                .unwrap_err()
+                .code,
+            "outbox.relay_admission_unavailable"
+        );
+        assert!(RelayConfig::read_execution_policy(&txn).await?.1.is_none());
+        let evidence = binding
+            .admit_in_tx(&txn, &context())
+            .await
+            .map_err(|e| Error::External(e.to_string()))?;
+        evidence.validate(&config).unwrap();
+        let persisted = RelayConfig::read_execution_policy(&txn).await?;
+        assert_eq!(persisted.1, Some(config.claim_ttl.as_millis() as i64));
+        assert_eq!(persisted.0 as u64, evidence.cluster_max_in_flight);
         txn.rollback().await?;
 
         let txn = db.begin().await?;
         assert!(RelayConfig::read_execution_policy(&txn).await?.1.is_none());
+        // Commit only from the caller's transaction; standalone admission subsequently reuses it.
+        binding
+            .admit_in_tx(&txn, &context())
+            .await
+            .map_err(|e| Error::External(e.to_string()))?;
         txn.commit().await?;
         config.verify_execution_admission(&db).await
     }
@@ -3117,31 +3050,6 @@ mod tests {
         assert_eq!(second.len(), 1);
         assert_ne!(first[0].id, second[0].id);
         assert!(a.claim_batch(2, horizon, None).await.unwrap().is_empty());
-    }
-
-    #[test]
-    fn admission_jitter_is_positive_bounded_and_preserves_poll_minimum() {
-        for (minimum, span) in [(0, 8), (5, 8), (100, 10), (1000, 100), (60000, 100)] {
-            let minimum = Duration::from_millis(minimum);
-            assert_eq!(
-                OutboxRelay::admission_delay(minimum, 0),
-                minimum + Duration::from_millis(1)
-            );
-            assert_eq!(
-                OutboxRelay::admission_delay(minimum, span - 1),
-                minimum + Duration::from_millis(span as u64)
-            );
-            assert_eq!(
-                OutboxRelay::admission_delay(minimum, span),
-                minimum + Duration::from_millis(1)
-            );
-            let sampled = OutboxRelay::next_poll_delay(minimum);
-            assert!(sampled > minimum && sampled <= minimum + Duration::from_millis(span as u64));
-        }
-        assert_eq!(
-            OutboxRelay::admission_delay(Duration::MAX, 0),
-            Duration::MAX
-        );
     }
 
     #[tokio::test]

@@ -188,7 +188,7 @@ for (const marker of [
   "TenantGenerationDeliveryGate::with_runtime_link",
   "prepare_delivery_effects(ctx, &cache, requirements)"
 ]) need(serverFactory, marker, "production server transport topology");
-need(read("crates/modules/rustok-events-module/src/runtime_preparation.rs"), "crate::local_outbox_relay(request.db, target)", "Events owner local relay topology");
+need(read("crates/modules/rustok-events-module/src/runtime_preparation.rs"), ".local_relay(request.db, target, &request.relay_admission.policy)", "Events owner local relay topology");
 ordered(deliveryGate, [
   "handler.handles(&envelope.event)",
   "handler.handle(&envelope).await?",

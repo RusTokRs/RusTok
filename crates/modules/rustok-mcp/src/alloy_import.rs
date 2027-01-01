@@ -1,8 +1,11 @@
 //! Tenant-bound MCP contract for importing an immutable published Alloy release.
 
+#[cfg(feature = "alloy-owner")]
 use std::sync::Arc;
 
+#[cfg(feature = "alloy-owner")]
 use alloy::storage::ScriptRegistry;
+#[cfg(feature = "alloy-owner")]
 use alloy::{
     AlloyImportError, AlloyPublishedReleaseImportCommand, AlloyPublishedRhaiSourceProviderHandle,
     AlloyReleaseImporter,
@@ -67,6 +70,7 @@ pub struct AlloyPublishedReleaseImportResponse {
 /// Imports one immutable release through a supplied owner-backed source
 /// provider and an already tenant-scoped Alloy registry. Callers must derive
 /// `tenant_id` and `actor_id` from authenticated MCP runtime state.
+#[cfg(feature = "alloy-owner")]
 pub async fn import_published_release<R>(
     registry: Arc<R>,
     source: AlloyPublishedRhaiSourceProviderHandle,
@@ -101,7 +105,7 @@ where
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "alloy-owner"))]
 mod tests {
     use std::sync::Arc;
 

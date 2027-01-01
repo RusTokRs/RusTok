@@ -117,14 +117,7 @@ impl TrustAlloyWorkspaceProvenance {
     }
 }
 
-pub(crate) fn is_sha256_digest(value: &str) -> bool {
-    value.strip_prefix("sha256:").is_some_and(|digest| {
-        digest.len() == 64
-            && digest
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
-}
+pub(crate) use rustok_modules_ports::is_sha256_digest;
 
 pub(crate) use is_sha256_digest as valid_digest;
 

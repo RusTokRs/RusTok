@@ -19,7 +19,6 @@ use rustok_events::ContractEventEnvelope;
 use rustok_events::ContractEventPayload;
 #[cfg(test)]
 use rustok_events_module::LocalEventDeliveryTransport;
-use rustok_events_module::outbox_relay_worker::RelayConfig;
 pub use rustok_events_module::outbox_relay_worker::{
     OutboxRelaySupervisorMetricsSnapshot, RelayRuntimeConfig,
     outbox_relay_supervisor_metrics_snapshot, spawn_outbox_relay_worker,
@@ -37,6 +36,9 @@ use rustok_modules::{
 };
 #[cfg(test)]
 use rustok_outbox::OutboxRelay;
+use rustok_outbox_ports::RelayAdmissionBinding;
+#[cfg(test)]
+use rustok_outbox_ports::RelayConfig;
 #[cfg(test)]
 use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
 
@@ -184,14 +186,19 @@ fn event_runtime_shutdown_error() -> Error {
     Error::Message("server shutdown started during event runtime initialization".to_string())
 }
 
-pub(crate) fn outbox_relay_config(settings: &RustokSettings) -> RelayConfig {
+pub(crate) fn outbox_relay_admission(
+    settings: &RustokSettings,
+) -> RelayAdmissionBinding<sea_orm::DatabaseTransaction> {
     let events = &settings.events;
-    rustok_events_module::resolve_outbox_relay_config(
-        events.relay_batch_size,
-        events.relay_max_concurrency,
-        events.relay_claim_ttl_ms,
-        &events.relay_retry_policy,
-        &events.dlq,
+    RelayAdmissionBinding::new(
+        rustok_events_module::resolve_outbox_relay_config(
+            events.relay_batch_size,
+            events.relay_max_concurrency,
+            events.relay_claim_ttl_ms,
+            &events.relay_retry_policy,
+            &events.dlq,
+        ),
+        Some(Arc::new(rustok_outbox::OutboxRelayAdmission)),
     )
 }
 
@@ -285,7 +292,8 @@ async fn prepare_event_runtime(
             channel_capacity: settings.events.channel_capacity,
             background_workers: settings.runtime.runs_background_workers(),
             relay_interval: Duration::from_millis(settings.events.relay_interval_ms),
-            relay_policy: outbox_relay_config(settings),
+            relay_admission: outbox_relay_admission(settings),
+            outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
             retention: &settings.events.outbox_retention,
             connector: crate::services::iggy_connector_settings_service::context(ctx),
             journal: settings.events.iggy_journal.as_ref(),

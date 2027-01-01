@@ -14,7 +14,8 @@ const toolOwnerPath = path.join(workerRoot, 'src/tool.rs');
 const readinessProbePath = path.join(workerRoot, 'src/bin/rustok-module-build-worker-probe.rs');
 const artifactPath = path.join(workerRoot, 'src/artifact.rs');
 const artifactContractPath = path.join(root, 'crates/modules/rustok-modules/ports/src/artifact.rs');
-const buildContractPath = path.join(root, 'crates/modules/rustok-modules/src/build.rs');
+const buildContractPath = path.join(root, 'crates/modules/rustok-modules/ports/src/build_protocol.rs');
+const buildSubmissionContractPath = path.join(root, 'crates/modules/rustok-modules/ports/src/build_submission.rs');
 const authoringPath = path.join(root, 'crates/modules/rustok-modules/src/authoring.rs');
 const authoringCliPath = path.join(root, 'crates/modules/rustok-modules/cli/src/lib.rs');
 const moduleTemplateManifestPath = path.join(
@@ -466,7 +467,7 @@ try {
     fail('current build request must pin protocol, runtime ABI, Rust toolchain, and WASI P2 target');
   }
   if (
-    !buildContract.includes('pub struct ModuleBuildScenario') ||
+    !fs.readFileSync(buildSubmissionContractPath, 'utf8').includes('pub struct ModuleBuildScenario') ||
     !buildContract.includes('pub scenario: ModuleBuildScenario') ||
     !buildContract.includes('scenario_comparison: Option<LocalSandboxScenarioComparison>') ||
     !buildContract.includes('ScenarioContractInvalid,') ||

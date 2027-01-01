@@ -1225,3 +1225,14 @@ refused. A retired journal UUID cannot be republished as Outbox work, including
 write-once calls. Retired journal publication requires READ COMMITTED and the
 maintenance relation locks; a fresh Outbox-only schema and SQLite remain independent.
 External provisioning quiescence is still required. Regression source is unrun.
+
+The default and maximum retention batch size are defined once in the portable
+[`rustok-outbox-ports`](../../modules/rustok-outbox/ports/README.md) contract and
+re-exported by storage for bounded receipt and consumer-position maintenance.
+This dependency adds no relay runtime or broker client.
+
+The shared native `drain` module owns queue-settlement and borrowed
+local-resume admission. `verify_local_resume_in_tx` checks the standalone
+queue under its fences, then locks historical cutover records and verifies
+completion storage and route obligations. It does not start or commit the
+caller's profile transaction or access the broker.

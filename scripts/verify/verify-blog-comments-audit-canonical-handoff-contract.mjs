@@ -33,6 +33,7 @@ const runtime = readComposedRustSource(read, runtimePath);
 const plan = read(planPath);
 const evidence = JSON.parse(read(evidencePath));
 const relay = read(relayPath);
+const relayPolicy = read("crates/modules/rustok-outbox/ports/src/relay_admission.rs");
 
 function requireCondition(condition, message) {
   if (!condition) throw new Error(message);
@@ -88,11 +89,14 @@ hasAll(runtime, [
   'SharedCommentsTcpDelegationScheduleAuditCanonicalWriter',
 ], 'Comments runtime facade');
 
-hasAll(relay, [
+hasAll(relayPolicy, [
   'pub struct RelayConfig',
   'pub claim_ttl: Duration',
   'pub backoff_base: Duration',
   'pub backoff_max: Duration',
+], 'canonical portable relay configuration');
+
+hasAll(relay, [
   'LockBehavior::SkipLocked',
   'SysEventStatus::Failed',
   'Outbox event moved to DLQ (failed)',

@@ -5,7 +5,9 @@ use rustok_iggy::{
     IggyTransport,
     postgres_journal::{JournalRetirement, PostgresEventJournal, PostgresJournalTransport},
 };
-use rustok_outbox::{IggyCutover, RelayConfig};
+use rustok_outbox_ports::RelayAdmissionBinding;
+#[cfg(test)]
+use rustok_outbox_ports::RelayConfig;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, Set, TransactionTrait,
     sea_query::OnConflict,
@@ -81,7 +83,7 @@ pub async fn delivery_configuration(
 pub async fn save_profile(
     ctx: &IggyConnectorSettingsContext<'_>,
     change: ProfileChange,
-    relay_config: &RelayConfig,
+    relay_admission: &RelayAdmissionBinding<sea_orm::DatabaseTransaction>,
     journal: Option<&IggyJournalSettings>,
     required_groups: impl FnOnce(
         &IggyJournalSettings,
@@ -116,8 +118,9 @@ pub async fn save_profile(
     let retirement = if change.profile == EventDeliveryProfile::Outbox
         && iggy_journal_is_bound(db).await.map_err(reverse_error)?
     {
+        relay_admission.require_selected().map_err(reverse_error)?;
         // A fresh Iggy installation must provision Outbox before attempting a return.
-        IggyCutover::verify_standalone_drain(db)
+        rustok_outbox_storage::drain::verify_standalone_drain(db)
             .await
             .map_err(reverse_error)?;
         let settings = journal.ok_or(EventDeliverySettingsError::ReverseCutoverRequired)?;
@@ -135,7 +138,7 @@ pub async fn save_profile(
     } else {
         None
     };
-    commit_profile_change(db, change, relay_config, retirement).await
+    commit_profile_change(db, change, relay_admission, retirement).await
 }
 
 /// Prepare the journal retirement proof from the host's admitted broker and
@@ -165,7 +168,7 @@ pub(crate) async fn prepare_iggy_retirement(
 async fn commit_profile_change(
     db: &DatabaseConnection,
     change: ProfileChange,
-    relay_config: &RelayConfig,
+    relay_admission: &RelayAdmissionBinding<sea_orm::DatabaseTransaction>,
     retirement: Option<(PostgresJournalTransport, JournalRetirement)>,
 ) -> Result<(), EventDeliverySettingsError> {
     let ProfileChange {
@@ -186,10 +189,17 @@ async fn commit_profile_change(
     if retirement.is_some() {
         // The relay policy acquires its fence at READ COMMITTED before
         // examining other rows in this transaction.
-        relay_config
-            .verify_execution_admission_in_tx(&txn)
+        if let Err(error) = relay_admission
+            .admit_in_tx(&txn, &crate::runtime_preparation::relay_admission_context())
             .await
-            .map_err(reverse_error)?;
+        {
+            return match txn.rollback().await {
+                Ok(()) => Err(reverse_error(error)),
+                Err(rollback) => Err(reverse_error(format!(
+                    "{error}; relay admission rollback failed: {rollback}"
+                ))),
+            };
+        }
     }
     if txn.get_database_backend() == DbBackend::Postgres {
         txn.execute_unprepared("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('rustok.events.profile', 0))").await?;
@@ -250,8 +260,7 @@ pub(crate) async fn lock_offline_profile_on(
 pub(crate) async fn verify_outbox_resume_on(
     txn: &sea_orm::DatabaseTransaction,
 ) -> rustok_core::Result<()> {
-    IggyCutover::verify_standalone_drain_in_tx(txn).await?;
-    IggyCutover::verify_local_resume_in_tx(txn).await
+    rustok_outbox_storage::drain::verify_local_resume_in_tx(txn).await
 }
 
 /// Write and read back the owner profile in the caller's transaction.
@@ -472,9 +481,13 @@ mod tests {
             profile: EventDeliveryProfile::Iggy,
             actor_id: Uuid::nil(),
         };
-        let error = save_profile(&ctx, change, &RelayConfig::default(), None, |_| {
-            panic!("missing connector cannot prepare retirement")
-        })
+        let error = save_profile(
+            &ctx,
+            change,
+            &RelayAdmissionBinding::new(RelayConfig::default(), None),
+            None,
+            |_| panic!("missing connector cannot prepare retirement"),
+        )
         .await
         .unwrap_err();
         assert!(
@@ -499,9 +512,13 @@ mod tests {
             active_runtime: None,
             secrets: None,
         };
-        let result = save_profile(&ctx, change, &RelayConfig::default(), None, |_| {
-            panic!("legacy profile must not prepare retirement")
-        })
+        let result = save_profile(
+            &ctx,
+            change,
+            &RelayAdmissionBinding::new(RelayConfig::default(), None),
+            None,
+            |_| panic!("legacy profile must not prepare retirement"),
+        )
         .await;
         assert!(matches!(
             result,

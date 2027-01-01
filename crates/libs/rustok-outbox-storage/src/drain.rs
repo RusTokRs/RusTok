@@ -103,6 +103,19 @@ pub async fn verify_standalone_drain_in_tx(txn: &DatabaseTransaction) -> Result<
     Ok(())
 }
 
+/// Commit-time admission to resume local delivery. The caller retains
+/// the queue and historical-route locks through profile persistence.
+/// This is a native shared-storage invariant, not a broker command.
+/// Keep the queue -> cutover lock ordering used by profile retirement.
+pub async fn verify_local_resume_in_tx(txn: &DatabaseTransaction) -> Result<()> {
+    verify_standalone_drain_in_tx(txn).await?;
+    if txn.get_database_backend() == DatabaseBackend::Postgres {
+        txn.execute_unprepared("LOCK TABLE outbox_iggy_cutovers IN SHARE MODE NOWAIT")
+            .await?;
+    }
+    crate::OutboxConsumer::verify_local_resume(txn).await
+}
+
 /// Correlated guard against deleting or abandoning an open dispatch attempt.
 pub fn no_open_dispatch_attempt_predicate() -> Expr {
     Expr::cust(

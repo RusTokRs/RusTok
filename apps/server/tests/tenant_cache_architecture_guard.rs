@@ -144,7 +144,7 @@ fn outbox_keeps_transactional_transport_separate_from_delivery_effects() {
         .find("let transport = cancellable(stop, crate::outbox_database_transport(request.db))")
         .expect("Events admits the transactional SQL transport");
     let relay = owner[constructor..]
-        .find("crate::local_outbox_relay(request.db, target)")
+        .find(".local_relay(request.db, target, &request.relay_admission.policy)")
         .expect("acknowledged delivery uses a separate relay target");
     assert!(owner[constructor + relay..].contains("transport,"));
     let listener = factory

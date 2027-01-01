@@ -335,7 +335,19 @@ impl ModuleCommandProvider {
             template_version: validation.template_version.clone(),
             dependency_lock_digest: validation.lock_digest.clone(),
         };
-        let submitted = control.0.submit_build(command, archive).await;
+        let submitted = control
+            .0
+            .submit_build(command.clone(), archive)
+            .await
+            .and_then(|receipt| {
+                if receipt.matches_command(&command) {
+                    Ok(receipt)
+                } else {
+                    Err(ModuleAuthoringBuildError::Build(
+                        rustok_modules::ModuleBuildProtocolError::InvalidResult,
+                    ))
+                }
+            });
         let cleanup = fs::remove_dir_all(&temporary_root);
         let submitted = match (submitted, cleanup) {
             (Ok(submitted), Ok(())) => submitted,

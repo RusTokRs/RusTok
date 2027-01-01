@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use rustok_modules::{
-    ModuleAlloyAuthoredStageCommand, ModuleAlloyAuthoredStageResult, ModuleGovernanceError,
-    SeaOrmModuleGovernanceService,
+use rustok_modules_ports::{
+    AlloyReleaseGovernance, ModuleAlloyAuthoredStageCommand, ModuleAlloyAuthoredStageResult,
+    ModuleGovernanceError,
 };
 
 use crate::model::{is_release_approved, review_evidence_digest, review_reference};
@@ -11,46 +10,6 @@ use crate::{
     AlloyDraftRuntime, AlloyReleaseError, AlloyReleaseStageCommand, ExecutionContext,
     ExecutionPhase, Script, ScriptRegistry, ScriptTrigger,
 };
-
-/// Owner boundary used by Alloy to stage reviewed source. Marketplace state is
-/// never owned or written by Alloy; this trait allows a host transport adapter
-/// to replace the direct owner-service composition when processes split.
-#[async_trait]
-pub trait AlloyReleaseGovernance: Send + Sync {
-    async fn stage_alloy_authored(
-        &self,
-        command: ModuleAlloyAuthoredStageCommand,
-    ) -> Result<ModuleAlloyAuthoredStageResult, ModuleGovernanceError>;
-}
-
-/// Host-provided owner boundary used by Alloy HTTP and GraphQL transports.
-/// Alloy never owns marketplace persistence; the host injects this handle when
-/// composing the module routes and schema.
-#[derive(Clone)]
-pub struct AlloyReleaseGovernanceHandle(pub Arc<dyn AlloyReleaseGovernance>);
-
-#[async_trait]
-impl<T> AlloyReleaseGovernance for Arc<T>
-where
-    T: AlloyReleaseGovernance + ?Sized,
-{
-    async fn stage_alloy_authored(
-        &self,
-        command: ModuleAlloyAuthoredStageCommand,
-    ) -> Result<ModuleAlloyAuthoredStageResult, ModuleGovernanceError> {
-        self.as_ref().stage_alloy_authored(command).await
-    }
-}
-
-#[async_trait]
-impl AlloyReleaseGovernance for SeaOrmModuleGovernanceService {
-    async fn stage_alloy_authored(
-        &self,
-        command: ModuleAlloyAuthoredStageCommand,
-    ) -> Result<ModuleAlloyAuthoredStageResult, ModuleGovernanceError> {
-        SeaOrmModuleGovernanceService::stage_alloy_authored(self, command).await
-    }
-}
 
 /// Selects immutable Alloy source and review evidence before invoking the
 /// owner-owned module publication stage. A later source revision or a later
@@ -147,38 +106,43 @@ where
             .execute_publication_smoke(&smoke_script, &smoke_context)
             .await
             .map_err(|error| AlloyReleaseError::SandboxSmokeFailed(error.to_string()))?;
-        self.governance
-            .stage_alloy_authored(ModuleAlloyAuthoredStageCommand {
-                request_id: command.publish_request_id,
-                expected_revision: command.expected_publish_request_revision,
-                alloy_tenant_id: source.tenant_id,
-                alloy_script_id: source.script_id,
-                artifact_digest: command.artifact_digest,
-                source_digest: source.source_digest,
-                source_revision: source.revision,
-                descriptor,
-                parent_release: source.parent_release.clone(),
-                review_reference: review_reference(review),
-                review_digest: review_evidence_digest(review)?,
-                review_policy_revision: review.policy_revision.clone(),
-                reviewed_by_principal: serde_json::json!({
-                    "kind": "alloy_reviewer",
-                    "id": review.actor_id,
-                }),
-                sandbox_execution_id: smoke_evidence.execution_id,
-                sandbox_test_path: smoke_evidence.test_path,
-                sandbox_scenario_digest: smoke_evidence.scenario_digest,
-                sandbox_executor: smoke_evidence.executor,
-                sandbox_runtime_abi: smoke_evidence.runtime_abi,
-                sandbox_policy_digest: smoke_evidence.policy_digest,
-                sandbox_capability_grants: smoke_evidence.capability_grants,
-                context: command.context.clone(),
-                actor_can_manage_modules: command.actor_can_manage_modules,
-                actor_principal: serde_json::json!({
-                    "kind": "user",
-                    "id": command.context.actor_id,
-                }),
-            })
+        let owner_command = ModuleAlloyAuthoredStageCommand {
+            request_id: command.publish_request_id,
+            expected_revision: command.expected_publish_request_revision,
+            alloy_tenant_id: source.tenant_id,
+            alloy_script_id: source.script_id,
+            artifact_digest: command.artifact_digest,
+            source_digest: source.source_digest,
+            source_revision: source.revision,
+            descriptor,
+            parent_release: source.parent_release.clone(),
+            review_reference: review_reference(review),
+            review_digest: review_evidence_digest(review)?,
+            review_policy_revision: review.policy_revision.clone(),
+            reviewed_by_principal: serde_json::json!({
+                "kind": "alloy_reviewer",
+                "id": review.actor_id,
+            }),
+            sandbox_execution_id: smoke_evidence.execution_id,
+            sandbox_test_path: smoke_evidence.test_path,
+            sandbox_scenario_digest: smoke_evidence.scenario_digest,
+            sandbox_executor: smoke_evidence.executor,
+            sandbox_runtime_abi: smoke_evidence.runtime_abi,
+            sandbox_policy_digest: smoke_evidence.policy_digest,
+            sandbox_capability_grants: smoke_evidence.capability_grants,
+            context: command.context.clone(),
+            actor_can_manage_modules: command.actor_can_manage_modules,
+            actor_principal: serde_json::json!({
+                "kind": "user",
+                "id": command.context.actor_id,
+            }),
+        };
+        owner_command
+            .validate()
+            .map_err(|_| AlloyReleaseError::InvalidCommand)?;
+        let result = self
+            .governance
+            .stage_alloy_authored(owner_command.clone())
             .await
             .map_err(|error| match error {
                 conflict @ (ModuleGovernanceError::AlloyAuthoredStageIdempotencyConflict
@@ -190,7 +154,13 @@ where
                     AlloyReleaseError::GovernanceNotFound(not_found.to_string())
                 }
                 error => AlloyReleaseError::Governance(error.to_string()),
-            })
+            })?;
+        if !result.matches_command(&owner_command) {
+            return Err(AlloyReleaseError::Governance(
+                "selected staging receipt identity mismatch".into(),
+            ));
+        }
+        Ok(result)
     }
 }
 
@@ -200,11 +170,14 @@ fn script_error_to_release(error: crate::ScriptError) -> AlloyReleaseError {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
 
     use async_trait::async_trait;
-    use rustok_modules::ModuleAlloyAuthoredStageResult;
     use rustok_modules_ports::ArtifactReleaseRef;
+    use rustok_modules_ports::ModuleAlloyAuthoredStageResult;
     use rustok_sandbox::SandboxPolicy;
     use uuid::Uuid;
 
@@ -236,17 +209,30 @@ mod tests {
 
     #[derive(Default)]
     struct CapturingGovernance {
-        command: Mutex<Option<rustok_modules::ModuleAlloyAuthoredStageCommand>>,
+        substitute_receipt: AtomicBool,
+        command: Mutex<Option<rustok_modules_ports::ModuleAlloyAuthoredStageCommand>>,
     }
 
     #[async_trait]
     impl AlloyReleaseGovernance for CapturingGovernance {
         async fn stage_alloy_authored(
             &self,
-            command: rustok_modules::ModuleAlloyAuthoredStageCommand,
-        ) -> Result<ModuleAlloyAuthoredStageResult, rustok_modules::ModuleGovernanceError> {
-            *self.command.lock().expect("governance command lock") = Some(command);
+            command: rustok_modules_ports::ModuleAlloyAuthoredStageCommand,
+        ) -> Result<ModuleAlloyAuthoredStageResult, rustok_modules_ports::ModuleGovernanceError>
+        {
+            *self.command.lock().expect("governance command lock") = Some(command.clone());
             Ok(ModuleAlloyAuthoredStageResult {
+                request_id: command.request_id.clone(),
+                alloy_tenant_id: if self.substitute_receipt.load(Ordering::SeqCst) {
+                    Uuid::new_v4()
+                } else {
+                    command.alloy_tenant_id
+                },
+                alloy_script_id: command.alloy_script_id,
+                source_revision: command.source_revision,
+                source_digest: command.source_digest.clone(),
+                review_digest: command.review_digest.clone(),
+                idempotency_key: command.context.idempotency_key,
                 staging_id: "rpas_test".to_string(),
                 created: true,
                 attachment_revision: 2,
@@ -265,14 +251,25 @@ mod tests {
     impl AlloyImportedDraftPolicyProvider for CapturingParentPolicy {
         async fn resolve_policy(
             &self,
-            _tenant_id: Uuid,
+            tenant_id: Uuid,
             parent_release: &ArtifactReleaseRef,
-        ) -> Result<SandboxPolicy, AlloyImportedDraftPolicyError> {
+        ) -> Result<rustok_modules_ports::InstalledParentPolicy, AlloyImportedDraftPolicyError>
+        {
             self.parents
                 .lock()
                 .expect("parent policy lock")
                 .push(parent_release.clone());
-            Ok(SandboxPolicy::default())
+            Ok(rustok_modules_ports::InstalledParentPolicy {
+                tenant_id,
+                release: parent_release.clone(),
+                installation_id: Uuid::new_v4(),
+                installation_tenant_id: None,
+                policy_tenant_id: None,
+                admission_revision: 1,
+                capability_grant_revision: 1,
+                policy_grant_revision: 1,
+                policy: SandboxPolicy::default(),
+            })
         }
     }
 
@@ -292,7 +289,7 @@ mod tests {
         script.tenant_id = tenant_id;
         script.parent_release = Some(parent_release.clone());
         script.workspace.files.push(RhaiWorkspaceFile {
-            path: rustok_modules::ALLOY_PUBLICATION_SMOKE_TEST_PATH.to_string(),
+            path: rustok_modules_ports::ALLOY_PUBLICATION_SMOKE_TEST_PATH.to_string(),
             kind: RhaiWorkspaceFileKind::Test,
             contents: "true".to_string(),
         });
@@ -321,16 +318,17 @@ mod tests {
         let stager = RevisionedReleaseStager::new(runtime, storage, governance.clone());
         let source_digest = script.workspace.digest().expect("source digest");
 
+        let stage_command = AlloyReleaseStageCommand {
+            script_id: script.id,
+            expected_revision: script.version,
+            publish_request_id: "request-imported-fork".to_string(),
+            expected_publish_request_revision: 2,
+            artifact_digest: source_digest,
+            context: alloy_release_command_context(tenant_id, Uuid::new_v4(), Uuid::new_v4()),
+            actor_can_manage_modules: true,
+        };
         let staged = stager
-            .stage(AlloyReleaseStageCommand {
-                script_id: script.id,
-                expected_revision: script.version,
-                publish_request_id: "request-imported-fork".to_string(),
-                expected_publish_request_revision: 2,
-                artifact_digest: source_digest,
-                context: alloy_release_command_context(tenant_id, Uuid::new_v4(), Uuid::new_v4()),
-                actor_can_manage_modules: true,
-            })
+            .stage(stage_command.clone())
             .await
             .expect("stage imported fork");
 
@@ -349,6 +347,18 @@ mod tests {
                 .expect("parent policy lock")
                 .as_slice(),
             &[parent_release]
+        );
+        // A provider can return a well-formed but foreign receipt. Never
+        // project that receipt as publication success to either transport.
+        governance.substitute_receipt.store(true, Ordering::SeqCst);
+        assert_eq!(
+            stager
+                .stage(stage_command)
+                .await
+                .expect_err("foreign tenant receipt"),
+            crate::AlloyReleaseError::Governance(
+                "selected staging receipt identity mismatch".into()
+            ),
         );
     }
 }

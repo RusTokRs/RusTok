@@ -120,14 +120,6 @@ pub(super) fn valid_media_type_for(kind: ArtifactPayloadKind, media_type: &str) 
     kind.supports_media_type(media_type)
 }
 
-pub(super) fn valid_repository_segment(value: &str) -> bool {
-    value.chars().all(|character| {
-        character.is_ascii_lowercase()
-            || character.is_ascii_digit()
-            || matches!(character, '-' | '_' | '.')
-    })
-}
-
 pub(super) fn optional_uuid_from_row(
     row: &sea_orm::QueryResult,
     column: &str,

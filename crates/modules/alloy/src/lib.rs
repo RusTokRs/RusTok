@@ -10,6 +10,10 @@
 use rustok_sandbox::{CapabilityBrokerRouter, ExecutorRegistry, SandboxRuntime};
 
 #[cfg(feature = "server")]
+mod script_assist;
+#[cfg(feature = "server")]
+pub use alloy_ports::SharedAlloyScriptAssistPort;
+#[cfg(feature = "server")]
 pub mod api;
 #[cfg(feature = "server")]
 mod artifact;
@@ -127,8 +131,8 @@ pub use runner::{
 pub use runtime::{AlloyRuntime, ScopedAlloyRuntime, SharedAlloyRuntime, build_alloy_runtime};
 #[cfg(feature = "server")]
 pub use sandbox_request::{
-    AlloyDraftBindingError, AlloyDraftEntitySnapshot, AlloyDraftInput, AlloyDraftRequestBuilder,
-    AlloyDraftRequestError, AlloyDraftRuntime, AlloyExecutionEvidence,
+    AlloyDraftBindingError, AlloyDraftEntitySnapshot, AlloyDraftExecution, AlloyDraftInput,
+    AlloyDraftRequestBuilder, AlloyDraftRequestError, AlloyDraftRuntime, AlloyExecutionEvidence,
     AlloyImportedDraftPolicyError, AlloyImportedDraftPolicyProvider,
     AlloyImportedDraftPolicyProviderHandle,
 };

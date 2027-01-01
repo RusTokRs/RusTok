@@ -530,3 +530,119 @@ Events owner admission is claimed.
   unresolved inbox rows. Canonical group reuse is possible only without
   neutral receipt history under the global check. This is not yet wired into
   an operator release workflow; module-build and other owners remain pending.
+
+## Selected Outbox relay runtime (2027-01-01)
+
+The prepared SQL delivery graph still constructs the actual native routed
+Outbox participant under existing admission rules, then supplies the selected
+`rustok-outbox-ports::SharedOutboxRelayRuntimePort` to `RelayRuntimeConfig`.
+Supervisor and telemetry use that handle; no native worker fallback or second
+relay is constructed. The worker checks returned bounded/durable outcome
+counters and keeps the original cooperative stop/join behavior. Native local
+route creation and resume preflight remain in delivery composition, not the
+worker. Both existing delivery routes retain their identities.
+
+Remaining native policy admission, retention and historical broker drain
+must be separated before removing the Outbox root. Iggy Connector is a
+separate owner boundary. The selected-handle slice does not certify live
+PostgreSQL/Iggy profile cutover.
+
+Scoped verification: 186 passing Rust cases (97 Events profile-control, 81
+native Outbox, seven portable and one SQLite clone-pass integration), eight
+ignored. The clone-pass fixture explicitly checks foreign tenant rejection
+before any claim, then uses a platform service identity for two concurrent
+selected passes. Outbox FBA, the locked owner table, provider runtime-order
+and its mutation fixture, retention/metrics, Marketplace listing event,
+money query/index and Blog/Comments relay source checks pass. Broader Inventory
+source and database concurrency checks retain exactly their baseline HEAD
+failures (17 Inventory source/digest pins, two Forum/Comments source pins), not
+regressions introduced by this slice. No live PostgreSQL/Iggy acceptance.
+Locked offline production checks also passed for `rustok-outbox-service`
+(`service` feature) and `rustok-server --no-default-features` library plus the
+`event_bus_runtime_guard` test target. The latter was compiled, not executed.
+The portable normal/build graph excludes Outbox native, SeaORM, SQLx and Iggy.
+
+## Selected Outbox retention (2027-01-01)
+
+The configured native retention participant is selected once during runtime
+preparation. `OutboxRetentionRuntimeConfig` holds its exact bounded policy and
+`SharedOutboxRetentionPort`; the supervisor invokes that port and validates the
+result without native reconstruction or a second report DTO. Independent
+owner-receipt pruning continues to use the storage capability and the same
+canonical report shape; no Iggy event-queue tables are required. Existing
+cooperative shutdown, bounded retry and failure metrics remain. The native
+Outbox root remains for execution policy, route composition and broker drain.
+
+Verification: 247 passed Rust cases (98 Events profile-control, 81 native
+Outbox, nine portable, 58 storage and one SQLite permanent publication
+identity regression); ten ignored. Actual selected retention refuses a foreign
+tenant, mismatched policy and missing deadline before pruning an acknowledged
+row; the valid request deletes once and a later sweep reports zero. The
+substituted selected response test refuses a foreign policy without fallback.
+Strict Outbox FBA, locked owner table, runtime-order mutation fixtures,
+retention/metrics and relay source checks passed. Locked offline receipt-only
+Events (no native Outbox in the normal/build graph), standalone Outbox service
+and core server library plus mounted event delivery test-target compilation
+passed. No live PostgreSQL/Iggy execution or deployed acceptance claimed.
+
+## Selected relay policy admission (2027-01-01)
+
+The host selects `RelayAdmissionBinding<DatabaseTransaction>` once from the
+configured relay policy and Outbox owner. Events' SQL graph preparation borrows
+its own transaction, validates exact evidence before committing, and refuses
+withdrawal or mismatched evidence before preparing effects or opening a
+broker. Online profile reversal uses the same port before the profile/journal
+fences, and offline successor retirement uses it in its existing transaction
+before owner/source fences. Failed admission explicitly rolls back the startup
+or online admission transaction; offline settlement has its existing rollback
+path. SQL claim authority and persistent policy/CAS readback are unchanged.
+Iggy-only startup does not invoke relay admission. Remaining root edges are
+historical broker drain / route composition and Iggy Connector.
+
+Verification: 203 distinct passing Rust cases (100 Events profile-control,
+81 native Outbox, ten portable, 12 SQLite direct-SQL integrations), eight
+ignored. Selected native admission binds and rolls back with the caller;
+withdrawal and foreign tenant leave the policy unbound; a substituted response
+from the actual startup path rolls back the already-bound policy before
+preparing effects. All 12 SQLite integration cases pass after repairing seven
+stale fixtures: BLOB UUID predicates that previously matched zero rows,
+consistent timestamp encoding, stable live-claim time budget and refusal of
+terminal-state replacement. No production trigger or retention/claim fence
+was relaxed. Strict FBA, locked owner table, source guards and portable purity
+passed. Locked offline standalone Outbox service and server library plus
+`event_bus_runtime_guard` test target compiled with `mod-forum,mod-social_graph`
+(including actual offline retirement host composition). No live PostgreSQL/Iggy
+or deployment acceptance claimed.
+
+## Selected local route and shared drain (2027-01-01)
+
+The host supplies the native `OutboxRuntimeFactory` through the portable
+associated-type composition contract. Events passes its acknowledged decorated
+target, database and admitted policy; the factory selects the exact persistent
+`server-local` route and configured retention participant, without performing
+SQL or starting a worker. The returned local runtime binds the exact policy and
+route before graph publication. Withdrawal refuses preparation before database
+or effects; a substituted route cannot publish a graph. A failed construction
+after successful relay policy admission does not undo that separate, durable
+policy fence. Historical broker-only drain construction is still native.
+
+Queue drain and commit-time local resume are canonical shared native storage
+contracts, not Iggy client operations. The former `IggyCutover` forwarding
+methods are removed. Both online and offline reverse profile transitions
+reuse the combined borrowed `verify_local_resume_in_tx` check: queue drain
+locks, then historical cutover lock, then completion-schema and outstanding
+route checks; the profile transaction keeps all locks. Standalone CLI and
+source settlement reuse the same queue drain. Startup local resume remains
+the distinct read-only check (pending local rows are allowed).
+
+Scoped verification: 250 passing Rust cases (101 Events profile-control,
+81 Outbox, 10 portable, 58 storage), ten ignored. Actual local graph rejects
+a withdrawn or substituted factory; the shared drain regression refuses
+missing completion storage within the borrowed transaction and admits the
+repaired settled queue. Strict Outbox FBA, the locked owner table, portable
+normal/build purity, retention/metrics, runtime-order and mutation fixtures,
+cache (34 invariants) and both Pages delivery source guards pass.
+Standalone Outbox service and server library with `mod-forum,mod-social_graph`
+plus `event_bus_runtime_guard`, `tenant_cache_architecture_guard` and
+`tenant_generation_delivery_gate_guard` test targets compile (not executed).
+No live PostgreSQL/Iggy or deployed acceptance claimed.

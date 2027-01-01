@@ -210,6 +210,8 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     #[cfg(feature = "mod-alloy")]
     let host = if let Some(alloy_runtime) = ctx.shared_get::<alloy::SharedAlloyRuntime>() {
         let storage = ctx.shared_get::<rustok_storage::StorageRuntime>();
+        let host =
+            host.with_shared_value(alloy::SharedAlloyScriptAssistPort(alloy_runtime.0.clone()));
         let host = host.with_shared_value(alloy_runtime);
         let host = host.with_shared_value(
             crate::services::registry_governance::alloy_release_governance_handle(ctx.db_clone()),

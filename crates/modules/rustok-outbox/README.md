@@ -52,6 +52,7 @@ use the storage library with its own database and compose delivery separately.
 - `OutboxModule`
 - `OutboxTransport`
 - `TransactionalEventWriter`
+- [`OutboxRelayPort` and selected runtime](ports/README.md)
 - `OutboxRelay`
 - `OutboxRetention`
 - `migration`

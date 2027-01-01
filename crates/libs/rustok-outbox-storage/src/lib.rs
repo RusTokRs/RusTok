@@ -1,10 +1,6 @@
 //! Shared local persistence for the platform Outbox. Event delivery belongs to the relay.
 
-/// Maximum candidate IDs per bounded event or receipt retention delete.
-pub const MAX_RETENTION_BATCH_SIZE: u64 = 10_000;
-
-/// Default bounded batch for event and owner-operation receipt retention.
-pub const DEFAULT_RETENTION_BATCH_SIZE: u64 = 500;
+pub use rustok_outbox_ports::{DEFAULT_RETENTION_BATCH_SIZE, MAX_RETENTION_BATCH_SIZE};
 
 pub mod consumers;
 pub mod drain;

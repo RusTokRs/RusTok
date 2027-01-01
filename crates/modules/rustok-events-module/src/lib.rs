@@ -99,7 +99,7 @@ pub use local_delivery::{
 #[cfg(feature = "outbox-worker")]
 pub mod outbox_relay_worker;
 #[cfg(feature = "outbox-worker")]
-pub use outbox_relay_worker::{local_outbox_relay, verify_local_outbox_resume};
+pub use event_runtime::verify_local_outbox_resume;
 #[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
 mod event_runtime;
 #[cfg(feature = "receipt-retention")]

@@ -1,15 +1,14 @@
 //! Supervision of the Events Outbox delivery route.
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures_util::FutureExt;
 use rustok_api::{PortActor, PortContext};
-use rustok_core::events::EventTransport;
-use rustok_outbox::{OutboxRelay, OutboxRelayPort, OutboxRelayRunOnceRequest};
-pub use rustok_outbox::{RelayConfig, RelayMetricsSnapshot};
+pub use rustok_outbox_ports::RelayMetricsSnapshot;
+use rustok_outbox_ports::{
+    OutboxRelayPort, OutboxRelayRunOnceRequest, SharedOutboxRelayRuntimePort, relay_poll_delay,
+};
 use rustok_runtime::{may_admit_next_worker_operation, wait_for_worker_retry_or_stop};
-use sea_orm::DatabaseConnection;
 use tokio::task::JoinHandle;
 
 static OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -17,18 +16,15 @@ static OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone)]
 pub struct RelayRuntimeConfig {
     pub interval: Duration,
-    pub relay: OutboxRelay,
+    pub relay: SharedOutboxRelayRuntimePort,
 }
 
 impl RelayRuntimeConfig {
-    pub fn new(interval: Duration, relay: OutboxRelay, policy: RelayConfig) -> Self {
-        Self {
-            interval,
-            relay: relay.with_config(policy),
-        }
+    pub fn new(interval: Duration, relay: SharedOutboxRelayRuntimePort) -> Self {
+        Self { interval, relay }
     }
 
-    pub async fn verify_startup_route(&self) -> rustok_core::Result<()> {
+    pub async fn verify_startup_route(&self) -> Result<(), rustok_api::PortError> {
         self.relay.verify_startup_route().await
     }
 
@@ -48,19 +44,6 @@ pub fn outbox_relay_supervisor_metrics_snapshot() -> OutboxRelaySupervisorMetric
     }
 }
 
-/// Admit local delivery without abandoning durable legacy route obligations.
-/// This check is available even when no Iggy client is linked.
-pub async fn verify_local_outbox_resume(
-    db: &impl sea_orm::ConnectionTrait,
-) -> rustok_core::Result<()> {
-    rustok_outbox_storage::OutboxConsumer::verify_local_resume(db).await
-}
-
-/// Preserve the established local delivery identity across restarts.
-pub fn local_outbox_relay(db: &DatabaseConnection, target: Arc<dyn EventTransport>) -> OutboxRelay {
-    OutboxRelay::new(db.clone(), target).with_delivery_route("server-local")
-}
-
 pub fn spawn_outbox_relay_worker(
     config: RelayRuntimeConfig,
     stop_rx: tokio::sync::watch::Receiver<bool>,
@@ -71,14 +54,16 @@ pub fn spawn_outbox_relay_worker(
         move || {
             let relay = config.relay.clone();
             async move {
+                let request = OutboxRelayRunOnceRequest {
+                    max_batch_hint: None,
+                };
                 if let Err(error) = OutboxRelayPort::process_pending_once(
-                    &relay,
+                    relay.as_ref(),
                     outbox_relay_worker_context(),
-                    OutboxRelayRunOnceRequest {
-                        max_batch_hint: None,
-                    },
+                    request.clone(),
                 )
                 .await
+                .and_then(|report| report.validate(&request))
                 {
                     tracing::error!(
                         kind = ?error.kind,
@@ -126,12 +111,7 @@ async fn supervise_outbox_relay<F, Fut>(
             .await;
         match outcome {
             Ok(()) => {
-                if wait_for_worker_retry_or_stop(
-                    OutboxRelay::next_poll_delay(interval),
-                    &mut stop_rx,
-                )
-                .await
-                {
+                if wait_for_worker_retry_or_stop(relay_poll_delay(interval), &mut stop_rx).await {
                     return;
                 }
             }
@@ -194,6 +174,72 @@ mod outbox_relay_shutdown_tests {
         fn as_any(&self) -> &dyn Any {
             self
         }
+    }
+
+    struct SelectedRelay {
+        stop: tokio::sync::watch::Sender<bool>,
+        calls: AtomicU64,
+        preflight: AtomicU64,
+    }
+
+    #[async_trait::async_trait]
+    impl OutboxRelayPort for SelectedRelay {
+        async fn process_pending_once(
+            &self,
+            context: PortContext,
+            request: OutboxRelayRunOnceRequest,
+        ) -> Result<rustok_outbox_ports::OutboxRelayRunOnceProjection, rustok_api::PortError>
+        {
+            rustok_outbox_ports::require_outbox_relay_policy(&context)?;
+            assert_eq!(request.max_batch_hint, None);
+            assert_eq!(self.preflight.load(Ordering::Relaxed), 1);
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            self.stop.send(true).expect("worker stop receiver");
+            Ok(rustok_outbox_ports::OutboxRelayRunOnceProjection {
+                claimed_count: 1,
+                success_total: 1,
+                failure_total: 0,
+                retry_total: 0,
+                dlq_total: 0,
+                processed_total: 1,
+            })
+        }
+    }
+    #[async_trait::async_trait]
+    impl rustok_outbox_ports::OutboxRelayRuntimePort for SelectedRelay {
+        async fn verify_startup_route(&self) -> Result<(), rustok_api::PortError> {
+            self.preflight.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+        fn metrics(&self) -> RelayMetricsSnapshot {
+            RelayMetricsSnapshot {
+                processed_total: self.calls.load(Ordering::Relaxed),
+                ..Default::default()
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn worker_preflight_dispatch_and_metrics_use_the_same_selected_runtime() {
+        let (stop, stop_rx) = tokio::sync::watch::channel(false);
+        let selected = Arc::new(SelectedRelay {
+            stop,
+            calls: AtomicU64::new(0),
+            preflight: AtomicU64::new(0),
+        });
+        let config = RelayRuntimeConfig::new(Duration::from_millis(5), selected.clone());
+        config
+            .verify_startup_route()
+            .await
+            .expect("selected preflight");
+        assert_eq!(config.metrics().processed_total, 0);
+        let worker = spawn_outbox_relay_worker(config.clone(), stop_rx);
+        tokio::time::timeout(Duration::from_secs(2), worker)
+            .await
+            .expect("selected pass finishes")
+            .expect("worker joins");
+        assert_eq!(config.metrics().processed_total, 1);
+        assert_eq!(selected.calls.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test]
@@ -279,10 +325,19 @@ mod outbox_relay_shutdown_tests {
             started: Mutex::new(Some(started_tx)),
             complete: Mutex::new(Some(complete_rx)),
         });
-        let relay = local_outbox_relay(&db, transport).with_config(RelayConfig {
+        let policy = RelayConfig {
             worker_id: "graceful-outbox-relay".to_string(),
             ..RelayConfig::default()
-        });
+        };
+        let relay = rustok_outbox_ports::OutboxRuntimeFactory::local_relay(
+            &rustok_outbox::NativeOutboxRuntimeFactory,
+            &db,
+            transport,
+            &policy,
+        )
+        .unwrap()
+        .into_selected(&policy)
+        .unwrap();
         let (stop, stop_rx) = tokio::sync::watch::channel(false);
         let supervisor = spawn_outbox_relay_worker(
             RelayRuntimeConfig {

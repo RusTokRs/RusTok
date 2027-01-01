@@ -229,12 +229,7 @@ pub(crate) fn publish_request_create_identity(
     Ok((format!("rpr_{command_digest}"), command_digest))
 }
 
-pub(crate) fn is_sha256_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
+pub(crate) use rustok_modules_ports::is_sha256_hex;
 
 pub(crate) fn registry_publish_artifact_storage_key(
     checksum_sha256: &str,

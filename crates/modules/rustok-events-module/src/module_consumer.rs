@@ -550,7 +550,7 @@ mod tests {
             assert_eq!(settled["neutral_receipt_settlement_verified"], true);
             assert_eq!(settled["retirement_authorized"], false);
             let retired = new_observer.retire_successor_to_outbox(
-                &db, &groups, &[], &old_route, observation, actor, rustok_outbox::RelayConfig::default(),
+                &db, &groups, &[], &old_route, observation, actor, rustok_outbox_ports::RelayAdmissionBinding::new(rustok_outbox_ports::RelayConfig::default(), Some(std::sync::Arc::new(rustok_outbox::OutboxRelayAdmission))),
             ).await?;
             assert_eq!(retired["outbox_profile_committed"], true);
             assert_eq!(crate::desired_profile(&db, EventDeliveryProfile::Iggy).await.map_err(|error| error.to_string())?, EventDeliveryProfile::Outbox);
@@ -568,8 +568,15 @@ mod tests {
             assert!(outbox.publish(second.clone()).await.is_err());
             outbox.publish(fresh.clone()).await?;
             let local = Arc::new(rustok_core::events::AcknowledgedModuleDelivery::new(listeners.clone())?);
-            let relay = crate::local_outbox_relay(&db, local);
-            assert_eq!(relay.process_pending_once(None).await?, 1);
+            let policy = rustok_outbox_ports::RelayConfig::default();
+            let relay = rustok_outbox_ports::OutboxRuntimeFactory::local_relay(
+                &rustok_outbox::NativeOutboxRuntimeFactory, &db, local, &policy,
+            )?.into_selected(&policy)?;
+            let projection = relay.process_pending_once(
+                crate::runtime_preparation::relay_admission_context(),
+                rustok_outbox_ports::OutboxRelayRunOnceRequest { max_batch_hint: None },
+            ).await?;
+            assert_eq!(projection.claimed_count, 1);
             assert_eq!(effects.completed.load(Ordering::SeqCst), 3);
             println!("outbox resumed and delivered new event");
 

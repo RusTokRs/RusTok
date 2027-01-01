@@ -1,6 +1,5 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::str::FromStr;
 use uuid::Uuid;
 
 use rustok_modules_ports::ArtifactReleaseRef;
@@ -9,17 +8,7 @@ use super::trigger::ScriptTrigger;
 use super::{RhaiWorkspace, SourceProvenance};
 
 pub type ScriptId = Uuid;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ScriptStatus {
-    #[default]
-    Draft,
-    Active,
-    Paused,
-    Disabled,
-    Archived,
-}
+pub use alloy_ports::ScriptStatus;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Script {
@@ -112,36 +101,5 @@ impl Script {
     pub fn archive(&mut self) {
         self.status = ScriptStatus::Archived;
         self.updated_at = Utc::now();
-    }
-}
-
-impl ScriptStatus {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Draft => "draft",
-            Self::Active => "active",
-            Self::Paused => "paused",
-            Self::Disabled => "disabled",
-            Self::Archived => "archived",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        value.parse().ok()
-    }
-}
-
-impl FromStr for ScriptStatus {
-    type Err = ();
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "draft" => Ok(Self::Draft),
-            "active" => Ok(Self::Active),
-            "paused" => Ok(Self::Paused),
-            "disabled" => Ok(Self::Disabled),
-            "archived" => Ok(Self::Archived),
-            _ => Err(()),
-        }
     }
 }

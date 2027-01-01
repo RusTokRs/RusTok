@@ -40,7 +40,6 @@ hex = { workspace = true, optional = true }
 [features]
 default = ["runtime"]
 runtime = [
-    "dep:alloy",
     "dep:async-trait",
     "dep:chrono",
     "dep:rmcp",
@@ -55,6 +54,7 @@ runtime = [
     "dep:tracing",
     "dep:uuid",
 ]
+alloy-owner = ["runtime", "dep:alloy"]
 migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm-migration"]
 persistence = ["runtime", "migrations", "dep:base64", "dep:hex", "dep:rand", "dep:sea-orm"]
 auth-context = ["runtime", "rustok-api/server"]

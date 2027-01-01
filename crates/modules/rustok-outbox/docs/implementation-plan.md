@@ -1392,3 +1392,129 @@ checkpoint still records broker acceptance, not proof that every remote
 consumer completed. Remote consumer owners must keep their durable inbox,
 cursor and replay contracts explicit. Compilation and live-broker tests
 remain pending.
+
+## Selected relay runtime contract (2027-01-01)
+
+The existing platform-scoped `OutboxRelayPort` and pass request/projection now
+live in [`rustok-outbox-ports`](../ports/README.md). Native `OutboxRelay`
+implements both the relay command and the trusted in-process runtime handle.
+The selected handle binds startup route preflight, dispatch and lifetime
+metrics to the same configured instance. The shared pass validator checks
+bounded claims and exact durable outcome totals on the successful path;
+checked addition rejects malformed overflow. Per-pass identity is not a
+business command replay receipt. State and side effects, including fencing,
+route checkpoint and retry/DLQ semantics, remain in the owner. The standalone
+and embedded worker use the same portable bounded jitter implementation.
+
+Remaining: publish policy admission, retention and historical broker-drain
+capabilities before removing the Events → Outbox root dependency. Live
+PostgreSQL and Iggy restart/delivery acceptance remains distinct.
+
+Scoped verification: 186 passing Rust cases (97 Events profile-control, 81
+native Outbox, seven portable and one SQLite clone-pass integration), eight
+ignored. The clone-pass fixture explicitly checks foreign tenant rejection
+before any claim, then uses a platform service identity for two concurrent
+selected passes. Outbox FBA, the locked owner table, provider runtime-order
+and its mutation fixture, retention/metrics, Marketplace listing event,
+money query/index and Blog/Comments relay source checks pass. Broader Inventory
+source and database concurrency checks retain exactly their baseline HEAD
+failures (17 Inventory source/digest pins, two Forum/Comments source pins), not
+regressions introduced by this slice. No live PostgreSQL/Iggy acceptance.
+Locked offline production checks also passed for `rustok-outbox-service`
+(`service` feature) and `rustok-server --no-default-features` library plus the
+`event_bus_runtime_guard` test target. The latter was compiled, not executed.
+The portable normal/build graph excludes Outbox native, SeaORM, SQLx and Iggy.
+
+## Selected retention contract (2027-01-01)
+
+The defining portable package now owns the retention configuration, its bounds
+and validation, and the exact policy/result pair. Native `OutboxRetention`
+implements `OutboxRetentionPort` and checks platform actor, deadline,
+invocation key and exact configured policy before any database action. The
+selected consumer verifies returned policy, per-category batch limits, disabled
+failed/receipt-window counts and exhausted-batch evidence. No same-key replay
+receipt is claimed for a sweep that may commit multiple bounded transactions.
+Storage uses the same portable default and maximum for its independent receipt
+maintenance. The owner SQL deletion path and all policy, consumer-registration,
+acknowledgement, open-attempt, row and permanent-identity checks are unchanged.
+Remaining: selected relay execution-policy admission and historical broker drain.
+
+Verification: 247 passed Rust cases (98 Events profile-control, 81 native
+Outbox, nine portable, 58 storage and one SQLite permanent publication
+identity regression); ten ignored. Actual selected retention refuses a foreign
+tenant, mismatched policy and missing deadline before pruning an acknowledged
+row; the valid request deletes once and a later sweep reports zero. The
+substituted selected response test refuses a foreign policy without fallback.
+Strict Outbox FBA, locked owner table, runtime-order mutation fixtures,
+retention/metrics and relay source checks passed. Locked offline receipt-only
+Events (no native Outbox in the normal/build graph), standalone Outbox service
+and core server library plus mounted event delivery test-target compilation
+passed. No live PostgreSQL/Iggy execution or deployed acceptance claimed.
+
+## Selected relay execution admission (2027-01-01)
+
+Portable `RelayConfig`, validation and cluster bound are defined once in
+`rustok-outbox-ports`. `OutboxRelayAdmissionPort` accepts the host-selected
+native transaction and exact policy under platform service authority. The
+native owner uses the existing canonical SQL execution-policy lock and
+binding/readback, also verifying the held policy after database clock
+admission. The native standalone helper and claim path share that SQL
+implementation, not a duplicate policy. Returned evidence matches the full
+requested local configuration and bounded observed cluster cap. It is a
+transaction-local admission, not durable command replay or a capacity lease.
+
+Events' SQL runtime startup, online reverse profile transition and offline
+successor retirement now consume the selected `RelayAdmissionBinding`.
+Withdrawal fails closed; mismatched evidence rolls back the caller's
+transaction before effects. The original READ COMMITTED, policy -> profile
+-> journal/Outbox and claim lock ordering remains owner authority. No RPC
+can replace the borrowed native transaction. Historical broker drain and
+native route creation still require the Outbox runtime.
+
+Verification: 203 distinct passing Rust cases (100 Events profile-control,
+81 native Outbox, ten portable, 12 SQLite direct-SQL integrations), eight
+ignored. Selected native admission binds and rolls back with the caller;
+withdrawal and foreign tenant leave the policy unbound; a substituted response
+from the actual startup path rolls back the already-bound policy before
+preparing effects. All 12 SQLite integration cases pass after repairing seven
+stale fixtures: BLOB UUID predicates that previously matched zero rows,
+consistent timestamp encoding, stable live-claim time budget and refusal of
+terminal-state replacement. No production trigger or retention/claim fence
+was relaxed. Strict FBA, locked owner table, source guards and portable purity
+passed. Locked offline standalone Outbox service and server library plus
+`event_bus_runtime_guard` test target compiled with `mod-forum,mod-social_graph`
+(including actual offline retirement host composition). No live PostgreSQL/Iggy
+or deployment acceptance claimed.
+
+## Selected local route and shared drain (2027-01-01)
+
+The host supplies the native `OutboxRuntimeFactory` through the portable
+associated-type composition contract. Events passes its acknowledged decorated
+target, database and admitted policy; the factory selects the exact persistent
+`server-local` route and configured retention participant, without performing
+SQL or starting a worker. The returned local runtime binds the exact policy and
+route before graph publication. Withdrawal refuses preparation before database
+or effects; a substituted route cannot publish a graph. A failed construction
+after successful relay policy admission does not undo that separate, durable
+policy fence. Historical broker-only drain construction is still native.
+
+Queue drain and commit-time local resume are canonical shared native storage
+contracts, not Iggy client operations. The former `IggyCutover` forwarding
+methods are removed. Both online and offline reverse profile transitions
+reuse the combined borrowed `verify_local_resume_in_tx` check: queue drain
+locks, then historical cutover lock, then completion-schema and outstanding
+route checks; the profile transaction keeps all locks. Standalone CLI and
+source settlement reuse the same queue drain. Startup local resume remains
+the distinct read-only check (pending local rows are allowed).
+
+Scoped verification: 250 passing Rust cases (101 Events profile-control,
+81 Outbox, 10 portable, 58 storage), ten ignored. Actual local graph rejects
+a withdrawn or substituted factory; the shared drain regression refuses
+missing completion storage within the borrowed transaction and admits the
+repaired settled queue. Strict Outbox FBA, the locked owner table, portable
+normal/build purity, retention/metrics, runtime-order and mutation fixtures,
+cache (34 invariants) and both Pages delivery source guards pass.
+Standalone Outbox service and server library with `mod-forum,mod-social_graph`
+plus `event_bus_runtime_guard`, `tenant_cache_architecture_guard` and
+`tenant_generation_delivery_gate_guard` test targets compile (not executed).
+No live PostgreSQL/Iggy or deployed acceptance claimed.

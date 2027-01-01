@@ -84,7 +84,7 @@ fn every_runtime_transport_uses_the_canonical_listener_gate() {
             "let target =",
             "LocalEventDeliveryTransport::new(",
             "listener_bus.clone(),",
-            "crate::local_outbox_relay(request.db, target)",
+            ".local_relay(request.db, target, &request.relay_admission.policy)",
         ],
     );
 

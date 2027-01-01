@@ -18,7 +18,24 @@ const plan = read('crates/modules/rustok-outbox/docs/implementation-plan.md');
 const central = read('docs/modules/registry.md');
 const pkg = json('package.json');
 const lib = read('crates/modules/rustok-outbox/src/lib.rs');
-const ports = read('crates/modules/rustok-outbox/src/ports.rs');
+const ports = read(registry.in_process_provider_impl.declaration_source);
+const implementation = read(registry.in_process_provider_impl.source);
+const relayAdmission = read('crates/modules/rustok-outbox/ports/src/relay_admission.rs');
+const runtimeFactory = read('crates/modules/rustok-outbox/ports/src/runtime_factory.rs');
+const drainStorage = read('crates/libs/rustok-outbox-storage/src/drain.rs');
+if (!runtimeFactory.includes('pub trait OutboxRuntimeFactory') || !runtimeFactory.includes('LOCAL_OUTBOX_ROUTE: &str = "server-local"') || !runtimeFactory.includes('self.route != LOCAL_OUTBOX_ROUTE || &self.policy != policy')) fail('local relay factory must verify the admitted identity and policy');
+if (!drainStorage.includes('verify_standalone_drain_in_tx(txn).await?;') || !drainStorage.includes('LOCK TABLE outbox_iggy_cutovers IN SHARE MODE NOWAIT') || !drainStorage.includes('crate::OutboxConsumer::verify_local_resume(txn).await')) fail('borrowed resume must retain queue and historical route fences');
+const preparation = read('crates/modules/rustok-events-module/src/runtime_preparation.rs');
+const profileControl = read('crates/modules/rustok-events-module/src/profile_control.rs');
+const eventRuntime = read('crates/modules/rustok-events-module/src/event_runtime.rs');
+const hostFactory = read('apps/server/src/services/event_transport_factory.rs');
+if (!relayAdmission.includes('pub trait OutboxRelayAdmissionPort') || !relayAdmission.includes('type Transaction: Sync') || !relayAdmission.includes('evidence.validate(&self.policy)?')) fail('relay admission must bind selected borrowed transaction evidence');
+if (!implementation.includes('impl rustok_outbox_ports::OutboxRelayAdmissionPort for OutboxRelayAdmission') || !implementation.includes('policy.verify_execution_admission_in_tx(txn)')) fail('relay admission owner implementation missing');
+if (!/request\s*\.relay_admission\s*\.admit_in_tx\(&txn, &relay_admission_context\(\)\)/.test(preparation) || !preparation.includes('txn.rollback().await') || !preparation.includes('txn.commit().await')) fail('startup owns selected transaction and settlement');
+if (!profileControl.includes('.admit_in_tx(&txn, &crate::runtime_preparation::relay_admission_context())') || !eventRuntime.includes('.admit_in_tx(txn, &crate::runtime_preparation::relay_admission_context())')) fail('profile and offline retirement must borrow the selected admission');
+if (!hostFactory.includes('outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory))')) fail('host must select the actual Outbox runtime factory');
+if (!implementation.includes('impl rustok_outbox_ports::OutboxRuntimeFactory for NativeOutboxRuntimeFactory')) fail('native factory missing');
+if (!hostFactory.includes('Some(Arc::new(rustok_outbox::OutboxRelayAdmission))')) fail('host must select the actual native admission owner');
 const relayWorker = read('crates/modules/rustok-events-module/src/outbox_relay_worker.rs');
 if (pkg.scripts?.['verify:outbox:fba'] !== 'node scripts/verify/verify-outbox-fba.mjs && npm run verify:owner:fba-runtime-order') fail('package script verify:outbox:fba drift');
 const contractId = 'outbox.relay_control';
@@ -43,8 +60,11 @@ if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "cont
   const surface = requirePortSurface(lib, registry);
   if (!surface.ok) fail(surface.message);
 }
-for (const marker of ['trait OutboxRelayPort', 'impl OutboxRelayPort for crate::OutboxRelay', 'require_outbox_relay_policy(&context)?', 'PortCallPolicy::write()', 'OutboxRelayRunOnceProjection', 'PortErrorKind::Validation', 'outbox.idempotency_required']) {
+for (const marker of ['trait OutboxRelayPort', 'trait OutboxRelayRuntimePort', 'SharedOutboxRelayRuntimePort', 'PortCallPolicy::write()', 'OutboxRelayRunOnceProjection', 'PortErrorKind::Validation', 'outbox.idempotency_required']) {
   if (!ports.includes(marker)) fail(`ports marker missing ${marker}`);
+}
+for (const marker of ['impl OutboxRelayPort for crate::OutboxRelay', 'require_outbox_relay_policy(&context)?', 'report.validate(&request)?', 'impl OutboxRelayRuntimePort for crate::OutboxRelay']) {
+  if (!implementation.includes(marker)) fail(`native provider marker missing ${marker}`);
 }
 if (!JSON.stringify(registry).includes('relay_metrics_projection_preserved')) fail('registry missing relay metrics assertion');
 if (!ports.includes('Serialize, Deserialize')) fail('FBA DTOs must be serializable');
@@ -53,12 +73,13 @@ if (!consumer || consumer.consumer_source !== 'crates/modules/rustok-events-modu
 const worker = /^pub fn spawn_outbox_relay_worker\([\s\S]*?^}/m.exec(relayWorker)?.[0];
 const workerContext = /^fn outbox_relay_worker_context\([\s\S]*?^}/m.exec(relayWorker)?.[0];
 if (!worker || !workerContext) fail('relay worker or its PortContext builder is missing');
-for (const marker of ['OutboxRelayPort::process_pending_once(', 'outbox_relay_worker_context()', 'OutboxRelayRunOnceRequest {']) {
+for (const marker of ['OutboxRelayPort::process_pending_once(', 'outbox_relay_worker_context()', 'OutboxRelayRunOnceRequest {', 'report.validate(&request)', 'relay.as_ref()']) {
   if (!worker.includes(marker)) fail(`relay worker typed consumer marker missing ${marker}`);
 }
 for (const marker of ['.with_idempotency_key(', '.with_deadline(']) {
   if (!workerContext.includes(marker)) fail(`relay worker PortContext marker missing ${marker}`);
 }
+if (!relayWorker.includes('pub relay: SharedOutboxRelayRuntimePort') || /use rustok_outbox::OutboxRelay/.test(relayWorker)) fail('worker must use selected portable runtime, not native relay');
 if (/(?:\.|OutboxRelay::)process_pending_once\s*\(/.test(worker)) fail('relay worker bypasses OutboxRelayPort');
 if (!plan.includes('- FBA status: `boundary_ready`') || !plan.includes(registryPath) || !plan.includes('OutboxRelayPort') || !plan.includes('outbox-contract-test-static-matrix.json') || !plan.includes(registry.evidence.runtime_order_smoke)) fail('local plan FBA evidence drift');
 const outboxReadinessRow = central.split('\n').find((line) => /^\|\s*`outbox`\s*\|/.test(line));
@@ -82,7 +103,7 @@ if (!sameSet(runtimeOrderSmoke.fallback_profiles, registry.contract_tests.fallba
 if (!sameSet(runtimeOrderSmoke.degraded_modes, registry.contract_tests.fallback_smoke.degraded_modes)) fail('runtime order degraded mode drift');
 for (const smokeCase of runtimeOrderSmoke.cases) {
   for (const marker of smokeCase.source_order) {
-    if (!ports.includes(marker)) fail(`${smokeCase.operation} runtime order source marker missing ${marker}`);
+    if (!implementation.includes(marker)) fail(`${smokeCase.operation} runtime order source marker missing ${marker}`);
   }
 }
 const dlqGuard = spawnSync(process.execPath, [dlqGuardPath], { encoding: 'utf8' });

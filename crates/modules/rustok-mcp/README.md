@@ -1,5 +1,10 @@
 # rustok-mcp
 
+The generic `runtime` feature is independent of native Alloy. The optional
+`alloy-owner` feature selects the existing remote-only native authoring/import
+adapters for the server's `mod-alloy` profile. Generic MCP registry/scaffold
+tools and authorization names remain available without those adapters.
+
 ## Purpose
 
 `rustok-mcp` is RusToK's MCP capability owner. It integrates platform services with the official Rust

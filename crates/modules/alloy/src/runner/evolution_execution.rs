@@ -7,7 +7,8 @@
 
 use std::sync::Arc;
 
-use rustok_modules::{ModuleBuildProtocolError, ModuleBuildResultReader};
+use rustok_modules_ports::ModuleBuildProtocolError;
+use rustok_modules_ports::ModuleBuildResultReader;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -91,19 +92,23 @@ mod tests {
     };
 
     use async_trait::async_trait;
-    use rustok_modules::{
+    use rustok_modules_ports::ArtifactReleaseRef;
+    use rustok_modules_ports::ModuleCommandContext;
+    use rustok_modules_ports::{
         MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_PROTOCOL_VERSION, MODULE_BUILD_RUNTIME_ABI,
-        MODULE_BUILD_SANDBOX_SCENARIO_PATH, MODULE_BUILD_WIT_VERSION, MODULE_BUILD_WIT_WORLD,
-        ModuleAuthoringBuildSubmission, ModuleBuildAuthoring, ModuleBuildCompletedResult,
-        ModuleBuildComponentInterface, ModuleBuildDependencyPolicy, ModuleBuildEvidence,
-        ModuleBuildLimits, ModuleBuildMetrics, ModuleBuildNetworkPolicy, ModuleBuildNextAction,
-        ModuleBuildOutcome, ModuleBuildProtocolError, ModuleBuildPublicationReceipt,
-        ModuleBuildRequest, ModuleBuildResult, ModuleBuildResultReader, ModuleBuildScenario,
+        MODULE_BUILD_WIT_VERSION, MODULE_BUILD_WIT_WORLD, ModuleBuildAuthoring,
+        ModuleBuildCompletedResult, ModuleBuildComponentInterface, ModuleBuildDependencyPolicy,
+        ModuleBuildEvidence, ModuleBuildLimits, ModuleBuildMetrics, ModuleBuildNetworkPolicy,
+        ModuleBuildNextAction, ModuleBuildOutcome, ModuleBuildPublicationReceipt,
+        ModuleBuildRequest, ModuleBuildResult, ModuleBuildResultReader,
         ModuleBuildSignatureAuthority, ModuleBuildSource, ModuleBuildToolchain,
         ModuleBuildValidationOutcome, ModuleBuildValidationProfile, ModuleBuildValidationResult,
-        ModuleBuildWitContract, ModuleCommandContext, OciArtifactReference,
+        ModuleBuildWitContract, OciArtifactReference,
     };
-    use rustok_modules_ports::ArtifactReleaseRef;
+    use rustok_modules_ports::{
+        MODULE_BUILD_SANDBOX_SCENARIO_PATH, ModuleAuthoringBuildSubmission,
+        ModuleBuildProtocolError, ModuleBuildScenario,
+    };
     use rustok_sandbox::{LocalSandboxScenarioComparison, LocalSandboxScenarioResult};
     use uuid::Uuid;
 
@@ -240,8 +245,29 @@ mod tests {
             template_version: "0.1.0".to_string(),
             dependency_lock_digest: digest('b'),
         };
+        let manifest = candidate
+            .workspace
+            .source_manifest()
+            .expect("candidate manifest");
+        let authoring = rustok_modules_ports::ModuleAuthoringBuildCommand {
+            context: context.clone(),
+            project_id: command.project_id.clone(),
+            source_digest: digest('c'),
+            scenario: ModuleBuildScenario {
+                source_path: MODULE_BUILD_SANDBOX_SCENARIO_PATH.into(),
+                digest: candidate.scenario_digest.clone(),
+            },
+            expected_module_slug: manifest.slug().into(),
+            expected_version: manifest.version().into(),
+            parent_release: Some(candidate.parent_release.clone()),
+            rust_toolchain: command.rust_toolchain.clone(),
+            sdk_version: command.sdk_version.clone(),
+            template_version: command.template_version.clone(),
+            dependency_lock_digest: command.dependency_lock_digest.clone(),
+        };
         let submission = ModuleAuthoringBuildSubmission {
-            request_id: Uuid::new_v4(),
+            request_id: rustok_modules_ports::deterministic_request_id(&authoring)
+                .expect("owner request identity"),
             build_created: true,
             source_created: true,
             source_reference: format!("cas://{}", digest('c')),
@@ -391,8 +417,11 @@ mod tests {
     async fn completed_owner_result_is_bound_and_recorded_idempotently() {
         let storage = Arc::new(InMemoryStorage::new());
         let (candidate, build, context) = candidate_build(&storage).await;
+        let mut completed = completed_result(&candidate, &build, context);
+        completed.request.context.trace_id = "trace:owner-replay".into();
+        completed.request.context.correlation_id = Uuid::new_v4();
         let reader = Arc::new(RecordingBuildResultReader {
-            completed: Arc::new(Mutex::new(completed_result(&candidate, &build, context))),
+            completed: Arc::new(Mutex::new(completed)),
             calls: Arc::new(AtomicUsize::new(0)),
         });
         let service = AlloyEvolutionExecutionService::new(storage.clone(), reader.clone());
@@ -449,6 +478,44 @@ mod tests {
                 .await
                 .expect("execution evidence read"),
             None
+        );
+    }
+    #[tokio::test]
+    async fn substituted_authoring_identity_is_rejected_before_recording() {
+        let storage = Arc::new(InMemoryStorage::new());
+        let (candidate, build, context) = candidate_build(&storage).await;
+        let mut completed = completed_result(&candidate, &build, context);
+        completed.request.context.actor_id = Uuid::new_v4();
+        let reader = Arc::new(RecordingBuildResultReader {
+            completed: Arc::new(Mutex::new(completed.clone())),
+            calls: Arc::new(AtomicUsize::new(0)),
+        });
+        let service = AlloyEvolutionExecutionService::new(storage.clone(), reader.clone());
+        assert!(matches!(
+            service
+                .record_completed_build(candidate.id, build.build_request_id)
+                .await,
+            Err(AlloyEvolutionExecutionError::CandidateExecution(
+                RustComponentCandidateExecutionError::InvalidEvidence
+            ))
+        ));
+        completed.request.context.actor_id = build.actor_id;
+        completed.request.project_id = "foreign-reviewed-project".into();
+        *reader.completed.lock().expect("completed result lock") = completed;
+        assert!(matches!(
+            service
+                .record_completed_build(candidate.id, build.build_request_id)
+                .await,
+            Err(AlloyEvolutionExecutionError::CandidateExecution(
+                RustComponentCandidateExecutionError::InvalidEvidence
+            ))
+        ));
+        assert!(
+            storage
+                .get_component_candidate_build_execution(candidate.id, build.build_request_id)
+                .await
+                .unwrap()
+                .is_none()
         );
     }
 }

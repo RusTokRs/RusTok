@@ -7,7 +7,7 @@ use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::contracts::ModuleCommandContext;
+use rustok_modules_ports::ModuleCommandContext;
 
 /// Owner clock used for identities and evidence created outside a database
 /// expression. Transactional database timestamps remain owned by the storage

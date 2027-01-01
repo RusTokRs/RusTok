@@ -18,7 +18,7 @@ workspace = true
 
 [dependencies]
 rustok-module-sdk.workspace = true
-rustok-modules.workspace = true
+rustok-modules-ports.workspace = true
 rustok-sandbox.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

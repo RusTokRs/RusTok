@@ -9,7 +9,7 @@
 use crate::model::RustComponentSourceFile;
 use rustok_module_sdk::{WIT_PACKAGE, WIT_SOURCE, WIT_WORLD};
 use rustok_module_template::{ModuleTemplateError, ModuleTemplateInput, render};
-use rustok_modules::{
+use rustok_modules_ports::{
     MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_RUNTIME_ABI, MODULE_BUILD_WIT_VERSION,
     MODULE_BUILD_WIT_WORLD, ModuleBuildWitContract,
 };

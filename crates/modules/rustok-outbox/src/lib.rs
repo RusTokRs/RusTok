@@ -51,17 +51,24 @@ pub use iggy_module_delivery::IggyModuleDelivery;
 #[cfg(feature = "iggy")]
 pub use iggy_publisher::{IggyBrokerDelivery, IggyRelayPublisher};
 pub use module::OutboxModule;
+pub use ports::{NativeOutboxRuntimeFactory, OutboxRelayAdmission};
 pub use ports::{
     OutboxRelayPort, OutboxRelayRunOnceProjection, OutboxRelayRunOnceRequest,
+    OutboxRelayRuntimePort, RelayMetricsSnapshot, SharedOutboxRelayRuntimePort,
     TransactionalEventWriter, require_outbox_relay_policy,
 };
 pub use relay::{
-    BrokerOnlyRecoveryTransport, MAX_RELAY_BATCH_SIZE, MAX_RELAY_CONCURRENCY, OutboxRelay,
-    RelayConfig, RelayMetricsSnapshot, publish_primary_with_checkpoint,
+    BrokerOnlyRecoveryTransport, OutboxRelay, RelayExecutionAdmission,
+    publish_primary_with_checkpoint,
 };
 pub use retention::{
     DEFAULT_OUTBOX_RETENTION_BATCH_SIZE, OutboxPruneReport, OutboxRetention, OutboxRetentionConfig,
 };
+pub use rustok_outbox_ports::{
+    MAX_RELAY_BATCH_SIZE, OutboxRetentionPort, OutboxRetentionProjection,
+    SharedOutboxRetentionPort, relay_poll_delay,
+};
+pub use rustok_outbox_ports::{MAX_RELAY_CONCURRENCY, RelayConfig};
 pub use rustok_outbox_storage::MAX_RETENTION_BATCH_SIZE as MAX_OUTBOX_RETENTION_BATCH_SIZE;
 pub use rustok_outbox_storage::drain::verify_standalone_drain_in_tx;
 pub use rustok_outbox_storage::{

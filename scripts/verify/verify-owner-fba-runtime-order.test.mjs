@@ -9,7 +9,7 @@ const repoRoot = process.cwd();
 const files = ownerFbaModules.flatMap((module) => {
   const registryPath = `crates/modules/rustok-${module}/contracts/${module}-fba-registry.json`;
   const registry = JSON.parse(fs.readFileSync(path.join(repoRoot, registryPath), 'utf8'));
-  return [registryPath, registry.evidence.runtime_order_smoke, registry.in_process_provider_impl.source];
+  return [registryPath, registry.evidence.runtime_order_smoke, registry.in_process_provider_impl.source, registry.in_process_provider_impl.declaration_source].filter(Boolean);
 });
 
 function fixture() {
@@ -57,6 +57,16 @@ try {
   expectFailure(threadWriteWithoutFence, /comments\.set_thread_status source marker missing: idempotency::lock_current/);
 } finally {
   fs.rmSync(threadWriteWithoutFence, { recursive: true, force: true });
+}
+
+const outboxDeclaration = fixture();
+try {
+  const sourcePath = path.join(outboxDeclaration, 'crates/modules/rustok-outbox/ports/src/lib.rs');
+  const source = fs.readFileSync(sourcePath, 'utf8');
+  fs.writeFileSync(sourcePath, source.replace('require_policy(PortCallPolicy::write())', 'require_policy(PortCallPolicy::read())'));
+  expectFailure(outboxDeclaration, /outbox support source marker missing: require_policy/);
+} finally {
+  fs.rmSync(outboxDeclaration, { recursive: true, force: true });
 }
 
 const wrongMediaImplementation = fixture();

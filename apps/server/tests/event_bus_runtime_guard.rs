@@ -1174,7 +1174,22 @@ async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
     ));
 
     let relay = &runtime.relay_config.as_ref().unwrap().relay;
-    assert_eq!(relay.process_pending_once(Some(1)).await.unwrap(), 1);
+    let run_pass = || {
+        relay.process_pending_once(
+            rustok_api::PortContext::new(
+                "platform",
+                rustok_api::PortActor::service("delivery-fixture"),
+                "und",
+                Uuid::new_v4().to_string(),
+            )
+            .with_idempotency_key(Uuid::new_v4().to_string())
+            .with_deadline(Duration::from_secs(5)),
+            rustok_outbox::OutboxRelayRunOnceRequest {
+                max_batch_hint: Some(1),
+            },
+        )
+    };
+    assert_eq!(run_pass().await.unwrap().claimed_count, 1);
     let current = SysEvents::find_by_id(event.id)
         .one(&db)
         .await
@@ -1187,7 +1202,7 @@ async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
         current.last_error
     );
     assert_eq!(received.try_recv().unwrap(), event.id);
-    assert_eq!(relay.process_pending_once(Some(1)).await.unwrap(), 0);
+    assert_eq!(run_pass().await.unwrap().claimed_count, 0);
     assert!(matches!(
         received.try_recv(),
         Err(tokio::sync::mpsc::error::TryRecvError::Empty)
@@ -1546,7 +1561,7 @@ async fn broker_only_relay_waits_for_its_module_delivery_runtime() {
         listener_bus: EventBus::new(),
         relay_config: Some(RelayRuntimeConfig {
             interval: Duration::from_secs(1),
-            relay: OutboxRelay::new(db, Arc::new(MemoryTransport::new())),
+            relay: Arc::new(OutboxRelay::new(db, Arc::new(MemoryTransport::new()))),
         }),
         outbox_retention: None,
         owner_receipt_retention: None,

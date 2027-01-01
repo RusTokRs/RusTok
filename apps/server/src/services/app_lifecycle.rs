@@ -3429,7 +3429,7 @@ mod tests {
             let local = Arc::new(MemoryTransport::new());
             let relay_config = Some(RelayRuntimeConfig {
                 interval: Duration::from_secs(60),
-                relay: OutboxRelay::new(db, local.clone()),
+                relay: Arc::new(OutboxRelay::new(db, local.clone())),
             });
             ctx.shared_insert(Arc::new(EventRuntime {
                 delivery_profile: EventDeliveryProfile::OutboxIggy,
@@ -3502,7 +3502,7 @@ mod tests {
             let local = Arc::new(MemoryTransport::new());
             let relay_config = configure_relay.then(|| RelayRuntimeConfig {
                 interval: Duration::from_secs(60),
-                relay: OutboxRelay::new(db, local.clone()),
+                relay: Arc::new(OutboxRelay::new(db, local.clone())),
             });
             ctx.shared_insert(Arc::new(EventRuntime {
                 delivery_profile: profile,
@@ -3549,7 +3549,10 @@ mod tests {
             .expect("outbox schema for the retention worker");
         let relay_config = RelayRuntimeConfig {
             interval: Duration::from_secs(60),
-            relay: OutboxRelay::new(db.clone(), Arc::new(MemoryTransport::new())),
+            relay: Arc::new(OutboxRelay::new(
+                db.clone(),
+                Arc::new(MemoryTransport::new()),
+            )),
         };
         let runtime = Arc::new(EventRuntime {
             delivery_profile: crate::common::settings::EventDeliveryProfile::Outbox,
@@ -3562,7 +3565,8 @@ mod tests {
             // retention here also proves the second handle is started once.
             outbox_retention: Some(OutboxRetentionRuntimeConfig {
                 interval: Duration::from_secs(60),
-                retention: OutboxRetention::new(db.clone()),
+                retention: Arc::new(OutboxRetention::new(db.clone())),
+                policy: rustok_outbox::OutboxRetentionConfig::default(),
             }),
             owner_receipt_retention: None,
             channel_capacity: 128,

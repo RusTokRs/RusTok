@@ -37,7 +37,12 @@ function requireText(text, pattern, description) {
 
 // --- owner: bounded retention over delivered rows ---------------------------
 const retention = readRepo("crates/modules/rustok-outbox/src/retention.rs");
-requireText(retention, "pub struct OutboxRetentionConfig", "retention configuration type");
+const retentionContract = readRepo("crates/modules/rustok-outbox/ports/src/retention.rs");
+const retentionAdapter = readRepo("crates/modules/rustok-outbox/src/ports.rs");
+requireText(retentionContract, "pub struct OutboxRetentionConfig", "portable retention configuration type");
+requireText(retentionContract, "pub trait OutboxRetentionPort", "portable retention port");
+requireText(retentionContract, "pub struct OutboxRetentionProjection", "portable retention projection");
+requireText(retentionAdapter, /require_outbox_retention_policy\(&context\)\?;[\s\S]*?policy.validate\(\)\?;[\s\S]*?if self.config\(\) != policy[\s\S]*?crate::OutboxRetention::prune_once\(self\)/, "retention authority and exact policy before owner deletion");
 requireText(retention, "pub struct OutboxRetention {", "owner retention pruner");
 requireText(retention, "pub async fn prune_once(", "owner retention prune entry point");
 requireText(retention, "sys_event_consumers", "retention must honor registered consumer event types");
@@ -48,8 +53,8 @@ requireText(
   "pub async fn prune_once(&self) -> Result<OutboxPruneReport>",
   "retention prune signature",
 );
-requireText(retention, "self.config.validate()?;", "retention prune must validate its config");
-requireText(retention, "pub fn validate(&self) -> Result<()>", "retention config validation");
+requireText(retention, /self.config\s*\.validate\(\)/, "retention prune must validate its config");
+requireText(retentionContract, "pub fn validate(&self) -> Result<(), PortError>", "retention config validation");
 requireText(
   retention,
   "rustok_telemetry::metrics::record_outbox_pruned(deleted);",
@@ -148,7 +153,7 @@ const factory = readRepo("apps/server/src/services/event_transport_factory.rs");
 const preparation = readRepo("crates/modules/rustok-events-module/src/runtime_preparation.rs");
 requireText(
   preparation,
-  /let retention\s*=\s*crate::resolve_outbox_retention\(request.db, request.retention\)\?;/,
+  /let retention\s*=\s*crate::resolve_outbox_retention\(request.db, request.retention, factory.as_ref\(\)\)\?;/,
   "Events runtime must resolve the retention policy from settings",
 );
 requireText(
@@ -163,7 +168,7 @@ requireText(
 );
 requireText(
   eventsSettings,
-  "rustok_outbox::OutboxRetention::new(receipts.db).with_config(retention)",
+  /factory\s*\.retention\(&receipts.db, retention\)/,
   "resolved retention must be built by the owner",
 );
 
@@ -171,6 +176,9 @@ const retentionMigration = readRepo("crates/utils/rustok-migrations/src/m2026111
 requireText(retentionMigration, "create_sys_event_consumer_tables", "consumer retention schema migration");
 
 const worker = readRepo("crates/modules/rustok-events-module/src/outbox_retention_worker.rs");
+requireText(worker, "pub retention: SharedOutboxRetentionPort", "selected retention runtime handle");
+requireText(worker, /config\s*\.retention\s*\.prune_once\(context, config.policy\)/, "worker invokes selected retention contract");
+requireText(worker, /projection\s*\.validate\(&config.policy\)/, "worker validates exact selected retention response");
 requireText(
   worker,
   "pub fn spawn_outbox_retention_worker(",

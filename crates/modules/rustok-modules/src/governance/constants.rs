@@ -120,16 +120,14 @@ pub(crate) const ALLOY_AUTHORED_FOLLOW_UP_STAGES: &[PublicationFollowUpStage] =
         key: "security_policy_review",
         runner_kind: "owner_evidence",
     }];
-pub const ALLOY_PUBLICATION_SMOKE_TEST_PATH: &str = "tests/publication_smoke.rhai";
-pub(crate) const ALLOY_PUBLICATION_SMOKE_SCENARIO_DOMAIN: &[u8] =
-    b"rustok.alloy.publication-smoke.scenario\0";
+pub use rustok_modules_ports::ALLOY_PUBLICATION_SMOKE_TEST_PATH;
 pub(crate) const MAX_REMOTE_VALIDATION_CLAIM_CANDIDATES: u64 = 128;
 /// Match the host deployment contract; no owner caller can issue an unbounded lease.
 pub(crate) const MAX_REMOTE_VALIDATION_LEASE_TTL_MS: u64 = 86_400_000;
 pub(crate) const MAX_PUBLICATION_REQUEST_ID_BYTES: usize = 128;
-pub(crate) const MAX_PUBLICATION_EVIDENCE_REFERENCE_BYTES: usize = 512;
+pub(crate) use rustok_modules_ports::MAX_PUBLICATION_EVIDENCE_REFERENCE_BYTES;
 pub(crate) const MAX_PUBLICATION_EVIDENCE_IDENTITY_BYTES: usize = 256;
-pub(crate) const MAX_PUBLICATION_EVIDENCE_POLICY_REVISION_BYTES: usize = 128;
+pub(crate) use rustok_modules_ports::MAX_PUBLICATION_EVIDENCE_POLICY_REVISION_BYTES;
 pub(crate) const MAX_PLATFORM_ADMISSION_MEDIA_TYPE_BYTES: usize = 256;
 pub(crate) const MAX_MARKETPLACE_TAXONOMY_ITEMS: usize = 32;
 pub(crate) const MAX_MARKETPLACE_TAXONOMY_CHARS: usize = 64;

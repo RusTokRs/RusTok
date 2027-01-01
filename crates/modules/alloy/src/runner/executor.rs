@@ -64,7 +64,6 @@ impl<R: ScriptRegistry> ScriptExecutor<R> {
     ) -> ExecutionResult {
         let execution_id = ctx.execution_id;
         let started_at = Utc::now();
-        let evidence = self.runtime.execution_evidence(script).await.ok();
 
         if ctx.call_depth > self.max_chain_depth {
             warn!(
@@ -80,7 +79,7 @@ impl<R: ScriptRegistry> ScriptExecutor<R> {
                 phase: ctx.phase,
                 started_at,
                 finished_at: Utc::now(),
-                evidence,
+                evidence: None,
                 outcome: ExecutionOutcome::Failed {
                     error: ScriptError::MaxDepthExceeded {
                         depth: ctx.call_depth,
@@ -103,7 +102,8 @@ impl<R: ScriptRegistry> ScriptExecutor<R> {
             "Executing script"
         );
 
-        let outcome = match self.runtime.execute(script, &ctx_with_entity).await {
+        let execution = self.runtime.execute(script, &ctx_with_entity).await;
+        let outcome = match execution.outcome {
             Ok((return_value, entity_changes)) => {
                 debug!(
                     script.id = %script.id,
@@ -148,7 +148,7 @@ impl<R: ScriptRegistry> ScriptExecutor<R> {
             phase: ctx.phase,
             started_at,
             finished_at: Utc::now(),
-            evidence,
+            evidence: execution.evidence,
             outcome,
         };
 

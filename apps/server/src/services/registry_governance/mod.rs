@@ -47,7 +47,7 @@ pub(crate) fn alloy_imported_draft_policy_provider_handle(
     db: DatabaseConnection,
 ) -> alloy::AlloyImportedDraftPolicyProviderHandle {
     alloy::AlloyImportedDraftPolicyProviderHandle(std::sync::Arc::new(
-        alloy_import::ServerAlloyImportedDraftPolicyProvider::new(db),
+        rustok_modules::ModuleControlPlane::new(db).artifact_sandbox_policy(),
     ))
 }
 

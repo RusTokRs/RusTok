@@ -1,4 +1,4 @@
-use rustok_modules::MODULE_ARTIFACT_SOURCE_MANIFEST_FILE;
+use rustok_modules_ports::MODULE_ARTIFACT_SOURCE_MANIFEST_FILE;
 
 use crate::{ModuleTemplateError, ModuleTemplateInput, RUST_TOOLCHAIN, TEMPLATE_VERSION, render};
 

@@ -413,7 +413,8 @@ hasAll(release, [
 ], 'Alloy release stage contract');
 const releaseRunner = read('crates/modules/alloy/src/runner/release.rs');
 hasAll(releaseRunner, [
-  'pub trait AlloyReleaseGovernance',
+  'owner_command',
+  'result.matches_command(&owner_command)',
   'pub struct RevisionedReleaseStager',
   'script.version != command.expected_revision',
   'command.artifact_digest != source.source_digest',
@@ -438,15 +439,14 @@ hasAll(releaseGraphql, [
   'AlloyReleaseStageCommand',
   'idempotency_key: input.idempotency_key'
 ], 'Alloy GraphQL release transport');
+const stagingContract = read('crates/modules/rustok-modules/ports/src/alloy_staging.rs');
+hasAll(stagingContract, ['pub trait AlloyReleaseGovernance', 'pub struct ModuleAlloyAuthoredStageCommand', 'pub fn alloy_publication_smoke_scenario_digest', 'pub descriptor: crate::ModuleArtifactDescriptor', 'pub fn matches_command', 'self.idempotency_key == command.context.idempotency_key'], 'portable selected Alloy stage contract');
 const governance = read('crates/modules/rustok-modules/src/governance');
 hasAll(governance, [
   'AlloyAuthored',
-  'pub struct ModuleAlloyAuthoredStageCommand',
-  'pub fn alloy_publication_smoke_scenario_digest',
   'sandbox_scenario_digest',
   'pub async fn stage_alloy_authored',
   'registry_publish_alloy_staging',
-  'pub descriptor: crate::ModuleArtifactDescriptor',
   'descriptor_digest',
   'alloy_descriptor: Option<crate::ModuleArtifactDescriptor>',
   'alloy_descriptor_for_validation_work_item',
@@ -930,6 +930,7 @@ hasAll(orchestrator, [
 const executor = read('crates/modules/alloy/src/runner/executor.rs');
 hasAll(executor, [
   'self.runtime.execute(script, &ctx_with_entity).await',
+  'evidence: execution.evidence',
   'self.record_execution(&result, &ctx_with_entity).await',
   'execution_log.record_result(result, ctx).await'
 ], 'executor sandbox outcome and audit persistence');

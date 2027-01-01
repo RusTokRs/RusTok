@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use rustok_modules::{
+use rustok_modules_ports::{
     MODULE_BUILD_SANDBOX_SCENARIO_PATH, ModuleAuthoringBuildCommand, ModuleAuthoringBuildControl,
     ModuleAuthoringBuildError, ModuleAuthoringSourceArchiveBuilder, ModuleBuildScenario,
 };
@@ -133,8 +133,11 @@ impl<R: ScriptRegistry, B: ModuleAuthoringBuildControl> AlloyEvolutionBuildServi
         };
         let submission = self
             .build_control
-            .submit_build(build_command, archive)
+            .submit_build(build_command.clone(), archive)
             .await?;
+        if !submission.matches_command(&build_command) {
+            return Err(RustComponentCandidateBuildError::InvalidSubmission.into());
+        }
         let receipt =
             RustComponentCandidateBuild::from_submission(candidate, command, &submission)?;
         Ok(self
@@ -186,14 +189,20 @@ pub enum AlloyEvolutionBuildError {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, sync::Arc};
+    use std::{
+        fs,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
 
     use async_trait::async_trait;
     use parking_lot::Mutex;
-    use rustok_modules::{
+    use rustok_modules_ports::ArtifactReleaseRef;
+    use rustok_modules_ports::{
         ModuleAuthoringBuildCommand, ModuleAuthoringBuildSubmission, PreparedModuleSourceArchive,
     };
-    use rustok_modules_ports::ArtifactReleaseRef;
     use uuid::Uuid;
 
     use super::*;
@@ -205,6 +214,7 @@ mod tests {
 
     #[derive(Default)]
     struct RecordingBuildControl {
+        substitute_request: AtomicBool,
         commands: Mutex<Vec<ModuleAuthoringBuildCommand>>,
     }
 
@@ -219,7 +229,11 @@ mod tests {
             command.validate()?;
             self.commands.lock().push(command.clone());
             Ok(ModuleAuthoringBuildSubmission {
-                request_id: Uuid::new_v4(),
+                request_id: if self.substitute_request.load(Ordering::SeqCst) {
+                    Uuid::new_v4()
+                } else {
+                    rustok_modules_ports::deterministic_request_id(&command)?
+                },
                 build_created: true,
                 source_created: true,
                 source_reference: format!("cas://{}", command.source_digest),
@@ -331,7 +345,7 @@ mod tests {
         .expect("host-owned build service");
         let command = RustComponentCandidateBuildCommand {
             candidate_id: candidate.id,
-            context: rustok_modules::ModuleCommandContext {
+            context: rustok_modules_ports::ModuleCommandContext {
                 actor_id: Uuid::new_v4(),
                 tenant_id: Some(tenant_id),
                 trace_id: "trace:alloy-component-candidate".to_string(),
@@ -357,9 +371,36 @@ mod tests {
                 .is_none()
         );
         assert_eq!(
-            service.submit(command).await.expect("build replay"),
+            service.submit(command.clone()).await.expect("build replay"),
             receipt
         );
         assert_eq!(build_control.commands.lock().len(), 1);
+        // A selected provider's structurally valid but foreign request
+        // identity cannot be projected into the Alloy candidate journal.
+        build_control
+            .substitute_request
+            .store(true, Ordering::SeqCst);
+        let mut foreign = command;
+        foreign.context.idempotency_key = Uuid::new_v4();
+        foreign.context.correlation_id = Uuid::new_v4();
+        assert!(matches!(
+            service.submit(foreign.clone()).await,
+            Err(AlloyEvolutionBuildError::CandidateBuild(
+                RustComponentCandidateBuildError::InvalidSubmission
+            ))
+        ));
+        assert!(
+            storage
+                .get_component_candidate_build(candidate.id, foreign.context.idempotency_key)
+                .await
+                .expect("receipt observation")
+                .is_none()
+        );
+        assert!(
+            fs::read_dir(&work_root.0)
+                .expect("work root entries")
+                .next()
+                .is_none()
+        );
     }
 }

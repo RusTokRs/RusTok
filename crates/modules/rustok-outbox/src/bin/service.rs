@@ -1,8 +1,9 @@
+use rustok_outbox::RelayExecutionAdmission;
 use std::{env, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail};
 use rustok_iggy::{IggyConfig, IggyMode, IggyTransport};
-use rustok_outbox::{IggyBrokerDelivery, IggyCutover, OutboxRelay, RelayConfig, SysEvents, entity};
+use rustok_outbox::{IggyBrokerDelivery, OutboxRelay, RelayConfig, SysEvents, entity};
 use rustok_telemetry::{LogFormat, TelemetryConfig};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, EntityTrait, QuerySelect};
 use url::Url;
@@ -18,7 +19,7 @@ async fn main() -> Result<()> {
         (None, None) => {}
         (Some(flag), None) if flag == "--check-drained" => {
             let database = open_database(&env::var(DATABASE_ENV).context(DATABASE_ENV)?).await?;
-            IggyCutover::verify_standalone_drain(&database).await?;
+            rustok_outbox_storage::drain::verify_standalone_drain(&database).await?;
             println!("Outbox drain verified");
             return Ok(());
         }
@@ -194,7 +195,7 @@ async fn run_until_shutdown(relay: &OutboxRelay) -> Result<()> {
                 Duration::from_secs(1)
             }
         };
-        delay = OutboxRelay::next_poll_delay(minimum);
+        delay = rustok_outbox_ports::relay_poll_delay(minimum);
     }
 }
 

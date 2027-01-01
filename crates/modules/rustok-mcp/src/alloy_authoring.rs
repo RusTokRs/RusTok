@@ -5,6 +5,7 @@
 //! durable remote binding and constructs `alloy::AlloyAuthoringService` from
 //! the matching owner-scoped runtime.
 
+#[cfg(feature = "alloy-owner")]
 pub use alloy::{
     AlloyExecutionOutcome, AlloyScriptLifecycleAction, AlloyScriptValidation, AuthoringEntityInput,
     ChangeAlloyDeletedEvidenceRetentionCommand, ChangeAlloyScriptLifecycleCommand,

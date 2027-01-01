@@ -33,7 +33,7 @@ const toolchainTemplate = fs.readFileSync(
   'utf8',
 );
 const buildContract = fs.readFileSync(
-  path.join(root, 'crates/modules/rustok-modules/src/build.rs'),
+  path.join(root, 'crates/modules/rustok-modules/ports/src/build_protocol.rs'),
   'utf8',
 );
 const templateManifest = fs.readFileSync(path.join(templateRoot, 'Cargo.toml'), 'utf8');

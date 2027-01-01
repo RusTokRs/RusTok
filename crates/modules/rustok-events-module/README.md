@@ -69,3 +69,5 @@ Full PostgreSQL and end-to-end broker execution remain pending.
 - See the [local module contract](docs/README.md), the
   [adapter implementation plan](docs/implementation-plan.md), and the
   [canonical Events capability plan](../../libs/rustok-events/docs/implementation-plan.md).
+
+Relay worker supervision uses the [selected portable Outbox runtime](../rustok-outbox/ports/README.md); the Events delivery graph composes the actual route and owner instance.

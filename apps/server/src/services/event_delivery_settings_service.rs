@@ -2,7 +2,7 @@ use rustok_events_module::{ProfileChange, desired_profile};
 use uuid::Uuid;
 
 use crate::common::settings::EventDeliveryProfile;
-use crate::services::event_transport_factory::outbox_relay_config;
+use crate::services::event_transport_factory::outbox_relay_admission;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 pub use rustok_events_module::{EventDeliveryConfiguration, EventDeliverySettingsError};
@@ -46,7 +46,7 @@ impl EventDeliverySettingsService {
                 profile,
                 actor_id,
             },
-            &outbox_relay_config(ctx.settings()),
+            &outbox_relay_admission(ctx.settings()),
             ctx.settings().events.iggy_journal.as_ref(),
             |journal| {
                 required_event_consumer_groups(ctx, journal, false).map_err(|error| {

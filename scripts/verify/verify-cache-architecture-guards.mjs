@@ -492,7 +492,7 @@ console.log('Verifying tenant_cache_architecture_guard invariants...');
     'Journal consumer must apply shared delivery effects to its downstream');
   assert(/prepare_effects\(DeliveryEffectContext \{[\s\S]*?historical_local_drain: legacy[\s\S]*?crate::legacy_iggy_relay\([\s\S]*?move \|downstream\| decorate\(downstream\)/.test(sql),
     'legacy drain must apply shared effects in its consumer');
-  assert(/let target =\s*decorate\(Arc::new\(LocalEventDeliveryTransport::new\(\s*listener_bus.clone\(\),?\s*\)\)\);[\s\S]*?crate::local_outbox_relay\(request.db, target\)/.test(sql),
+  assert(/let target =\s*decorate\(Arc::new\(LocalEventDeliveryTransport::new\(\s*listener_bus.clone\(\),?\s*\)\)\);[\s\S]*?factory\s*\.local_relay\(request.db, target, &request.relay_admission.policy\)/.test(sql),
     'local SQL relay must apply the shared effects to the acknowledged listener');
   assert(sql.includes('let transport = cancellable(stop, crate::outbox_database_transport(request.db))') && sql.includes('transport,'), 'SQL must keep transactional appends on the admitted database transport');
 

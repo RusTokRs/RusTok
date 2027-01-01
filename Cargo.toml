@@ -22,6 +22,7 @@ members = [
     "crates/workers/*",
     "crates/modules/*",
     "crates/modules/flex/ports",
+    "crates/modules/alloy/ports",
     "crates/modules/rustok-accounting/ports",
     "crates/modules/rustok-backup/ports",
     "crates/modules/rustok-backup/admin",
@@ -90,6 +91,7 @@ members = [
     "crates/modules/rustok-social-graph/cli",
     "crates/modules/rustok-social-graph/ports",
     "crates/modules/rustok-outbox/admin",
+    "crates/modules/rustok-outbox/ports",
     "crates/modules/rustok-events-module",
     "crates/modules/rustok-events-module/embedded",
     "crates/modules/rustok-events-module/admin",
@@ -571,6 +573,7 @@ rustok-channel-embedded = { path = "crates/modules/rustok-channel/embedded" }
 rustok-email = { path = "crates/modules/rustok-email" }
 rustok-email-ports = { path = "crates/modules/rustok-email/ports" }
 rustok-outbox = { path = "crates/modules/rustok-outbox" }
+rustok-outbox-ports = { path = "crates/modules/rustok-outbox/ports" }
 rustok-outbox-storage = { path = "crates/libs/rustok-outbox-storage" }
 rustok-notifications = { path = "crates/modules/rustok-notifications", default-features = false }
 rustok-notifications-ports = { path = "crates/modules/rustok-notifications/ports" }
@@ -612,6 +615,7 @@ rustok-rbac-cli = { path = "crates/modules/rustok-rbac/cli" }
 flex = { path = "crates/modules/flex", default-features = false }
 flex-ports = { path = "crates/modules/flex/ports" }
 alloy = { path = "crates/modules/alloy" }
+alloy-ports = { path = "crates/modules/alloy/ports" }
 rustok-workflow-ports = { path = "crates/modules/rustok-workflow/ports" }
 rustok-workflow = { path = "crates/modules/rustok-workflow" }
 schemars = "1.2"

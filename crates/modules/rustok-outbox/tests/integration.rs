@@ -1,3 +1,4 @@
+use rustok_outbox::RelayExecutionAdmission;
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,7 +17,8 @@ use rustok_outbox::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseBackend,
-    DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set, Statement, TransactionTrait,
+    DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set, Statement,
+    TransactionTrait,
 };
 use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
 use tokio::sync::Mutex;
@@ -206,10 +208,14 @@ async fn assert_event_envelope_integrity(db: &DatabaseConnection) -> TestResult<
         .acknowledge_existing("integrity.consumer", event.id)
         .await?;
     if db.get_database_backend() == DatabaseBackend::Sqlite {
-        let changed = db
+        let error = db
             .execute_unprepared("INSERT OR REPLACE INTO sys_events SELECT * FROM sys_events")
-            .await?;
-        assert_eq!(changed.rows_affected(), 0);
+            .await
+            .expect_err("terminal rows cannot be inserted again");
+        assert!(
+            error.to_string().contains("pristine pending state"),
+            "{error}"
+        );
         for table in [
             "outbox_dispatch_attempts",
             "outbox_delivery_checkpoints",
@@ -1672,6 +1678,17 @@ async fn postgres_attempt_settlement_requires_atomic_event_and_attempt_update() 
     Ok(())
 }
 
+// Match the native database's UUID representation in the deliberately raw
+// SQL guard fixtures. A text predicate in SQLite against a BLOB UUID is a
+// silent no-op and does not exercise the trigger under test.
+fn fixture_uuid_sql(db: &DatabaseConnection, id: Uuid) -> String {
+    match db.get_database_backend() {
+        DatabaseBackend::Sqlite => format!("X'{}'", id.simple()),
+        DatabaseBackend::Postgres => format!("'{id}'"),
+        _ => unreachable!(),
+    }
+}
+
 async fn assert_delivery_time_integrity(db: &DatabaseConnection) -> TestResult<()> {
     let config = RelayConfig {
         claim_ttl: std::time::Duration::from_secs(2),
@@ -1722,7 +1739,7 @@ async fn assert_delivery_time_integrity(db: &DatabaseConnection) -> TestResult<(
         .await?;
     let finish = match db.get_database_backend() {
         DatabaseBackend::Postgres => "clock_timestamp()",
-        DatabaseBackend::Sqlite => "strftime('%Y-%m-%d %H:%M:%f+00:00','now')",
+        DatabaseBackend::Sqlite => "strftime('%Y-%m-%dT%H:%M:%f+00:00','now')",
         _ => unreachable!(),
     };
     assert_eq!(
@@ -1782,8 +1799,8 @@ async fn assert_attempt_accounting_integrity(db: &DatabaseConnection) -> TestRes
             "date_trunc('milliseconds', statement_timestamp()) + interval '1 second'",
         ),
         DatabaseBackend::Sqlite => (
-            "strftime('%Y-%m-%d %H:%M:%f+00:00','now')",
-            "strftime('%Y-%m-%d %H:%M:%f+00:00','now','+1 second')",
+            "strftime('%Y-%m-%dT%H:%M:%f+00:00','now')",
+            "strftime('%Y-%m-%dT%H:%M:%f+00:00','now','+1 second')",
         ),
         _ => unreachable!(),
     };
@@ -1869,8 +1886,8 @@ async fn postgres_attempt_accounting_matches_parent_transition() -> TestResult<(
 
 async fn assert_checkpoint_outcome_integrity(db: &DatabaseConnection) -> TestResult<()> {
     RelayConfig {
-        backoff_base: std::time::Duration::from_millis(5),
-        backoff_max: std::time::Duration::from_millis(5),
+        backoff_base: std::time::Duration::from_millis(100),
+        backoff_max: std::time::Duration::from_millis(100),
         ..Default::default()
     }
     .verify_execution_admission(db)
@@ -1895,7 +1912,7 @@ async fn assert_checkpoint_outcome_integrity(db: &DatabaseConnection) -> TestRes
     tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     let stamp = match db.get_database_backend() {
         DatabaseBackend::Postgres => "clock_timestamp()",
-        DatabaseBackend::Sqlite => "strftime('%Y-%m-%d %H:%M:%f+00:00','now')",
+        DatabaseBackend::Sqlite => "strftime('%Y-%m-%dT%H:%M:%f+00:00','now')",
         _ => unreachable!(),
     };
     db.execute_unprepared(&format!(
@@ -1927,9 +1944,9 @@ async fn assert_checkpoint_outcome_integrity(db: &DatabaseConnection) -> TestRes
         .expect("event");
     let retry_deadline = match db.get_database_backend() {
         DatabaseBackend::Postgres => {
-            "date_trunc('milliseconds', statement_timestamp()) + interval '5 milliseconds'"
+            "date_trunc('milliseconds', statement_timestamp()) + interval '100 milliseconds'"
         }
-        DatabaseBackend::Sqlite => "strftime('%Y-%m-%d %H:%M:%f+00:00','now','+0.005 seconds')",
+        DatabaseBackend::Sqlite => "strftime('%Y-%m-%dT%H:%M:%f+00:00','now','+0.1 seconds')",
         _ => unreachable!(),
     };
     let release = "UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL";
@@ -1973,7 +1990,7 @@ async fn assert_checkpoint_outcome_integrity(db: &DatabaseConnection) -> TestRes
     ))
     .await?;
     txn.commit().await?;
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
     // A later cancellation may reuse (but must not invalidate) the older
     // accepted interval. It does not manufacture another primary receipt.
     let now = rustok_outbox_storage::database_now(db).await?;
@@ -1986,8 +2003,8 @@ async fn assert_checkpoint_outcome_integrity(db: &DatabaseConnection) -> TestRes
         })
         .exec(db)
         .await?;
-    let id = Uuid::new_v4();
-    db.execute_unprepared(&format!("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT '{id}', id, claimed_by, claimed_at, 'open' FROM sys_events")).await?;
+    let id = fixture_uuid_sql(db, Uuid::new_v4());
+    db.execute_unprepared(&format!("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT {id}, id, claimed_by, claimed_at, 'open' FROM sys_events")).await?;
     let txn = db.begin().await?;
     txn.execute_unprepared("UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL")
         .await?;
@@ -2059,15 +2076,15 @@ async fn assert_live_claim_integrity(db: &DatabaseConnection) -> TestResult<()> 
     .verify_execution_admission(db)
     .await?;
     let event = seed_event(db).await?;
+    let event_sql = fixture_uuid_sql(db, event.id);
     let stamp = match db.get_database_backend() {
         DatabaseBackend::Postgres => "clock_timestamp()",
-        DatabaseBackend::Sqlite => "strftime('%Y-%m-%d %H:%M:%f+00:00','now')",
+        DatabaseBackend::Sqlite => "strftime('%Y-%m-%dT%H:%M:%f+00:00','now')",
         _ => unreachable!(),
     };
     let claim = |token: &str| {
         format!(
-            "UPDATE sys_events SET claimed_by = '{token}', claimed_at = {stamp} WHERE id = '{}'",
-            event.id
+            "UPDATE sys_events SET claimed_by = '{token}', claimed_at = {stamp} WHERE id = {event_sql}"
         )
     };
     db.execute_unprepared(&claim("initial-worker")).await?;
@@ -2107,11 +2124,11 @@ async fn assert_live_claim_integrity(db: &DatabaseConnection) -> TestResult<()> 
     assert_eq!(row.try_get::<String>("", "claim_token")?, "original-worker");
     assert_eq!(row.try_get::<String>("", "state")?, "open");
     assert!(db.execute_unprepared(&format!(
-        "UPDATE sys_events SET status = 'dispatched', dispatched_at = {stamp}, claimed_by = NULL, claimed_at = NULL WHERE id = '{}'", event.id
+        "UPDATE sys_events SET status = 'dispatched', dispatched_at = {stamp}, claimed_by = NULL, claimed_at = NULL WHERE id = {event_sql}"
     )).await.is_err());
     let txn = db.begin().await?;
     txn.execute_unprepared(&format!(
-        "UPDATE sys_events SET status = 'failed', retry_count = retry_count + 1, last_error = 'interrupted', claimed_by = NULL, claimed_at = NULL WHERE id = '{}'", event.id
+        "UPDATE sys_events SET status = 'failed', retry_count = retry_count + 1, last_error = 'interrupted', claimed_by = NULL, claimed_at = NULL WHERE id = {event_sql}"
     )).await?;
     txn.execute_unprepared(&format!(
         "UPDATE outbox_dispatch_attempts SET state = 'uncertain', finished_at = {stamp} WHERE state = 'open'"
@@ -3157,11 +3174,11 @@ async fn assert_execution_policy_integrity(db: &DatabaseConnection) -> TestResul
     RelayConfig::default()
         .verify_execution_admission(db)
         .await?;
-    db.execute_unprepared("UPDATE outbox_execution_policy SET claim_ttl_ms = 5 WHERE id = 1")
+    db.execute_unprepared("UPDATE outbox_execution_policy SET claim_ttl_ms = 1000 WHERE id = 1")
         .await?;
     let short_lease = RelayConfig {
-        claim_ttl: std::time::Duration::from_millis(5),
-        publish_timeout: std::time::Duration::from_millis(1),
+        claim_ttl: std::time::Duration::from_secs(1),
+        publish_timeout: std::time::Duration::from_millis(100),
         ..Default::default()
     };
     short_lease.verify_execution_admission(db).await?;
@@ -3213,7 +3230,7 @@ async fn assert_execution_policy_integrity(db: &DatabaseConnection) -> TestResul
     );
 
     // Let the first lease expire naturally; never forge a backdated claim.
-    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     claim(db, second.id).await?;
     assert!(
         claim(db, first.id).await.is_err(),
@@ -3340,12 +3357,12 @@ impl EventTransport for GatedTransport {
 
 fn relay_context() -> rustok_api::PortContext {
     rustok_api::PortContext::new(
-        "tenant-1",
+        "platform",
         rustok_api::PortActor::service("outbox-test"),
         "en",
         "outbox-test",
     )
-    .with_idempotency_key("relay-pass")
+    .with_idempotency_key(format!("relay-pass:{}", Uuid::new_v4()))
     .with_deadline(std::time::Duration::from_secs(10))
 }
 
@@ -3364,6 +3381,26 @@ async fn relay_claims_only_available_slots_and_reports_each_clone_pass() -> Test
         max_concurrency: 2,
         ..Default::default()
     });
+    let mut denied = relay_context();
+    denied.tenant_id = "tenant-1".to_owned();
+    let error = OutboxRelayPort::process_pending_once(
+        &relay,
+        denied,
+        OutboxRelayRunOnceRequest {
+            max_batch_hint: Some(1),
+        },
+    )
+    .await
+    .expect_err("tenant actor cannot claim platform queue");
+    assert_eq!(error.kind, rustok_api::PortErrorKind::Forbidden);
+    assert_eq!(target.entered.available_permits(), 0);
+    assert_eq!(
+        entity::Entity::find()
+            .filter(entity::Column::ClaimedBy.is_not_null())
+            .count(&db)
+            .await?,
+        0
+    );
     let clone = relay.clone();
     let first = tokio::spawn(async move {
         OutboxRelayPort::process_pending_once(
@@ -3486,8 +3523,8 @@ async fn assert_retry_deadline_policy(db: &DatabaseConnection) -> TestResult<()>
     tokio::time::sleep(std::time::Duration::from_millis(1550)).await;
     let txn = db.begin().await?;
     txn.execute_unprepared(&claim).await?;
-    let attempt = Uuid::new_v4();
-    assert!(txn.execute_unprepared(&format!("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT '{attempt}', id, claimed_by, claimed_at, 'open' FROM sys_events")).await.is_err());
+    let attempt = fixture_uuid_sql(db, Uuid::new_v4());
+    assert!(txn.execute_unprepared(&format!("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT {attempt}, id, claimed_by, claimed_at, 'open' FROM sys_events")).await.is_err());
     txn.rollback().await?;
     let target = Arc::new(MockTransport::default());
     let relay = OutboxRelay::new(db.clone(), target.clone())
@@ -3508,6 +3545,7 @@ async fn assert_retry_deadline_policy(db: &DatabaseConnection) -> TestResult<()>
     // At max_attempts=1 a fresh event may open its first intent, but
     // settlement may only dispatch or enter DLQ, never schedule retry 1.
     let last = seed_event(db).await?;
+    let last_sql = fixture_uuid_sql(db, last.id);
     let now = rustok_outbox_storage::database_now(db).await?;
     entity::Entity::update_many()
         .filter(entity::Column::Id.eq(last.id))
@@ -3519,21 +3557,21 @@ async fn assert_retry_deadline_policy(db: &DatabaseConnection) -> TestResult<()>
         .exec(db)
         .await?;
     db.execute_unprepared(&format!(
-        "INSERT INTO outbox_delivery_checkpoints (event_id, route_key) SELECT id, 'retry-limit-route' FROM sys_events WHERE id = '{}'", last.id,
+        "INSERT INTO outbox_delivery_checkpoints (event_id, route_key) SELECT id, 'retry-limit-route' FROM sys_events WHERE id = {last_sql}",
     )).await?;
     db.execute_unprepared(&format!(
-        "INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT id, id, claimed_by, claimed_at, 'open' FROM sys_events WHERE id = '{}'", last.id,
+        "INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT id, id, claimed_by, claimed_at, 'open' FROM sys_events WHERE id = {last_sql}",
     )).await?;
     let txn = db.begin().await?;
     let error = txn
-        .execute_unprepared(&format!("{} WHERE id = '{}'", retry(valid), last.id))
+        .execute_unprepared(&format!("{} WHERE id = {last_sql}", retry(valid)))
         .await
         .expect_err("last attempt must not schedule another retry");
     assert!(error.to_string().contains("retry budget"), "{error}");
     txn.rollback().await?;
     let txn = db.begin().await?;
-    txn.execute_unprepared(&format!("UPDATE sys_events SET status = 'failed', retry_count = retry_count + 1, last_error = 'last attempt failed', claimed_by = NULL, claimed_at = NULL WHERE id = '{}'", last.id)).await?;
-    txn.execute_unprepared(&format!("UPDATE outbox_dispatch_attempts SET state = 'uncertain', finished_at = {stamp} WHERE event_id = '{}'", last.id)).await?;
+    txn.execute_unprepared(&format!("UPDATE sys_events SET status = 'failed', retry_count = retry_count + 1, last_error = 'last attempt failed', claimed_by = NULL, claimed_at = NULL WHERE id = {last_sql}")).await?;
+    assert_eq!(txn.execute_unprepared(&format!("UPDATE outbox_dispatch_attempts SET state = 'uncertain', finished_at = {stamp} WHERE event_id = {last_sql}")).await?.rows_affected(), 1);
     txn.commit().await?;
     let row = entity::Entity::find_by_id(last.id)
         .one(db)

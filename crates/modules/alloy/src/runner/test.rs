@@ -84,7 +84,6 @@ mod tests {
     use std::sync::Arc;
 
     use async_trait::async_trait;
-    use rustok_sandbox::SandboxPolicy;
     use uuid::Uuid;
 
     use super::{RevisionedTestRunner, bounded_error};
@@ -104,7 +103,8 @@ mod tests {
             &self,
             _tenant_id: Uuid,
             _parent_release: &rustok_modules_ports::ArtifactReleaseRef,
-        ) -> Result<SandboxPolicy, AlloyImportedDraftPolicyError> {
+        ) -> Result<rustok_modules_ports::InstalledParentPolicy, AlloyImportedDraftPolicyError>
+        {
             Err(AlloyImportedDraftPolicyError::Unavailable)
         }
     }

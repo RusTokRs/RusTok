@@ -9,12 +9,13 @@ use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use rustok_build_source::{ArchiveLimits, SourceTreeFile, SourceTreeMaterializer};
-use rustok_modules::{
-    MODULE_BUILD_SANDBOX_SCENARIO_PATH, ModuleAuthoringBuildSubmission, ModuleBuildCompletedResult,
-    ModuleBuildOutcome, ModuleBuildPublicationReceipt, ModuleCommandContext,
-};
+use rustok_modules_ports::ModuleCommandContext;
 use rustok_modules_ports::{
     ArtifactReleaseRef, MODULE_ARTIFACT_SOURCE_MANIFEST_FILE, ModuleArtifactSourceManifest,
+};
+use rustok_modules_ports::{MODULE_BUILD_SANDBOX_SCENARIO_PATH, ModuleAuthoringBuildSubmission};
+use rustok_modules_ports::{
+    ModuleBuildCompletedResult, ModuleBuildOutcome, ModuleBuildPublicationReceipt,
 };
 use rustok_sandbox::{LocalSandboxScenario, LocalSandboxScenarioComparison};
 use semver::Version;
@@ -337,6 +338,13 @@ impl RustComponentCandidateBuildExecution {
         if completed.revision == 0
             || completed.request.request_id != candidate_build.build_request_id
             || completed.request.context.tenant_id != Some(candidate.tenant_id)
+            || completed.request.context.actor_id != candidate_build.actor_id
+            || completed.request.context.idempotency_key != candidate_build.idempotency_key
+            || rustok_modules_ports::deterministic_request_id(
+                &completed.request.authoring_command(),
+            )
+            .map_err(|_| RustComponentCandidateExecutionError::InvalidEvidence)?
+                != candidate_build.build_request_id
             || completed.request.source.digest != candidate_build.archive_source_digest
             || completed.request.source.reference != candidate_build.source_reference
             || completed.request.scenario.source_path != MODULE_BUILD_SANDBOX_SCENARIO_PATH
@@ -427,20 +435,9 @@ impl RustComponentCandidateBuildExecution {
         {
             return Err(RustComponentCandidateExecutionError::InvalidEvidence);
         }
-        for reference in [
-            &self.publication.artifact,
-            &self.publication.signature_manifest,
-        ] {
-            reference
-                .validate()
-                .map_err(|_| RustComponentCandidateExecutionError::InvalidEvidence)?;
-        }
-        if self.publication.artifact.registry != self.publication.signature_manifest.registry
-            || self.publication.artifact.repository
-                != self.publication.signature_manifest.repository
-        {
-            return Err(RustComponentCandidateExecutionError::InvalidEvidence);
-        }
+        self.publication
+            .validate()
+            .map_err(|_| RustComponentCandidateExecutionError::InvalidEvidence)?;
         Ok(())
     }
 

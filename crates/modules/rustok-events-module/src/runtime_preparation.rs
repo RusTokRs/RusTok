@@ -5,8 +5,11 @@
 use std::{any::Any, collections::BTreeMap, future::Future, sync::Arc, time::Duration};
 
 use rustok_core::events::{EventTransport, MemoryTransport};
+use rustok_outbox_ports::RelayAdmissionBinding;
+#[cfg(test)]
+use rustok_outbox_ports::RelayConfig;
 use rustok_runtime::may_admit_next_worker_operation;
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use tokio::sync::watch;
 
 use crate::{
@@ -14,7 +17,7 @@ use crate::{
     IggyConnectorSettingsService, IggyConsumerRuntime, IggyJournalSettings, IggyTransportHandle,
     IggyTransportOpenError, LocalEventDeliveryTransport, OutboxRetentionSettings,
     iggy_module_delivery_worker::IggyJournalPublisherConfig,
-    outbox_relay_worker::{RelayConfig, RelayRuntimeConfig},
+    outbox_relay_worker::RelayRuntimeConfig,
 };
 
 /// Host effects wrap acknowledged local delivery, never transactional appends
@@ -56,7 +59,10 @@ pub struct RuntimePreparation<'a> {
     pub channel_capacity: usize,
     pub background_workers: bool,
     pub relay_interval: Duration,
-    pub relay_policy: RelayConfig,
+    pub relay_admission: RelayAdmissionBinding<DatabaseTransaction>,
+    pub outbox_factory: Option<
+        rustok_outbox_ports::SharedOutboxRuntimeFactory<DatabaseConnection, dyn EventTransport>,
+    >,
     pub retention: &'a OutboxRetentionSettings,
     pub connector: IggyConnectorSettingsContext<'a>,
     pub journal: Option<&'a IggyJournalSettings>,
@@ -208,20 +214,51 @@ pub async fn prepare_event_graph(
     Ok(graph)
 }
 
+/// Platform worker admission is distinct from the user's authorized profile
+/// command. The caller owns the transaction and must roll it back on error.
+pub(crate) fn relay_admission_context() -> rustok_api::PortContext {
+    rustok_api::PortContext::new(
+        "platform",
+        rustok_api::PortActor::service("rustok-events.relay-admission"),
+        "und",
+        uuid::Uuid::new_v4().to_string(),
+    )
+    .with_idempotency_key(format!("relay-admission:{}", uuid::Uuid::new_v4()))
+    .with_deadline(Duration::from_secs(60))
+}
+
 async fn prepare_sql(
     request: &RuntimePreparation<'_>,
     stop: &watch::Receiver<bool>,
     prepare_effects: impl FnOnce(DeliveryEffectContext) -> Result<DeliveryEffects>,
 ) -> Result<PreparedEventGraph> {
+    request
+        .relay_admission
+        .require_selected()
+        .map_err(configuration)?;
+    let factory = request
+        .outbox_factory
+        .as_ref()
+        .ok_or_else(|| configuration("selected Outbox runtime factory unavailable"))?;
     let transport = cancellable(stop, crate::outbox_database_transport(request.db)).await??;
-    let retention = crate::resolve_outbox_retention(request.db, request.retention)?;
+    let retention =
+        crate::resolve_outbox_retention(request.db, request.retention, factory.as_ref())?;
     // Execution policy admission can write durable state. Do not cancel it;
     // let it settle before respecting the stop signal.
-    request
-        .relay_policy
-        .verify_execution_admission(request.db)
+    let txn = request.db.begin().await.map_err(configuration)?;
+    if let Err(error) = request
+        .relay_admission
+        .admit_in_tx(&txn, &relay_admission_context())
         .await
-        .map_err(configuration)?;
+    {
+        return match txn.rollback().await {
+            Ok(()) => Err(configuration(error)),
+            Err(rollback) => Err(configuration(format!(
+                "{error}; relay admission rollback failed: {rollback}"
+            ))),
+        };
+    }
+    txn.commit().await.map_err(configuration)?;
     check_stop(stop)?;
     let legacy = request.profile == EventDeliveryProfile::OutboxIggy;
     let decorate = prepare_effects(DeliveryEffectContext {
@@ -242,7 +279,12 @@ async fn prepare_sql(
             move |downstream| decorate(downstream),
         );
         resources.push(Arc::new(module_delivery));
-        (relay, iggy_mode, Some(consumer))
+        (
+            Arc::new(relay.with_config(request.relay_admission.policy.clone()))
+                as rustok_outbox_ports::SharedOutboxRelayRuntimePort,
+            iggy_mode,
+            Some(consumer),
+        )
     } else {
         if request.background_workers {
             cancellable(stop, crate::verify_local_outbox_resume(request.db))
@@ -252,7 +294,11 @@ async fn prepare_sql(
         let target = decorate(Arc::new(LocalEventDeliveryTransport::new(
             listener_bus.clone(),
         )));
-        (crate::local_outbox_relay(request.db, target), None, None)
+        let relay = factory
+            .local_relay(request.db, target, &request.relay_admission.policy)
+            .and_then(|runtime| runtime.into_selected(&request.relay_admission.policy))
+            .map_err(configuration)?;
+        (relay, None, None)
     };
     Ok(PreparedEventGraph {
         runtime: EventRuntime {
@@ -261,11 +307,7 @@ async fn prepare_sql(
             iggy_consumer_runtime,
             transport,
             listener_bus,
-            relay_config: Some(RelayRuntimeConfig::new(
-                request.relay_interval,
-                relay,
-                request.relay_policy.clone(),
-            )),
+            relay_config: Some(RelayRuntimeConfig::new(request.relay_interval, relay)),
             outbox_retention: retention,
             owner_receipt_retention: None,
             channel_capacity: request.channel_capacity,
@@ -365,6 +407,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn withdrawn_relay_admission_rejects_before_database_or_effects() {
+        let db = DatabaseConnection::default();
+        let deployment = crate::IggyConfig::default();
+        let retention = OutboxRetentionSettings::default();
+        let selection = EventModuleSelection::default();
+        let (_sender, stop) = watch::channel(false);
+        let result = prepare_event_graph(
+            RuntimePreparation {
+                db: &db,
+                profile: EventDeliveryProfile::Outbox,
+                selection: &selection,
+                channel_capacity: 8,
+                background_workers: true,
+                relay_interval: Duration::from_secs(1),
+                relay_admission: RelayAdmissionBinding::new(RelayConfig::default(), None),
+                outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
+                retention: &retention,
+                connector: IggyConnectorSettingsContext {
+                    db: &db,
+                    deployment: &deployment,
+                    selection: selection.clone(),
+                    active_runtime: None,
+                    secrets: None,
+                },
+                journal: None,
+            },
+            &stop,
+            |_| panic!("withdrawn admission cannot prepare effects"),
+            |_| panic!("local profile cannot invoke Iggy groups"),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(RuntimePreparationError::Configuration(message)) if message.contains("outbox.relay_admission_unavailable"))
+        );
+    }
+
+    #[tokio::test]
     async fn uninstalled_broker_graph_never_opens_resources() {
         let db = DatabaseConnection::default();
         let deployment = crate::IggyConfig::default();
@@ -380,7 +459,8 @@ mod tests {
                     channel_capacity: 8,
                     background_workers: true,
                     relay_interval: Duration::from_secs(1),
-                    relay_policy: RelayConfig::default(),
+                    relay_admission: RelayAdmissionBinding::new(RelayConfig::default(), None),
+                    outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
                     retention: &retention,
                     connector: IggyConnectorSettingsContext {
                         db: &db,
@@ -422,7 +502,8 @@ mod tests {
                         channel_capacity,
                         background_workers: true,
                         relay_interval: Duration::from_secs(1),
-                        relay_policy: RelayConfig::default(),
+                        relay_admission: RelayAdmissionBinding::new(RelayConfig::default(), None),
+                        outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
                         retention: &retention,
                         connector: IggyConnectorSettingsContext {
                             db: &db,
@@ -442,6 +523,186 @@ mod tests {
                     matches!(result, Err(RuntimePreparationError::Configuration(message)) if message.contains("event channel capacity"))
                 );
             }
+        }
+    }
+
+    struct SubstitutedAdmission;
+    #[async_trait::async_trait]
+    impl rustok_outbox_ports::OutboxRelayAdmissionPort for SubstitutedAdmission {
+        type Transaction = DatabaseTransaction;
+        async fn admit_in_tx(
+            &self,
+            txn: &Self::Transaction,
+            context: &rustok_api::PortContext,
+            policy: &RelayConfig,
+        ) -> std::result::Result<rustok_outbox_ports::RelayAdmissionEvidence, rustok_api::PortError>
+        {
+            let mut evidence = rustok_outbox_ports::OutboxRelayAdmissionPort::admit_in_tx(
+                &rustok_outbox::OutboxRelayAdmission,
+                txn,
+                context,
+                policy,
+            )
+            .await?;
+            evidence.policy.worker_id = "foreign-worker".into();
+            Ok(evidence)
+        }
+    }
+
+    #[tokio::test]
+    async fn substituted_relay_admission_rolls_back_before_preparing_effects() {
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        rustok_outbox::SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        let deployment = crate::IggyConfig::default();
+        let retention = OutboxRetentionSettings::default();
+        let selection = EventModuleSelection::default();
+        let (_sender, stop) = watch::channel(false);
+        let result = prepare_event_graph(
+            RuntimePreparation {
+                db: &db,
+                profile: EventDeliveryProfile::Outbox,
+                selection: &selection,
+                channel_capacity: 8,
+                background_workers: false,
+                relay_interval: Duration::from_secs(1),
+                relay_admission: RelayAdmissionBinding::new(
+                    RelayConfig::default(),
+                    Some(Arc::new(SubstitutedAdmission)),
+                ),
+                outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
+                retention: &retention,
+                connector: IggyConnectorSettingsContext {
+                    db: &db,
+                    deployment: &deployment,
+                    selection: selection.clone(),
+                    active_runtime: None,
+                    secrets: None,
+                },
+                journal: None,
+            },
+            &stop,
+            |_| panic!("foreign admission cannot prepare effects"),
+            |_| panic!("local profile cannot invoke Iggy groups"),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(RuntimePreparationError::Configuration(message)) if message.contains("outbox.relay_admission_mismatch"))
+        );
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT claim_ttl_ms FROM outbox_execution_policy WHERE id = 1",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.try_get::<Option<i64>>("", "claim_ttl_ms").unwrap(),
+            None
+        );
+    }
+
+    struct ForeignLocalFactory;
+    impl rustok_outbox_ports::OutboxRuntimeFactory for ForeignLocalFactory {
+        type Database = DatabaseConnection;
+        type Target = dyn EventTransport;
+        fn local_relay(
+            &self,
+            db: &Self::Database,
+            target: Arc<Self::Target>,
+            policy: &RelayConfig,
+        ) -> std::result::Result<rustok_outbox_ports::LocalRelayRuntime, rustok_api::PortError>
+        {
+            let mut selected = rustok_outbox_ports::OutboxRuntimeFactory::local_relay(
+                &rustok_outbox::NativeOutboxRuntimeFactory,
+                db,
+                target,
+                policy,
+            )?;
+            selected.route = "foreign-route".into();
+            Ok(selected)
+        }
+        fn retention(
+            &self,
+            db: &Self::Database,
+            policy: rustok_outbox_ports::OutboxRetentionConfig,
+        ) -> std::result::Result<
+            rustok_outbox_ports::SharedOutboxRetentionPort,
+            rustok_api::PortError,
+        > {
+            rustok_outbox_ports::OutboxRuntimeFactory::retention(
+                &rustok_outbox::NativeOutboxRuntimeFactory,
+                db,
+                policy,
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn local_factory_withdrawal_and_substitution_refuse_graph_publication() {
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+        for foreign in [false, true] {
+            let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+            if foreign {
+                rustok_outbox::SysEventsMigration
+                    .up(&SchemaManager::new(&db))
+                    .await
+                    .unwrap();
+            }
+            let deployment = crate::IggyConfig::default();
+            let retention = OutboxRetentionSettings::default();
+            let selection = EventModuleSelection::default();
+            let (_sender, stop) = watch::channel(false);
+            let result = prepare_event_graph(
+                RuntimePreparation {
+                    db: &db,
+                    profile: EventDeliveryProfile::Outbox,
+                    selection: &selection,
+                    channel_capacity: 8,
+                    background_workers: false,
+                    relay_interval: Duration::from_secs(1),
+                    relay_admission: RelayAdmissionBinding::new(
+                        RelayConfig::default(),
+                        Some(Arc::new(rustok_outbox::OutboxRelayAdmission)),
+                    ),
+                    outbox_factory: foreign.then(|| {
+                        Arc::new(ForeignLocalFactory)
+                            as rustok_outbox_ports::SharedOutboxRuntimeFactory<
+                                DatabaseConnection,
+                                dyn EventTransport,
+                            >
+                    }),
+                    retention: &retention,
+                    connector: IggyConnectorSettingsContext {
+                        db: &db,
+                        deployment: &deployment,
+                        selection: selection.clone(),
+                        active_runtime: None,
+                        secrets: None,
+                    },
+                    journal: None,
+                },
+                &stop,
+                |_| {
+                    assert!(foreign, "withdrawn factory must not prepare effects");
+                    Ok(Arc::new(|downstream| downstream))
+                },
+                |_| panic!("local delivery must not invoke Iggy groups"),
+            )
+            .await;
+            let expected = if foreign {
+                "outbox.local_relay_mismatch"
+            } else {
+                "selected Outbox runtime factory unavailable"
+            };
+            assert!(
+                matches!(result, Err(RuntimePreparationError::Configuration(message)) if message.contains(expected))
+            );
         }
     }
 
@@ -467,7 +728,11 @@ mod tests {
                 channel_capacity: 8,
                 background_workers: false,
                 relay_interval: Duration::from_secs(1),
-                relay_policy: RelayConfig::default(),
+                relay_admission: RelayAdmissionBinding::new(
+                    RelayConfig::default(),
+                    Some(Arc::new(rustok_outbox::OutboxRelayAdmission)),
+                ),
+                outbox_factory: Some(Arc::new(rustok_outbox::NativeOutboxRuntimeFactory)),
                 retention: &retention,
                 connector: IggyConnectorSettingsContext {
                     db: &db,

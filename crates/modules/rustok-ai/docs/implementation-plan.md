@@ -1,5 +1,39 @@
 # rustok-ai implementation plan
 
+## Selected Alloy script assistance contract (2027-01-01)
+
+AI's four existing script-assist operations (list, get, validate, run) now
+consume the defining `alloy-ports` capability selected by the production host.
+The boundary carries tenant/actor context, current scripts.manage permission,
+bounded read admission, immutable script identity and the canonical status,
+trigger and Rhai workspace vocabulary. The selected owner checks scope and
+selector before projecting results; AI checks returned tenant, selector,
+source digest and execution actor before using a response. Missing selection
+fails closed. Script execution uses the original admitted snapshot and actual
+operator; the owner executor records its single canonical audit row rather
+than an AI-side second log write. Sandbox execution has its own limits and is
+a single attempt, not an idempotent replay or an independent deployment claim.
+
+The MCP generic runtime no longer enables Alloy's remote-only native adapters.
+The server's mod-alloy profile explicitly selects MCP alloy-owner for those
+existing endpoints; generic MCP tool names and access metadata remain
+available without native Alloy. The locked standalone AI server normal/build
+dependency graph contains no native Alloy, direct or transitive. The portable
+Alloy package contains no Rhai engine, SeaORM or SQLx. Locked declaration
+counts: **71 owners / 46 ports / 99 portable pairs / 6 owner-root pairs**.
+
+Verification: 144 Alloy library cases, three portable contract cases, one
+actual AI direct-handler case and one native remote MCP import case passed
+(**149 scoped Rust cases**, one ignored). The SQLite owner test verified
+tenant filtering, denied/mismatched selector without execution, exact
+snapshot execution and only one actor-bound audit row. The AI test verified
+selected/withdrawn/foreign providers and denied permission; the remote
+MCP owner adapter still imports through the selected owner. Strict Alloy FBA,
+locked table, four source guards, and production server library
+`mod-ai,mod-alloy` compilation passed. No live PostgreSQL or deployed worker
+acceptance is claimed. Next owner-root boundaries: Events → Outbox and Iggy.
+
+
 ## Current state
 
 `rustok-ai` is the capability-owned AI host/orchestrator. Rig 0.46 is the only

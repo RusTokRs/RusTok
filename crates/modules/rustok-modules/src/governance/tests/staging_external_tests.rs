@@ -466,6 +466,7 @@ async fn alloy_authored_stage_receipt_is_authority_scoped_and_idempotent() {
         .await
         .expect("first stage");
     assert!(first.created);
+    assert!(first.matches_command(&command));
     let receipt = database
             .query_one_raw(Statement::from_string(
                 DbBackend::Sqlite,
@@ -548,6 +549,7 @@ async fn alloy_authored_stage_receipt_is_authority_scoped_and_idempotent() {
         .await
         .expect("exact replay");
     assert!(!replay.created);
+    assert!(replay.matches_command(&command));
     assert_eq!(replay.staging_id, first.staging_id);
 
     let mut changed_trace = command.clone();

@@ -26,10 +26,9 @@ server = [
   "order-status-reader",
   "product-catalog-access",
   "dep:aes-gcm",
-  "dep:alloy",
+  "dep:alloy-ports",
   "dep:jsonschema",
   "dep:once_cell",
-  "dep:rhai",
   "migrations",
   "dep:rustok-ai-alloy",
   "dep:rustok-ai-content",
@@ -58,14 +57,13 @@ aes-gcm = { workspace = true, optional = true }
 async-trait.workspace = true
 async-graphql = { workspace = true, optional = true }
 chrono.workspace = true
-alloy = { workspace = true, optional = true }
+alloy-ports = { workspace = true, optional = true }
 base64.workspace = true
 once_cell = { workspace = true, optional = true }
 futures-util.workspace = true
 jsonschema = { version = "=0.61.2", default-features = false, optional = true }
 hex.workspace = true
 reqwest = { workspace = true, features = ["json", "stream"] }
-rhai = { workspace = true, optional = true }
 rig = { workspace = true, optional = true }
 rig-bedrock = { workspace = true, optional = true }
 rig-fastembed = { workspace = true, optional = true, features = ["ort-download-binaries"] }

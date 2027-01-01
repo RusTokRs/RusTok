@@ -6,7 +6,6 @@ use super::actions_review::*;
 use super::admissions::*;
 use super::commands::*;
 use super::constants::*;
-use super::error::*;
 use super::evidence::*;
 use super::helpers::*;
 use super::mapping::*;
@@ -30,6 +29,7 @@ use super::validation_results::*;
 use super::validation_stages::*;
 use super::validation_work_items::*;
 use super::*;
+use rustok_modules_ports::{ModuleGovernanceError, ModuleGovernanceErrorCategory};
 
 mod fixtures;
 

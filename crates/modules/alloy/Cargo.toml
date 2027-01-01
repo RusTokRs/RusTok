@@ -20,6 +20,7 @@ default = ["server"]
 migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 server = [
     "migrations",
+    "dep:alloy-ports",
     "dep:async-graphql",
     "dep:axum",
     "dep:chrono",
@@ -32,7 +33,6 @@ server = [
     "dep:rustok-module-sdk",
     "dep:rustok-runtime",
     "dep:rustok-module-template",
-    "dep:rustok-modules",
     "dep:rustok-modules-ports",
     "dep:rustok-sandbox",
     "dep:rustok-telemetry",
@@ -48,6 +48,7 @@ server = [
 ]
 
 [dependencies]
+alloy-ports = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
@@ -67,7 +68,6 @@ rustok-runtime = { workspace = true, optional = true }
 rustok-telemetry = { workspace = true, optional = true }
 rustok-sandbox = { workspace = true, features = ["rhai"], optional = true }
 rustok-build-source = { workspace = true, optional = true }
-rustok-modules = { workspace = true, optional = true }
 rustok-modules-ports = { workspace = true, optional = true }
 rustok-module-sdk = { workspace = true, optional = true }
 rustok-module-template = { workspace = true, optional = true }

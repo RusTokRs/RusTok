@@ -147,32 +147,6 @@ impl<'a> IggyCutover<'a> {
         self.initialize().await
     }
 
-    /// Checks that switching away from the independent route leaves no
-    /// broker deliveries whose required effects still depend on its group.
-    pub async fn verify_local_resume(db: &impl ConnectionTrait) -> Result<()> {
-        rustok_outbox_storage::OutboxConsumer::verify_local_resume(db).await
-    }
-
-    /// Recheck local resume under the same transaction as the profile change.
-    /// The caller must already hold the standalone queue drain fences.
-    pub async fn verify_local_resume_in_tx(txn: &DatabaseTransaction) -> Result<()> {
-        if txn.get_database_backend() == DatabaseBackend::Postgres {
-            txn.execute_unprepared("LOCK TABLE outbox_iggy_cutovers IN SHARE MODE NOWAIT")
-                .await?;
-        }
-        Self::verify_local_resume(txn).await
-    }
-
-    /// Checks whether the existing Outbox can stop delivering.
-    pub async fn verify_standalone_drain(db: &DatabaseConnection) -> Result<()> {
-        rustok_outbox_storage::drain::verify_standalone_drain(db).await
-    }
-
-    /// Rechecks the drain under the caller's commit-time fences.
-    pub async fn verify_standalone_drain_in_tx(txn: &DatabaseTransaction) -> Result<()> {
-        rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await
-    }
-
     /// Saves the reviewed broker boundaries after verifying the Outbox drain.
     /// A retry reuses an existing record, even if the broker has since moved.
     pub async fn prepare(&self) -> Result<()> {

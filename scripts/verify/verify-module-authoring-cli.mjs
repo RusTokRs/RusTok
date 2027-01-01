@@ -42,6 +42,7 @@ const authoringOwner = fs.readFileSync(
   path.join(root, 'crates/modules/rustok-modules/src/authoring.rs'),
   'utf8',
 );
+const authoringContract = fs.readFileSync(path.join(root, 'crates/modules/rustok-modules/ports/src/authoring_build.rs'), 'utf8');
 const governanceOwner = readTree(
   path.join(root, 'crates/modules/rustok-modules/src/governance'),
 );
@@ -121,7 +122,8 @@ for (const marker of [
   'SeaOrmModuleAuthoringBuildService::new(',
   'ModuleAuthoringSourceArchiveBuilder::new()',
   '.prepare(&validation.path, &archive_path)',
-  '.submit_build(command, archive)',
+  '.submit_build(command.clone(), archive)',
+  'receipt.matches_command(&command)',
   '"transactional_outbox_to_remote_isolated_worker"',
   'SharedModuleAuthoringPublishControl',
   'SeaOrmModuleAuthoringPublishService::from_storage_settings(',
@@ -166,14 +168,14 @@ assert.ok(
   'module governance owner must derive immutable digest-addressed artifact keys',
 );
 assert.ok(
-  !authoringOwner.includes('rustok.module.authoring-build.request.v1'),
+  !authoringContract.includes('rustok.module.authoring-build.request.v1') && !authoringOwner.includes('rustok.module.authoring-build.request.v1'),
   'authoring build request identity must use one current unversioned domain',
 );
 assert.ok(
-    authoringOwner.includes('pub struct PreparedModuleSourceArchive') &&
-    authoringOwner.includes('pub struct ModuleAuthoringSourceArchiveBuilder') &&
-    authoringOwner.includes('SourceArchiveBuilder::new(self.limits).write') &&
-    authoringOwner.includes('SourceTreeMaterializer::new(self.limits).write') &&
+    authoringContract.includes('pub struct PreparedModuleSourceArchive') &&
+    authoringContract.includes('pub struct ModuleAuthoringSourceArchiveBuilder') &&
+    authoringContract.includes('SourceArchiveBuilder::new(self.limits).write') &&
+    authoringContract.includes('SourceTreeMaterializer::new(self.limits).write') &&
     authoringOwner.includes('archive: PreparedModuleSourceArchive') &&
     !authoringOwner.includes('archive_path: PathBuf,\n    ) -> Result<ModuleAuthoringBuildSubmission'),
   'owner build control must accept a prepared archive rather than a raw path',

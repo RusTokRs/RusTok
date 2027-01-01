@@ -1,5 +1,144 @@
 # Implementation Plan for Alloy
 
+## Selected Alloy script assistance contract (2027-01-01)
+
+AI's four existing script-assist operations (list, get, validate, run) now
+consume the defining `alloy-ports` capability selected by the production host.
+The boundary carries tenant/actor context, current scripts.manage permission,
+bounded read admission, immutable script identity and the canonical status,
+trigger and Rhai workspace vocabulary. The selected owner checks scope and
+selector before projecting results; AI checks returned tenant, selector,
+source digest and execution actor before using a response. Missing selection
+fails closed. Script execution uses the original admitted snapshot and actual
+operator; the owner executor records its single canonical audit row rather
+than an AI-side second log write. Sandbox execution has its own limits and is
+a single attempt, not an idempotent replay or an independent deployment claim.
+
+The MCP generic runtime no longer enables Alloy's remote-only native adapters.
+The server's mod-alloy profile explicitly selects MCP alloy-owner for those
+existing endpoints; generic MCP tool names and access metadata remain
+available without native Alloy. The locked standalone AI server normal/build
+dependency graph contains no native Alloy, direct or transitive. The portable
+Alloy package contains no Rhai engine, SeaORM or SQLx. Locked declaration
+counts: **71 owners / 46 ports / 99 portable pairs / 6 owner-root pairs**.
+
+Verification: 144 Alloy library cases, three portable contract cases, one
+actual AI direct-handler case and one native remote MCP import case passed
+(**149 scoped Rust cases**, one ignored). The SQLite owner test verified
+tenant filtering, denied/mismatched selector without execution, exact
+snapshot execution and only one actor-bound audit row. The AI test verified
+selected/withdrawn/foreign providers and denied permission; the remote
+MCP owner adapter still imports through the selected owner. Strict Alloy FBA,
+locked table, four source guards, and production server library
+`mod-ai,mod-alloy` compilation passed. No live PostgreSQL or deployed worker
+acceptance is claimed. Next owner-root boundaries: Events → Outbox and Iggy.
+
+
+## Installed-parent policy public contract (2026-12-31)
+
+The selected installed-parent policy lookup is defined in
+`rustok-modules-ports` together with `InstalledParentPolicy`. Modules owns
+the read: a single tenant-scoped snapshot resolves the effective immutable
+installation and its admitted sandbox policy, using the same selection and
+policy validation as native execution. The result carries the exact tenant,
+release, installation identity, installation/policy scopes, admission revision
+and matching positive capability-grant revisions. The production host selects
+the existing owner resolver directly, not an Alloy-specific native facade.
+
+Alloy rejects mismatched or unavailable evidence, including a missing provider,
+and bounds the selected lookup at five seconds. Imported drafts cannot execute
+under a different or absent execution tenant. The normal execution outcome and
+audit evidence now originate from one prepared sandbox request: policy digest
+is calculated from the exact submitted policy, not from a second provider read.
+Tests and publication smoke still use the selected policy; publication smoke
+retains zero capability grants. This is coherent read evidence, not a durable
+execution lease or a claim of live deployed revocation fencing.
+
+Verification: 143 Alloy library cases, 36 portable Modules contract cases,
+and 21 native installation-resolution cases passed (**200 total**, two
+ignored). Native tests exercise both tenant and platform effective selection,
+exact release evidence, revocation/disable and scope; Alloy tests cover
+foreign receipt fields, unavailable and stalled providers, context mismatch,
+and one actual executor read per logged execution. Strict Modules FBA,
+locked architecture table, Alloy runtime and Module control-plane source
+guards, and the server production `mod-alloy` library check passed. No live
+PostgreSQL or deployed sandbox qualification is claimed. Counts remain
+**71 owners / 45 ports / 98 portable imports / 7 owner-root pairs**.
+Next native runtime boundary: AI → Alloy.
+
+## Modules completed-build public contract and root removal (2026-12-31)
+
+Alloy consumes the defining Modules build protocol and read-only completed
+result port directly. The same request/result validators, execution-fence
+witness and digest-pinned OCI reference now live in `rustok-modules-ports`;
+private claim authority, queue/SQLite/PostgreSQL persistence, settlement and
+outbox remain with Modules. The portable OCI error maps to the existing
+native installation taxonomy. No alternate protocol or worker is introduced.
+
+The completed projection rechecks exact tenant, actor, idempotency key,
+immutable authoring request identity, source/scenario, module and parent
+release before recording execution evidence. Trace and correlation may
+change on an exact owner replay. A substituted actor or reviewed project
+cannot create an execution receipt. The canonical standalone module template
+consumes the same public vocabulary: Alloy's locked normal/build dependency
+graph contains no Modules runtime, directly or transitively. Declaration
+counts: **71 / 45 / 98 / 7**.
+
+139 Alloy, 36 Modules ports and eight template library tests passed
+(183 total, two ignored). A further 23 native Modules build tests passed
+(206 total, five ignored including PostgreSQL); actual production server
+mod-alloy, CLI, build-worker, registry-validation and verification transport
+libraries and registry-pull-worker binary compiled. Installed-parent policy is covered by the separate proof checkpoint above; no deployed worker or registry qualification
+is claimed.
+
+
+## Selected Modules authoring build submission (2026-12-31)
+
+`AlloyEvolutionBuildService` now imports the existing defining Modules
+public build submission port, command, prepared archive profile and
+receipt; the native owner still publishes the reviewed archive into CAS
+and queues the immutable build. Alloy checks exact deterministic request
+identity (including tenant, actor, reviewed source and idempotency key),
+canonical source digest/reference and receipt bounds before saving the
+candidate-build receipt. Exact replay returns the existing receipt without
+a second provider invocation; a foreign provider receipt records nothing
+and the temporary source is removed. The existing owner CLI applies the
+same receipt check before reporting success.
+
+174 scoped Alloy/portable Rust cases passed (one ignored); FBA, locked
+declaration and four focused source guards passed. Seven native authoring
+owner tests also passed (181 total), and the Modules CLI/build-worker
+libraries compiled. This verifies the
+injected Alloy service and local owner contract, not a deployed worker
+or mounted Alloy build endpoint. The actual completed-result projection,
+publication receipt and installed-parent policy proof remain; the owner
+root is retained pending that work. Counts: 71 / 45 / 98 / 8.
+
+
+## Selected Modules staging port (2026-12-31)
+
+Alloy uses the existing host-provided `AlloyReleaseGovernanceHandle` and the
+defining Modules public command, context, governance-error and receipt
+contracts. The native Modules owner implements the port; Alloy neither
+imports its concrete writer nor duplicates approval/staging transitions.
+Staging checks the exact source and publish-request revisions, current
+approved review, source/descriptor digest and fixed smoke evidence using
+the same public validation as the owner. The returned receipt must prove
+the exact request, tenant, script, source/review, idempotency key and stage
+revision before a success can reach REST or GraphQL. The selected-provider
+fixture rejects a foreign tenant receipt; imported-parent policy remains
+checked on each smoke execution. Owner transaction/replay semantics are
+unchanged, as are transport response projections.
+
+138 Alloy and 35 portable Rust library tests (one ignored) passed, along with
+FBA, canonical declaration table and Alloy/control-plane source guards. Nine
+selected native Modules cases passed, including exact SQLite staging and
+replay (182 total). Production server `mod-alloy` compiled, including
+the existing host-selected governance handle.
+Next: build-control contracts and the exact installed-parent policy proof.
+Counts remain 71 owners / 45 ports / 98 portable imports / 8 owner-root.
+
+
 ## Modules artifact declaration public contract (2026-12-30)
 
 Alloy's import, lineage persistence, Rhai descriptor preparation, authoring,

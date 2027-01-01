@@ -4,6 +4,9 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, TransactionTrait}
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+use rustok_modules_ports::{
+    AlloyImportedDraftPolicyError, AlloyImportedDraftPolicyProvider, InstalledParentPolicy,
+};
 use rustok_sandbox::SandboxPolicy;
 
 use crate::backend::SupportedBackend;
@@ -726,6 +729,46 @@ impl ArtifactSandboxPolicyResolver for SeaOrmArtifactSandboxPolicyResolver {
     }
 }
 
+/// Resolve selection and policy in one owner snapshot so an admission,
+/// tenant override or grant revision cannot come from different snapshots.
+#[async_trait]
+impl AlloyImportedDraftPolicyProvider for SeaOrmArtifactSandboxPolicyResolver {
+    async fn resolve_policy(
+        &self,
+        tenant_id: Uuid,
+        parent_release: &ArtifactReleaseRef,
+    ) -> Result<InstalledParentPolicy, AlloyImportedDraftPolicyError> {
+        let unavailable = |_| AlloyImportedDraftPolicyError::Unavailable;
+        parent_release.validate().map_err(unavailable)?;
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(|_| AlloyImportedDraftPolicyError::Unavailable)?;
+        configure_rls_scope(&tx, &ModuleInstallationScope::Tenant { tenant_id })
+            .await
+            .map_err(|_| AlloyImportedDraftPolicyError::Unavailable)?;
+        let artifact = resolve_active_many_in_transaction(
+            &tx,
+            std::slice::from_ref(parent_release),
+            tenant_id,
+        )
+        .await
+        .map_err(|_| AlloyImportedDraftPolicyError::Unavailable)?
+        .pop()
+        .ok_or(AlloyImportedDraftPolicyError::Unavailable)?
+        .map_err(|_| AlloyImportedDraftPolicyError::Unavailable)?;
+        let evidence = resolve_sandbox_policy_evidence_on(&tx, &artifact, tenant_id)
+            .await
+            .map_err(|_| AlloyImportedDraftPolicyError::Unavailable)?;
+        if !evidence.matches_parent(tenant_id, parent_release) {
+            return Err(AlloyImportedDraftPolicyError::Unavailable);
+        }
+        tx.commit()
+            .await
+            .map_err(|_| AlloyImportedDraftPolicyError::Unavailable)?;
+        Ok(evidence)
+    }
+}
+
 /// Canonical sandbox policy lookup on a caller-owned, tenant-scoped
 /// transaction. Effect callers must retain the serving selection locks.
 pub(crate) async fn resolve_sandbox_policy_on(
@@ -733,6 +776,18 @@ pub(crate) async fn resolve_sandbox_policy_on(
     artifact: &InstalledModuleArtifact,
     tenant_id: Uuid,
 ) -> Result<SandboxPolicy, ArtifactSandboxPolicyResolveError> {
+    Ok(
+        resolve_sandbox_policy_evidence_on(transaction, artifact, tenant_id)
+            .await?
+            .policy,
+    )
+}
+
+async fn resolve_sandbox_policy_evidence_on(
+    transaction: &DatabaseTransaction,
+    artifact: &InstalledModuleArtifact,
+    tenant_id: Uuid,
+) -> Result<InstalledParentPolicy, ArtifactSandboxPolicyResolveError> {
     if artifact.installation_id.is_nil() || tenant_id.is_nil() {
         return Err(ArtifactSandboxPolicyResolveError::InvalidRequest(
             "artifact sandbox policy requires non-nil identities".to_string(),
@@ -764,7 +819,7 @@ pub(crate) async fn resolve_sandbox_policy_on(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT policy.capability_grant_revision, CAST(policy.policy AS TEXT) AS policy \
+                "SELECT policy.capability_grant_revision, policy.tenant_id AS policy_tenant_id, admission.revision AS admission_revision, CAST(policy.policy AS TEXT) AS policy \
                  FROM module_artifact_sandbox_policies policy \
                  JOIN module_artifact_installations installation \
                    ON installation.installation_id = policy.installation_id \
@@ -821,5 +876,28 @@ pub(crate) async fn resolve_sandbox_policy_on(
         ArtifactSandboxPolicyResolveError::Invariant("sandbox policy is invalid".to_string())
     })?;
     validate_sandbox_policy(artifact, &policy)?;
-    Ok(policy)
+    let admission_revision = positive_revision(
+        row.try_get("", "admission_revision")
+            .map_err(|error| ArtifactSandboxPolicyResolveError::Invariant(error.to_string()))?,
+        "artifact admission",
+    )
+    .map_err(|error| ArtifactSandboxPolicyResolveError::Invariant(error.to_string()))?;
+    let policy_tenant_id = backend
+        .optional_uuid_from_row(&row, "policy_tenant_id")
+        .map_err(|error| ArtifactSandboxPolicyResolveError::Invariant(error.to_string()))?;
+    let installation_tenant_id = match artifact.scope {
+        ModuleInstallationScope::Platform => None,
+        ModuleInstallationScope::Tenant { tenant_id } => Some(tenant_id),
+    };
+    Ok(InstalledParentPolicy {
+        tenant_id,
+        release: artifact.release.clone(),
+        installation_id: artifact.installation_id,
+        installation_tenant_id,
+        policy_tenant_id,
+        admission_revision,
+        capability_grant_revision: artifact.capability_grant_revision,
+        policy_grant_revision: revision,
+        policy,
+    })
 }

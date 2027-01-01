@@ -986,6 +986,33 @@ async fn runtime_resolver_prefers_tenant_artifact_and_honors_tenant_disable() {
         .await
         .expect("tenant sandbox policy");
     assert!(policy.grants.is_empty());
+    use rustok_modules_ports::AlloyImportedDraftPolicyProvider;
+    let evidence = policies.resolve_policy(tenant_id, &release).await.unwrap();
+    assert!(evidence.matches_parent(tenant_id, &release));
+    assert_eq!(evidence.installation_id, tenant.installation_id);
+    assert_eq!(evidence.installation_tenant_id, Some(tenant_id));
+    assert_eq!(evidence.policy_tenant_id, Some(tenant_id));
+    assert_eq!(evidence.policy, policy);
+    assert_eq!(
+        evidence.policy_grant_revision,
+        selected.capability_grant_revision
+    );
+    let wrong_release = crate::ArtifactReleaseRef {
+        version: "9.0.0".into(),
+        ..release.clone()
+    };
+    assert!(
+        policies
+            .resolve_policy(tenant_id, &wrong_release)
+            .await
+            .is_err()
+    );
+    assert!(
+        policies
+            .resolve_policy(Uuid::nil(), &release)
+            .await
+            .is_err()
+    );
 
     store
         .disable_artifact_for_tenant(ArtifactTenantDisableRequest {
@@ -1010,6 +1037,12 @@ async fn runtime_resolver_prefers_tenant_artifact_and_honors_tenant_disable() {
             .is_ok()
     );
 
+    let platform_evidence = policies.resolve_policy(tenant_id, &release).await.unwrap();
+    assert_eq!(platform_evidence.installation_id, platform.installation_id);
+    assert_eq!(platform_evidence.installation_tenant_id, None);
+    assert_eq!(platform_evidence.policy_tenant_id, None);
+    assert!(platform_evidence.matches_parent(tenant_id, &release));
+
     store
         .disable_artifact_for_tenant(ArtifactTenantDisableRequest {
             installation_id: platform.installation_id,
@@ -1025,6 +1058,7 @@ async fn runtime_resolver_prefers_tenant_artifact_and_honors_tenant_disable() {
             .await
             .is_err()
     );
+    assert!(policies.resolve_policy(tenant_id, &release).await.is_err());
     assert!(
         store
             .list_active_for_tenant(tenant_id)

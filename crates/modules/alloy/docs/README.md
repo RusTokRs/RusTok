@@ -50,7 +50,7 @@ no redacted copy. `legal_hold` remains excluded from automatic collection. Owner
   removes the deadline; releasing it starts a new fixed 30-day window. The
   durable retention receipt records actor, action, policy, revision, and
   request digests without retaining the reason;
-- owner-resolved installed-parent sandbox policy for imported-draft previews
+- selected Modules public installed-parent policy, with exact tenant/release and revision evidence, for imported-draft previews
   and workspace tests, with no default-policy fallback;
 - no transformation of the script runtime into a separate tenant business domain.
 

@@ -70,6 +70,7 @@ impl ArtifactPullRepository {
             digest: format!("sha256:{}", "0".repeat(64)),
         }
         .validate()
+        .map_err(Into::into)
     }
 }
 

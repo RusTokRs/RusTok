@@ -11,6 +11,11 @@ description = "Portable immutable artifact contracts for RusToK Modules"
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+url.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 cron = "0.17"
@@ -19,5 +24,6 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 rustok-api.workspace = true
+rustok-build-source.workspace = true
 rustok-sandbox.workspace = true
 jsonschema = { version = "=0.61.2", default-features = false }

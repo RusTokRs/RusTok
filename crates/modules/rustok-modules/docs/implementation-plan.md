@@ -1,5 +1,109 @@
 # Implementation Plan for `rustok-modules`
 
+## Installed-parent policy public contract (2026-12-31)
+
+The selected installed-parent policy lookup is defined in
+`rustok-modules-ports` together with `InstalledParentPolicy`. Modules owns
+the read: a single tenant-scoped snapshot resolves the effective immutable
+installation and its admitted sandbox policy, using the same selection and
+policy validation as native execution. The result carries the exact tenant,
+release, installation identity, installation/policy scopes, admission revision
+and matching positive capability-grant revisions. The production host selects
+the existing owner resolver directly, not an Alloy-specific native facade.
+
+Alloy rejects mismatched or unavailable evidence, including a missing provider,
+and bounds the selected lookup at five seconds. Imported drafts cannot execute
+under a different or absent execution tenant. The normal execution outcome and
+audit evidence now originate from one prepared sandbox request: policy digest
+is calculated from the exact submitted policy, not from a second provider read.
+Tests and publication smoke still use the selected policy; publication smoke
+retains zero capability grants. This is coherent read evidence, not a durable
+execution lease or a claim of live deployed revocation fencing.
+
+Verification: 143 Alloy library cases, 36 portable Modules contract cases,
+and 21 native installation-resolution cases passed (**200 total**, two
+ignored). Native tests exercise both tenant and platform effective selection,
+exact release evidence, revocation/disable and scope; Alloy tests cover
+foreign receipt fields, unavailable and stalled providers, context mismatch,
+and one actual executor read per logged execution. Strict Modules FBA,
+locked architecture table, Alloy runtime and Module control-plane source
+guards, and the server production `mod-alloy` library check passed. No live
+PostgreSQL or deployed sandbox qualification is claimed. Counts remain
+**71 owners / 45 ports / 98 portable imports / 7 owner-root pairs**.
+Next native runtime boundary: AI → Alloy.
+
+## Portable completed build protocol and OCI identity (2026-12-31)
+
+The existing worker protocol, immutable completed request/result and reader,
+publication receipt and worker-facing execution fence have one definition in
+`rustok-modules-ports`. The canonical digest-pinned OCI reference and its
+validation are also portable; native installation converts the narrow
+reference error into its existing owner error. Private execution claims,
+CAS persistence, queue transitions, settlement and outbox remain native.
+Alloy and the standalone template no longer import the native Modules root;
+the locked normal/build graph confirms the root is absent. Selected completed
+evidence is checked against the original deterministic authoring identity,
+including actor and idempotency key; foreign terms cannot be persisted by
+Alloy. Counts are 71 owners, 45 ports, 98 portable pairs, seven root pairs.
+
+206 scoped Rust cases passed (five ignored): 183 Alloy/ports/template and
+23 native Modules build cases including SQLite claim, queue, settlement and
+replay; production mod-alloy, CLI, build-worker, registry/verification
+adapters and registry-pull-worker compiled. The installed-parent policy proof is covered by the checkpoint above; no deployed worker or PostgreSQL acceptance is claimed.
+
+
+## Selected authoring build submission contract (2026-12-31)
+
+The existing `ModuleAuthoringBuildControl`, command, typed submission,
+prepared source archive and fixed archive profile now live in
+`rustok-modules-ports`. Scenario identity, canonical digest/parent lineage
+validation, build protocol errors and deterministic request identity have
+one definition shared by the native owner and Alloy. The archive handle
+remains a trusted local, non-serialized input. The native owner still
+revalidates bytes, publishes source CAS and submits the immutable build
+request with its original transactional outbox. No worker or queue moved.
+
+Both Alloy and the owner CLI verify the returned deterministic request ID,
+exact source reference/digest and bounded archive metadata before recording
+or reporting success. Replays remain scoped to the immutable command and
+idempotency key, not delivery trace. Foreign request substitution leaves
+no Alloy candidate-build receipt and cleans the temporary workspace.
+Completed-result reader, publication receipt and build protocol vocabulary
+remain the next portable cut, followed by installed-parent policy.
+
+174 scoped Rust tests passed (138 Alloy and 36 portable; one ignored).
+The locked ports graph excludes Modules runtime, SeaORM and SQLx; strict
+FBA, locked table and authoring/worker/Alloy/control-plane guards passed.
+Seven native authoring owner tests also passed (181 scoped Rust cases total).
+The actual Modules CLI and build-worker libraries compiled against the same
+contract. No deployed worker or registry operation is claimed.
+
+
+## Selected Alloy staging public contract (2026-12-31)
+
+The existing control-plane command context, typed governance errors,
+Alloy stage command/result, fixed smoke-scenario identity, and staging
+trait/handle now have one definition in `rustok-modules-ports`.
+Shared command validation keeps the same strict digest, principal, approved
+source/review and zero-grant smoke checks. The native Modules service
+implements the port on its existing transaction path: OAuth actor context,
+locked request/attachment/parent lineage, dual revisions and durable
+idempotency remain owner-owned. The receipt carries exact request, tenant,
+script, source revision/digest, review and idempotency identity; Alloy checks
+these and the immutable stage revision before emitting success. A current
+request revision may advance on replay; the stage revision may not.
+
+The canonical host-selected handle remains the single REST/GraphQL seam.
+There is no concrete Modules writer implementation or fallback in Alloy.
+Build-control and installed-parent policy evidence remain distinct next cuts;
+the owner-root declaration still exists. Scoped Alloy/ports verification:
+138 Alloy plus 35 portable tests passed (one ignored); strict Modules FBA,
+locked table, Alloy runtime and control-plane source guards passed. Nine
+selected native Modules owner tests also passed, including the real SQLite
+staging receipt and exact replay. Total: 182 Rust cases. The production
+server `mod-alloy` library check passed with the existing host binding.
+
+
 ## Portable artifact declaration boundary (2026-12-30)
 
 `rustok-modules-ports` defines the existing immutable artifact descriptor,

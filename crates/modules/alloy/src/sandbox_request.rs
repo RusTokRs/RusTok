@@ -2,9 +2,7 @@
 //! the neutral sandbox runtime.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -21,29 +19,10 @@ use crate::{
     utils::{dynamic_to_json, json_to_dynamic},
 };
 
-/// Host-owned policy lookup for a draft imported from an installed marketplace
-/// release. Alloy persists only immutable parent lineage; it does not persist,
-/// synthesize, or broaden a host capability grant.
-#[async_trait]
-pub trait AlloyImportedDraftPolicyProvider: Send + Sync {
-    async fn resolve_policy(
-        &self,
-        tenant_id: Uuid,
-        parent_release: &rustok_modules_ports::ArtifactReleaseRef,
-    ) -> Result<SandboxPolicy, AlloyImportedDraftPolicyError>;
-}
-
-/// Host-composed policy provider retained by the Alloy draft runtime.
-#[derive(Clone)]
-pub struct AlloyImportedDraftPolicyProviderHandle(pub Arc<dyn AlloyImportedDraftPolicyProvider>);
-
-/// Redacted failure contract for resolving an imported draft's installed-parent
-/// policy. The detailed owner failure remains outside Alloy's transport output.
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum AlloyImportedDraftPolicyError {
-    #[error("the imported draft's installed parent policy is unavailable")]
-    Unavailable,
-}
+pub use rustok_modules_ports::{
+    AlloyImportedDraftPolicyError, AlloyImportedDraftPolicyProvider,
+    AlloyImportedDraftPolicyProviderHandle,
+};
 
 /// Alloy-owned data carried inside the shared Rhai v1 input envelope. It keeps
 /// user-provided parameters and entity snapshots data-only; the later
@@ -134,6 +113,13 @@ pub struct AlloyExecutionEvidence {
     pub runtime_abi: String,
 }
 
+/// The canonical execution outcome and the immutable request evidence. A
+/// rejected preparation has no sandbox execution evidence.
+pub struct AlloyDraftExecution {
+    pub evidence: Option<AlloyExecutionEvidence>,
+    pub outcome: ScriptResult<(rhai::Dynamic, HashMap<String, rhai::Dynamic>)>,
+}
+
 impl AlloyDraftRuntime {
     pub fn new(sandbox: rustok_sandbox::SandboxRuntime, policy: SandboxPolicy) -> Self {
         Self {
@@ -154,35 +140,48 @@ impl AlloyDraftRuntime {
         self
     }
 
+    /// Evidence describes the very request submitted to the sandbox, not a
+    /// separate provider lookup which could observe a different grant revision.
     pub async fn execute(
         &self,
         script: &Script,
         context: &ExecutionContext,
-    ) -> ScriptResult<(rhai::Dynamic, HashMap<String, rhai::Dynamic>)> {
+    ) -> AlloyDraftExecution {
+        let (request, evidence) = match self.prepare_execution(script, context).await {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                return AlloyDraftExecution {
+                    evidence: None,
+                    outcome: Err(error),
+                };
+            }
+        };
+        AlloyDraftExecution {
+            evidence: Some(evidence),
+            outcome: self.execute_request(request).await,
+        }
+    }
+
+    async fn prepare_execution(
+        &self,
+        script: &Script,
+        context: &ExecutionContext,
+    ) -> ScriptResult<(SandboxRequest, AlloyExecutionEvidence)> {
         let policy = self.policy_for(script).await?;
         let request = self
             .requests
             .build_with_policy(script, context, input_from_context(context), policy)
             .map_err(|error| ScriptError::Runtime(error.to_string()))?;
-        self.execute_request(request).await
-    }
-
-    pub async fn execution_evidence(
-        &self,
-        script: &Script,
-    ) -> ScriptResult<AlloyExecutionEvidence> {
-        script.workspace.validate().map_err(ScriptError::from)?;
-        let source_digest = script.workspace.digest().map_err(ScriptError::from)?;
-        let policy = self.policy_for(script).await?;
-        let policy_bytes =
-            serde_json::to_vec(&policy).map_err(|error| ScriptError::Runtime(error.to_string()))?;
-        Ok(AlloyExecutionEvidence {
+        let policy_bytes = serde_json::to_vec(&request.policy)
+            .map_err(|error| ScriptError::Runtime(error.to_string()))?;
+        let evidence = AlloyExecutionEvidence {
             source_revision: script.version,
-            source_digest,
+            source_digest: request.payload.digest.clone(),
             policy_digest: format!("sha256:{}", hex::encode(Sha256::digest(policy_bytes))),
-            executor: SandboxExecutorKind::Rhai.to_string(),
-            runtime_abi: rustok_sandbox::RHAI_SANDBOX_RUNTIME_ABI.to_string(),
-        })
+            executor: request.payload.executor.to_string(),
+            runtime_abi: request.payload.runtime_abi.clone(),
+        };
+        Ok((request, evidence))
     }
 
     /// Executes one immutable `tests/*.rhai` entrypoint from the script's
@@ -231,7 +230,7 @@ impl AlloyDraftRuntime {
             .requests
             .build_test_with_policy(
                 script,
-                rustok_modules::ALLOY_PUBLICATION_SMOKE_TEST_PATH,
+                rustok_modules_ports::ALLOY_PUBLICATION_SMOKE_TEST_PATH,
                 context,
                 AlloyDraftInput::default(),
                 SandboxPolicy {
@@ -245,7 +244,7 @@ impl AlloyDraftRuntime {
         let evidence = crate::AlloyPublicationSmokeEvidence {
             execution_id: request.context.execution_id,
             test_path: request.payload.entrypoint.clone(),
-            scenario_digest: rustok_modules::alloy_publication_smoke_scenario_digest(),
+            scenario_digest: rustok_modules_ports::alloy_publication_smoke_scenario_digest(),
             executor: request.payload.executor.to_string(),
             runtime_abi: request.payload.runtime_abi.clone(),
             policy_digest: format!("sha256:{}", hex::encode(Sha256::digest(policy_bytes))),
@@ -279,15 +278,23 @@ impl AlloyDraftRuntime {
                 "imported Alloy draft parent policy provider is unavailable".to_string(),
             )
         })?;
-        provider
-            .0
-            .resolve_policy(script.tenant_id, parent_release)
-            .await
-            .map_err(|_| {
-                ScriptError::Runtime(
-                    "imported Alloy draft parent policy is unavailable".to_string(),
-                )
-            })
+        parent_release.validate().map_err(|_| {
+            ScriptError::Runtime("imported Alloy draft parent policy is unavailable".to_string())
+        })?;
+        let unavailable = || {
+            ScriptError::Runtime("imported Alloy draft parent policy is unavailable".to_string())
+        };
+        let evidence = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            provider.0.resolve_policy(script.tenant_id, parent_release),
+        )
+        .await
+        .map_err(|_| unavailable())?
+        .map_err(|_| unavailable())?;
+        if !evidence.matches_parent(script.tenant_id, parent_release) {
+            return Err(unavailable());
+        }
+        Ok(evidence.policy)
     }
 
     async fn execute_request(
@@ -403,6 +410,11 @@ impl AlloyDraftRequestBuilder {
             .map(Uuid::parse_str)
             .transpose()
             .map_err(|_| AlloyDraftRequestError::InvalidTenantId)?;
+        if script.parent_release.is_some()
+            && (script.tenant_id.is_nil() || tenant_id != Some(script.tenant_id))
+        {
+            return Err(AlloyDraftRequestError::ImportedDraftTenantMismatch);
+        }
         let bytes = script
             .workspace
             .canonical_bytes()
@@ -472,6 +484,8 @@ pub enum AlloyDraftRequestError {
     Workspace(#[from] crate::RhaiWorkspaceError),
     #[error("Alloy execution context tenant id is not a UUID")]
     InvalidTenantId,
+    #[error("imported Alloy draft execution tenant does not match its owner")]
+    ImportedDraftTenantMismatch,
     #[error("Alloy draft binding serialization failed: {0}")]
     Serialize(String),
 }
@@ -575,7 +589,7 @@ mod tests {
 
     #[derive(Clone)]
     struct FixedImportedDraftPolicyProvider {
-        policy: SandboxPolicy,
+        evidence: rustok_modules_ports::InstalledParentPolicy,
     }
 
     #[async_trait]
@@ -595,8 +609,9 @@ mod tests {
             &self,
             _tenant_id: Uuid,
             _parent_release: &rustok_modules_ports::ArtifactReleaseRef,
-        ) -> Result<SandboxPolicy, AlloyImportedDraftPolicyError> {
-            Ok(self.policy.clone())
+        ) -> Result<rustok_modules_ports::InstalledParentPolicy, AlloyImportedDraftPolicyError>
+        {
+            Ok(self.evidence.clone())
         }
     }
 
@@ -605,6 +620,23 @@ mod tests {
             slug: "tax_rule".to_string(),
             version: "1.0.0".to_string(),
             digest: format!("sha256:{}", "a".repeat(64)),
+        }
+    }
+
+    fn parent_evidence(
+        tenant_id: Uuid,
+        policy: SandboxPolicy,
+    ) -> rustok_modules_ports::InstalledParentPolicy {
+        rustok_modules_ports::InstalledParentPolicy {
+            tenant_id,
+            release: parent_release(),
+            installation_id: Uuid::new_v4(),
+            installation_tenant_id: Some(tenant_id),
+            policy_tenant_id: Some(tenant_id),
+            admission_revision: 2,
+            capability_grant_revision: 3,
+            policy_grant_revision: 3,
+            policy,
         }
     }
 
@@ -728,14 +760,14 @@ mod tests {
             }],
             ..Default::default()
         };
-        let runtime = crate::create_test_alloy_draft_runtime().with_imported_draft_policy_provider(
-            AlloyImportedDraftPolicyProviderHandle(Arc::new(FixedImportedDraftPolicyProvider {
-                policy: policy.clone(),
-            })),
-        );
         let mut script = script();
         script.tenant_id = Uuid::new_v4();
         script.parent_release = Some(parent_release());
+        let runtime = crate::create_test_alloy_draft_runtime().with_imported_draft_policy_provider(
+            AlloyImportedDraftPolicyProviderHandle(Arc::new(FixedImportedDraftPolicyProvider {
+                evidence: parent_evidence(script.tenant_id, policy.clone()),
+            })),
+        );
         script.workspace.files.push(crate::RhaiWorkspaceFile {
             path: "tests/smoke.rhai".into(),
             kind: crate::RhaiWorkspaceFileKind::Test,
@@ -755,8 +787,8 @@ mod tests {
                 resolved,
             )
             .expect("test request");
-        let evidence = runtime
-            .execution_evidence(&script)
+        let (_, evidence) = runtime
+            .prepare_execution(&script, &context)
             .await
             .expect("execution evidence");
 
@@ -772,6 +804,175 @@ mod tests {
                 hex::encode(Sha256::digest(
                     serde_json::to_vec(&policy).expect("policy serialization")
                 ))
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn imported_draft_rejects_unmatched_parent_evidence_before_execution() {
+        let mut script = script();
+        script.tenant_id = Uuid::new_v4();
+        script.parent_release = Some(parent_release());
+        let valid = parent_evidence(script.tenant_id, SandboxPolicy::default());
+        for invalid in [
+            rustok_modules_ports::InstalledParentPolicy {
+                tenant_id: Uuid::new_v4(),
+                ..valid.clone()
+            },
+            rustok_modules_ports::InstalledParentPolicy {
+                release: rustok_modules_ports::ArtifactReleaseRef {
+                    version: "2.0.0".into(),
+                    ..parent_release()
+                },
+                ..valid.clone()
+            },
+            rustok_modules_ports::InstalledParentPolicy {
+                release: rustok_modules_ports::ArtifactReleaseRef {
+                    digest: format!("sha256:{}", "b".repeat(64)),
+                    ..parent_release()
+                },
+                ..valid.clone()
+            },
+            rustok_modules_ports::InstalledParentPolicy {
+                installation_id: Uuid::nil(),
+                ..valid.clone()
+            },
+            rustok_modules_ports::InstalledParentPolicy {
+                policy_grant_revision: 2,
+                ..valid.clone()
+            },
+            rustok_modules_ports::InstalledParentPolicy {
+                admission_revision: 0,
+                ..valid.clone()
+            },
+            rustok_modules_ports::InstalledParentPolicy {
+                policy_tenant_id: Some(Uuid::new_v4()),
+                ..valid.clone()
+            },
+            rustok_modules_ports::InstalledParentPolicy {
+                installation_tenant_id: Some(Uuid::new_v4()),
+                ..valid.clone()
+            },
+        ] {
+            let runtime = crate::create_test_alloy_draft_runtime()
+                .with_imported_draft_policy_provider(AlloyImportedDraftPolicyProviderHandle(
+                    Arc::new(FixedImportedDraftPolicyProvider { evidence: invalid }),
+                ));
+            let context = ExecutionContext::new(ExecutionPhase::Manual)
+                .with_tenant(script.tenant_id.to_string());
+            assert!(matches!(
+                runtime.execute(&script, &context).await.outcome,
+                Err(ScriptError::Runtime(message)) if message == "imported Alloy draft parent policy is unavailable"
+            ));
+            assert!(runtime.prepare_execution(&script, &context).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn imported_draft_cannot_reuse_policy_under_another_execution_tenant() {
+        let mut script = script();
+        script.tenant_id = Uuid::new_v4();
+        script.parent_release = Some(parent_release());
+        let runtime = crate::create_test_alloy_draft_runtime().with_imported_draft_policy_provider(
+            AlloyImportedDraftPolicyProviderHandle(Arc::new(FixedImportedDraftPolicyProvider {
+                evidence: parent_evidence(script.tenant_id, SandboxPolicy::default()),
+            })),
+        );
+        for context in [
+            ExecutionContext::new(ExecutionPhase::Manual),
+            ExecutionContext::new(ExecutionPhase::Manual).with_tenant(Uuid::new_v4().to_string()),
+        ] {
+            assert!(matches!(
+                runtime.execute(&script, &context).await.outcome,
+                Err(ScriptError::Runtime(message)) if message == "imported Alloy draft execution tenant does not match its owner"
+            ));
+        }
+    }
+
+    struct StalledParentPolicy;
+
+    #[async_trait]
+    impl AlloyImportedDraftPolicyProvider for StalledParentPolicy {
+        async fn resolve_policy(
+            &self,
+            _tenant_id: Uuid,
+            _parent_release: &rustok_modules_ports::ArtifactReleaseRef,
+        ) -> Result<rustok_modules_ports::InstalledParentPolicy, AlloyImportedDraftPolicyError>
+        {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn stalled_parent_policy_cannot_leave_execution_waiting_indefinitely() {
+        let mut script = script();
+        script.tenant_id = Uuid::new_v4();
+        script.parent_release = Some(parent_release());
+        let runtime = crate::create_test_alloy_draft_runtime().with_imported_draft_policy_provider(
+            AlloyImportedDraftPolicyProviderHandle(Arc::new(StalledParentPolicy)),
+        );
+        let context =
+            ExecutionContext::new(ExecutionPhase::Manual).with_tenant(script.tenant_id.to_string());
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            runtime.execute(&script, &context),
+        )
+        .await
+        .expect("bounded policy lookup");
+        assert!(result.evidence.is_none());
+        assert!(
+            matches!(result.outcome, Err(ScriptError::Runtime(message)) if message == "imported Alloy draft parent policy is unavailable")
+        );
+    }
+
+    struct SingleReadParentPolicy {
+        evidence: rustok_modules_ports::InstalledParentPolicy,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl AlloyImportedDraftPolicyProvider for SingleReadParentPolicy {
+        async fn resolve_policy(
+            &self,
+            _tenant_id: Uuid,
+            _parent_release: &rustok_modules_ports::ArtifactReleaseRef,
+        ) -> Result<rustok_modules_ports::InstalledParentPolicy, AlloyImportedDraftPolicyError>
+        {
+            if self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) != 0 {
+                return Err(AlloyImportedDraftPolicyError::Unavailable);
+            }
+            Ok(self.evidence.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn actual_executor_records_evidence_from_the_single_selected_parent_policy() {
+        let mut script = script();
+        script.workspace = RhaiWorkspace::single_source("42");
+        script.tenant_id = Uuid::new_v4();
+        script.parent_release = Some(parent_release());
+        let policy = SandboxPolicy::default();
+        let provider = Arc::new(SingleReadParentPolicy {
+            evidence: parent_evidence(script.tenant_id, policy.clone()),
+            reads: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let runtime = crate::create_test_alloy_draft_runtime().with_imported_draft_policy_provider(
+            AlloyImportedDraftPolicyProviderHandle(provider.clone()),
+        );
+        let context =
+            ExecutionContext::new(ExecutionPhase::Manual).with_tenant(script.tenant_id.to_string());
+        let executor = crate::ScriptExecutor::new(runtime, Arc::new(crate::InMemoryStorage::new()));
+        let result = executor.execute(&script, &context, None).await;
+        assert!(matches!(
+            result.outcome,
+            crate::ExecutionOutcome::Success { .. }
+        ));
+        assert_eq!(provider.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            result.evidence.unwrap().policy_digest,
+            format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(serde_json::to_vec(&policy).unwrap()))
             )
         );
     }
@@ -798,7 +999,7 @@ mod tests {
     async fn publication_smoke_returns_redacted_exact_sandbox_evidence() {
         let mut script = script();
         script.workspace.files.push(crate::RhaiWorkspaceFile {
-            path: rustok_modules::ALLOY_PUBLICATION_SMOKE_TEST_PATH.into(),
+            path: rustok_modules_ports::ALLOY_PUBLICATION_SMOKE_TEST_PATH.into(),
             kind: crate::RhaiWorkspaceFileKind::Test,
             contents: "true".into(),
         });
@@ -816,7 +1017,7 @@ mod tests {
         assert_eq!(evidence.execution_id, execution_id);
         assert_eq!(
             evidence.test_path,
-            rustok_modules::ALLOY_PUBLICATION_SMOKE_TEST_PATH
+            rustok_modules_ports::ALLOY_PUBLICATION_SMOKE_TEST_PATH
         );
         assert_eq!(evidence.executor, "rhai");
         assert_eq!(

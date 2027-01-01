@@ -41,6 +41,7 @@ rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-events.workspace = true
 rustok-iggy = { workspace = true, optional = true }
+rustok-outbox-ports.workspace = true
 rustok-outbox-storage.workspace = true
 rustok-telemetry.workspace = true
 

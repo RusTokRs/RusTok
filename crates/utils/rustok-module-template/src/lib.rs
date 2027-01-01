@@ -4,7 +4,7 @@
 //! turns a validated template input into the deterministic file set used by
 //! owner-local CLI authoring flows, without touching the filesystem.
 
-use rustok_modules::{
+use rustok_modules_ports::{
     MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION, MODULE_ARTIFACT_SOURCE_MANIFEST_FILE,
     MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_RUNTIME_ABI, ModuleArtifactSourceManifest,
 };
@@ -87,8 +87,14 @@ pub fn render(input: &ModuleTemplateInput) -> Result<RenderedModule, ModuleTempl
         ("{{rust_toolchain}}", RUST_TOOLCHAIN),
         ("{{component_target}}", MODULE_BUILD_COMPONENT_TARGET),
         ("{{runtime_abi}}", MODULE_BUILD_RUNTIME_ABI),
-        ("{{wit_world}}", rustok_modules::MODULE_BUILD_WIT_WORLD),
-        ("{{wit_version}}", rustok_modules::MODULE_BUILD_WIT_VERSION),
+        (
+            "{{wit_world}}",
+            rustok_modules_ports::MODULE_BUILD_WIT_WORLD,
+        ),
+        (
+            "{{wit_version}}",
+            rustok_modules_ports::MODULE_BUILD_WIT_VERSION,
+        ),
     ];
 
     let source_manifest = render_source_manifest(input)?;
@@ -204,7 +210,7 @@ fn render_source_manifest(input: &ModuleTemplateInput) -> Result<Vec<u8>, Module
 }
 
 fn schema_digest(schema: &Value) -> String {
-    rustok_modules::canonical_schema_digest(schema)
+    rustok_modules_ports::canonical_schema_digest(schema)
 }
 
 fn render_text(

@@ -65,3 +65,9 @@ pub enum ModuleInstallationError {
     #[error("artifact permission registration failed: {0}")]
     PermissionRegistration(String),
 }
+
+impl From<rustok_modules_ports::OciArtifactReferenceError> for ModuleInstallationError {
+    fn from(error: rustok_modules_ports::OciArtifactReferenceError) -> Self {
+        Self::InvalidOciReference(error.0)
+    }
+}

@@ -8,8 +8,7 @@ use crate::product_catalog::{
     AiProductCopyUpdate, AiProductReadRequest, AiProductSnapshot, AiProductTranslation,
     AiProductTranslationInput,
 };
-use alloy::ScriptRegistry;
-use alloy::utils::{dynamic_to_json, json_to_dynamic};
+use alloy_ports::{ScriptAssistOutcome, ScriptSelector};
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_ai_alloy::AlloyOperation;
@@ -161,25 +160,39 @@ impl DirectTaskHandler for AlloyScriptAssistHandler {
             serde_json::from_value(request.task_input_json.clone()).map_err(AiError::Json)?;
         rustok_ai_alloy::validate_runtime_payload(input.runtime_payload_json.as_deref())
             .map_err(|err| AiError::Validation(err.to_string()))?;
-        let scoped = runtime
-            .scoped_alloy_runtime(operator.tenant_id)
+        let port = runtime
+            .alloy_script_assist()
             .ok_or_else(|| AiError::Runtime("Alloy runtime is not initialized".to_string()))?;
+        let deadline = Duration::from_secs(5);
+        let context = direct_operator_port_context(
+            operator,
+            &request.resolved_locale,
+            &request.task_slug,
+            deadline,
+        );
+        alloy_ports::script_assist_actor(&context, &operator.permissions)
+            .map_err(alloy_port_error)?;
         let started = std::time::Instant::now();
 
         let (trace_name, operation_payload, summary) = match input.operation {
             AlloyOperation::ListScripts => {
-                let page = scoped
-                    .storage
-                    .find_paginated(alloy::ScriptQuery::All, 0, 100)
-                    .await
-                    .map_err(|err| AiError::Runtime(err.to_string()))?;
+                let page = tokio::time::timeout(
+                    deadline,
+                    port.list_scripts(context, &operator.permissions),
+                )
+                .await
+                .map_err(|_| alloy_deadline())?
+                .map_err(alloy_port_error)?;
+                if !page.matches_tenant(operator.tenant_id) {
+                    return Err(alloy_identity_error());
+                }
                 let scripts = page
                     .items
                     .into_iter()
                     .map(|script| {
                         json!({
-                            "id": script.id,
-                            "name": script.name,
+                            "id": script.identity.id,
+                            "name": script.identity.name,
                             "status": script.status.as_str(),
                             "description": script.description,
                             "updated_at": script.updated_at.to_rfc3339(),
@@ -188,158 +201,106 @@ impl DirectTaskHandler for AlloyScriptAssistHandler {
                     .collect::<Vec<_>>();
                 (
                     "direct.alloy.list_scripts".to_string(),
-                    json!({
-                        "operation": input.operation.slug(),
-                        "scripts": scripts,
-                        "total": page.total,
-                    }),
+                    json!({"operation": input.operation.slug(), "scripts": scripts, "total": page.total}),
                     format!("Listed {} Alloy scripts.", page.total),
                 )
             }
             AlloyOperation::GetScript => {
-                let script =
-                    resolve_script(&scoped.storage, input.script_id, input.script_name).await?;
+                let selector = ScriptSelector::new(input.script_id, input.script_name)
+                    .map_err(alloy_port_error)?;
+                let script = tokio::time::timeout(
+                    deadline,
+                    port.get_script(context, &operator.permissions, selector.clone()),
+                )
+                .await
+                .map_err(|_| alloy_deadline())?
+                .map_err(alloy_port_error)?;
+                if !script.matches(operator.tenant_id, &selector) {
+                    return Err(alloy_identity_error());
+                }
+                let summary = format!("Loaded Alloy script `{}`.", script.summary.identity.name);
                 (
                     "direct.alloy.get_script".to_string(),
-                    json!({
-                        "operation": input.operation.slug(),
-                        "script": {
-                            "id": script.id,
-                            "name": script.name,
-                            "description": script.description,
-                            "status": script.status.as_str(),
-                            "version": script.version,
-                            "workspace": script.workspace,
-                            "trigger": script.trigger,
-                        }
-                    }),
-                    format!("Loaded Alloy script `{}`.", script.name),
+                    json!({"operation": input.operation.slug(), "script": {
+                        "id": script.summary.identity.id,
+                        "name": script.summary.identity.name,
+                        "description": script.summary.description,
+                        "status": script.summary.status.as_str(),
+                        "version": script.summary.identity.revision,
+                        "workspace": script.workspace,
+                        "trigger": script.trigger,
+                    }}),
+                    summary,
                 )
             }
             AlloyOperation::ValidateScript => {
-                let script_source = input
-                    .script_source
-                    .filter(|value| !value.trim().is_empty())
-                    .ok_or_else(|| {
-                        AiError::Validation(
-                            "script_source is required for validate_script".to_string(),
-                        )
-                    })?;
-                let mut scope = rhai::Scope::new();
-                let validation = match scoped.engine.compile(
-                    "__direct_alloy_validation__",
-                    &script_source,
-                    &mut scope,
-                ) {
-                    Ok(_) => json!({
-                        "valid": true,
-                        "message": "Script compiles successfully",
-                    }),
-                    Err(error) => json!({
-                        "valid": false,
-                        "message": error.to_string(),
-                    }),
-                };
-                let summary = if validation["valid"].as_bool().unwrap_or(false) {
+                let source = input.script_source.unwrap_or_default();
+                let digest = alloy_ports::source_digest(&source).map_err(alloy_port_error)?;
+                let validation = tokio::time::timeout(
+                    deadline,
+                    port.validate_script(context, &operator.permissions, source),
+                )
+                .await
+                .map_err(|_| alloy_deadline())?
+                .map_err(alloy_port_error)?;
+                if validation.tenant_id != operator.tenant_id || validation.source_digest != digest
+                {
+                    return Err(alloy_identity_error());
+                }
+                let summary = if validation.valid {
                     "Validated Alloy script successfully.".to_string()
                 } else {
-                    format!(
-                        "Alloy script validation failed: {}",
-                        validation["message"].as_str().unwrap_or("unknown error")
-                    )
+                    format!("Alloy script validation failed: {}", validation.message)
                 };
                 (
                     "direct.alloy.validate_script".to_string(),
-                    json!({
-                        "operation": input.operation.slug(),
-                        "validation": validation,
-                    }),
+                    json!({"operation": input.operation.slug(), "validation": {
+                        "valid": validation.valid, "message": validation.message
+                    }}),
                     summary,
                 )
             }
             AlloyOperation::RunScript => {
-                let script =
-                    resolve_script(&scoped.storage, input.script_id, input.script_name).await?;
+                let selector = ScriptSelector::new(input.script_id, input.script_name)
+                    .map_err(alloy_port_error)?;
                 let params = parse_runtime_payload(input.runtime_payload_json)?;
-                let result = scoped
-                    .orchestrator
-                    .run_manual_with_entity(
-                        &script.name,
-                        params
-                            .into_iter()
-                            .map(|(key, value)| (key, json_to_dynamic(value)))
-                            .collect(),
-                        None,
-                        None,
-                    )
-                    .await
-                    .map_err(|err| AiError::Runtime(err.to_string()))?;
-                if let Err(log_err) = scoped
-                    .execution_log
-                    .record_with_context(
-                        &result,
-                        Some(operator.user_id.to_string()),
-                        Some(operator.tenant_id),
-                    )
-                    .await
-                {
-                    tracing::warn!(?log_err, "failed to record alloy execution log");
+                // A sandbox invocation is a single attempt; do not retry or
+                // cancel a potentially-effectful execution on a read timeout.
+                let result = port
+                    .run_script(context, &operator.permissions, selector.clone(), params)
+                    .await;
+                let result = result.map_err(alloy_port_error)?;
+                if !result.matches(operator.tenant_id, operator.user_id, &selector) {
+                    return Err(alloy_identity_error());
                 }
-                let duration_ms = result.duration_ms();
-                let execution_id = result.execution_id;
-
-                let operation_payload = match result.outcome {
-                    alloy::ExecutionOutcome::Success {
+                let mut payload = json!({
+                    "operation": input.operation.slug(),
+                    "script_id": result.script.id,
+                    "script_name": result.script.name,
+                    "execution_id": result.execution_id,
+                    "duration_ms": result.duration_ms,
+                });
+                let summary = match result.outcome {
+                    ScriptAssistOutcome::Success {
                         return_value,
-                        entity_changes,
-                    } => json!({
-                        "operation": input.operation.slug(),
-                        "script_id": script.id,
-                        "script_name": script.name,
-                        "success": true,
-                        "execution_id": execution_id,
-                        "duration_ms": duration_ms,
-                        "return_value": return_value.map(dynamic_to_json),
-                        "changes": entity_changes
-                            .into_iter()
-                            .map(|(key, value)| (key, dynamic_to_json(value)))
-                            .collect::<serde_json::Map<String, Value>>(),
-                    }),
-                    alloy::ExecutionOutcome::Aborted { reason } => json!({
-                        "operation": input.operation.slug(),
-                        "script_id": script.id,
-                        "script_name": script.name,
-                        "success": false,
-                        "execution_id": execution_id,
-                        "duration_ms": duration_ms,
-                        "error": reason,
-                    }),
-                    alloy::ExecutionOutcome::Failed { error } => json!({
-                        "operation": input.operation.slug(),
-                        "script_id": script.id,
-                        "script_name": script.name,
-                        "success": false,
-                        "execution_id": execution_id,
-                        "duration_ms": duration_ms,
-                        "error": error.to_string(),
-                    }),
+                        changes,
+                    } => {
+                        payload["success"] = json!(true);
+                        payload["return_value"] = json!(return_value);
+                        payload["changes"] = json!(changes);
+                        format!(
+                            "Executed Alloy script `{}` successfully.",
+                            result.script.name
+                        )
+                    }
+                    ScriptAssistOutcome::Aborted { reason }
+                    | ScriptAssistOutcome::Failed { error: reason } => {
+                        payload["success"] = json!(false);
+                        payload["error"] = json!(reason);
+                        format!("Alloy script `{}` failed: {}", result.script.name, reason)
+                    }
                 };
-                let summary = if operation_payload["success"].as_bool().unwrap_or(false) {
-                    format!("Executed Alloy script `{}` successfully.", script.name)
-                } else {
-                    format!(
-                        "Alloy script `{}` failed: {}",
-                        script.name,
-                        operation_payload["error"]
-                            .as_str()
-                            .unwrap_or("execution failed")
-                    )
-                };
-                (
-                    "direct.alloy.run_script".to_string(),
-                    operation_payload,
-                    summary,
-                )
+                ("direct.alloy.run_script".to_string(), payload, summary)
             }
         };
 
@@ -1438,27 +1399,20 @@ fn default_image_title(locale: &str) -> String {
     format!("[{locale}] AI image")
 }
 
-async fn resolve_script(
-    registry: &Arc<alloy::SeaOrmStorage>,
-    script_id: Option<Uuid>,
-    script_name: Option<String>,
-) -> AiResult<alloy::Script> {
-    match (
-        script_id,
-        script_name.filter(|value| !value.trim().is_empty()),
-    ) {
-        (Some(id), _) => registry
-            .get(id)
-            .await
-            .map_err(|err| AiError::Runtime(err.to_string())),
-        (None, Some(name)) => registry
-            .get_by_name(name.trim())
-            .await
-            .map_err(|err| AiError::Runtime(err.to_string())),
-        (None, None) => Err(AiError::Validation(
-            "script_id or script_name is required".to_string(),
-        )),
+fn alloy_port_error(error: rustok_api::PortError) -> AiError {
+    match error.kind {
+        rustok_api::PortErrorKind::Validation | rustok_api::PortErrorKind::Forbidden => {
+            AiError::Validation(error.message)
+        }
+        rustok_api::PortErrorKind::NotFound => AiError::NotFound(error.message),
+        _ => AiError::Runtime(format!("{}: {}", error.code, error.message)),
     }
+}
+fn alloy_deadline() -> AiError {
+    AiError::Runtime("Alloy script assistance deadline exceeded".to_owned())
+}
+fn alloy_identity_error() -> AiError {
+    AiError::Runtime("Alloy script assistance returned mismatched identity".to_owned())
 }
 
 fn parse_runtime_payload(payload: Option<String>) -> AiResult<serde_json::Map<String, Value>> {
@@ -1592,7 +1546,7 @@ mod tests {
 
     use super::direct_order_tasks::{OrderAnalyticsHandler, OrderOpsAssistantHandler};
     use super::direct_product_attributes::ProductAttributesHandler;
-    use super::{BlogDraftHandler, normalize_tag_list};
+    use super::{AlloyScriptAssistHandler, BlogDraftHandler, normalize_tag_list};
     use super::{
         DirectExecutionRequest, DirectTaskHandler, MediaImageAssetHandler, ProductCopyHandler,
         build_generated_file_name, build_image_provider_request, locale_matches,
@@ -1613,6 +1567,7 @@ mod tests {
         },
         order_status_reader::{AiOrderStatusReader, AiOrderStatusSnapshot},
     };
+    use alloy_ports::ScriptSelector;
     use async_trait::async_trait;
     use base64::Engine as _;
     use rust_decimal::Decimal;
@@ -1627,6 +1582,7 @@ mod tests {
     use rustok_secrets::SecretResolverRegistry;
     use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
+    use serde_json::Value;
     use serde_json::json;
     use uuid::Uuid;
 
@@ -2153,6 +2109,109 @@ mod tests {
             AiProviderTargetCatalog::default(),
         );
         (runtime, admin_operator())
+    }
+
+    struct SelectedAlloyPage {
+        tenant_id: Uuid,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl alloy_ports::AlloyScriptAssistPort for SelectedAlloyPage {
+        async fn list_scripts(
+            &self,
+            context: PortContext,
+            permissions: &[rustok_api::Permission],
+        ) -> Result<alloy_ports::ScriptAssistPage, rustok_api::PortError> {
+            alloy_ports::script_assist_actor(&context, permissions)?;
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(alloy_ports::ScriptAssistPage {
+                tenant_id: self.tenant_id,
+                items: Vec::new(),
+                total: 0,
+            })
+        }
+        async fn get_script(
+            &self,
+            _: PortContext,
+            _: &[rustok_api::Permission],
+            _: ScriptSelector,
+        ) -> Result<alloy_ports::ScriptAssistDetail, rustok_api::PortError> {
+            unreachable!("list operation must not get a script")
+        }
+        async fn validate_script(
+            &self,
+            _: PortContext,
+            _: &[rustok_api::Permission],
+            _: String,
+        ) -> Result<alloy_ports::ScriptAssistValidation, rustok_api::PortError> {
+            unreachable!("list operation must not validate a script")
+        }
+        async fn run_script(
+            &self,
+            _: PortContext,
+            _: &[rustok_api::Permission],
+            _: ScriptSelector,
+            _: serde_json::Map<String, Value>,
+        ) -> Result<alloy_ports::ScriptAssistExecution, rustok_api::PortError> {
+            unreachable!("list operation must not run a script")
+        }
+    }
+
+    #[tokio::test]
+    async fn alloy_direct_boundary_rejects_absent_foreign_and_ungranted_provider() {
+        let (runtime, mut operator) = order_test_runtime().await;
+        operator.permissions = vec![rustok_api::Permission::SCRIPTS_MANAGE];
+        let request = || DirectExecutionRequest {
+            run_id: Uuid::new_v4(),
+            task_slug: "alloy_code".into(),
+            task_input_json: json!({"operation": "list_scripts"}),
+            requested_locale: None,
+            resolved_locale: "ru".into(),
+            system_prompt: None,
+            provider_config: provider_config(),
+            provider: Arc::new(OrderOpsAssistantEngine),
+            stream_emitter: None,
+        };
+        assert!(
+            AlloyScriptAssistHandler
+                .execute(&runtime, &operator, request())
+                .await
+                .is_err()
+        );
+        let foreign = Arc::new(SelectedAlloyPage {
+            tenant_id: Uuid::new_v4(),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let runtime = runtime.with_alloy_script_assist(Some(
+            alloy_ports::SharedAlloyScriptAssistPort(foreign.clone()),
+        ));
+        assert!(
+            matches!(AlloyScriptAssistHandler.execute(&runtime, &operator, request()).await, Err(AiError::Runtime(message)) if message.contains("mismatched identity"))
+        );
+        assert_eq!(foreign.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        operator.permissions.clear();
+        assert!(
+            AlloyScriptAssistHandler
+                .execute(&runtime, &operator, request())
+                .await
+                .is_err()
+        );
+        assert_eq!(foreign.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        operator.permissions = vec![rustok_api::Permission::SCRIPTS_MANAGE];
+        let selected = Arc::new(SelectedAlloyPage {
+            tenant_id: operator.tenant_id,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let runtime = runtime.with_alloy_script_assist(Some(
+            alloy_ports::SharedAlloyScriptAssistPort(selected.clone()),
+        ));
+        let result = AlloyScriptAssistHandler
+            .execute(&runtime, &operator, request())
+            .await
+            .unwrap();
+        assert_eq!(result.metadata["operation_payload"]["total"], json!(0));
+        assert_eq!(selected.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     struct RecordingImageSink {

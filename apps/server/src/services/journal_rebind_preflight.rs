@@ -390,7 +390,7 @@ async fn verify_successor_settlement_manifest(
         Some((observation_id, operator_id)) => Some((
             observation_id,
             operator_id,
-            crate::host::load_offline_outbox_relay_config()
+            crate::host::load_offline_outbox_relay_admission()
                 .await
                 .map_err(|error| eyre::eyre!("Cannot load deployment relay policy: {error}"))?,
         )),
@@ -400,7 +400,7 @@ async fn verify_successor_settlement_manifest(
     let target =
         OfflineContractDrainObserver::connect(&db, manifest.target_config, &manifest.target_route)
             .await?;
-    let result = if let Some((observation_id, operator_id, relay_config)) = retirement {
+    let result = if let Some((observation_id, operator_id, relay_admission)) = retirement {
         target
             .retire_successor_to_outbox(
                 &db,
@@ -409,7 +409,7 @@ async fn verify_successor_settlement_manifest(
                 &manifest.old_route,
                 observation_id,
                 operator_id,
-                relay_config,
+                relay_admission,
             )
             .await
     } else if verify_neutral {

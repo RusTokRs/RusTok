@@ -1,7 +1,6 @@
 //! Governance publication artifact origin, evidence commands, and follow-up stages.
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::constants::*;
@@ -155,87 +154,10 @@ pub struct ModuleExternalPrebuiltStageResult {
     pub request_revision: i64,
 }
 
-/// Owner-authenticated immutable staging of a reviewed Alloy source revision.
-/// Alloy supplies source and review facts; the registry owner persists the
-/// publication gate and remains the sole marketplace state writer.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ModuleAlloyAuthoredStageCommand {
-    pub request_id: String,
-    pub expected_revision: i64,
-    pub context: ModuleCommandContext,
-    /// Authenticated host fact for `modules:manage`. The owner combines it
-    /// with the current request and owner binding while holding their locks.
-    pub actor_can_manage_modules: bool,
-    pub alloy_tenant_id: Uuid,
-    pub alloy_script_id: Uuid,
-    pub artifact_digest: String,
-    pub source_digest: String,
-    pub source_revision: u32,
-    /// Descriptor finalized from the exact reviewed canonical Rhai workspace.
-    /// The owner stores this immutable declaration with the stage receipt and
-    /// later requires platform admission to carry the same descriptor.
-    pub descriptor: crate::ModuleArtifactDescriptor,
-    /// Immutable marketplace release from which this Alloy draft was imported.
-    /// The optional lineage is owned and verified by the module publication
-    /// transaction; Alloy never writes a marketplace release directly.
-    pub parent_release: Option<crate::ArtifactReleaseRef>,
-    pub review_reference: String,
-    pub review_digest: String,
-    pub review_policy_revision: String,
-    pub reviewed_by_principal: serde_json::Value,
-    pub sandbox_execution_id: Uuid,
-    pub sandbox_test_path: String,
-    /// Digest of the canonical capability-free smoke scenario. A future
-    /// Rust/WASM evolution candidate must compare against this exact immutable
-    /// scenario rather than an ad-hoc local test input.
-    pub sandbox_scenario_digest: String,
-    pub sandbox_executor: String,
-    pub sandbox_runtime_abi: String,
-    pub sandbox_policy_digest: String,
-    pub sandbox_capability_grants: u32,
-    pub actor_principal: serde_json::Value,
-}
-
-/// Returns the domain-separated digest of the fixed Alloy publication smoke
-/// scenario. The scenario deliberately has one exact test path, a null input,
-/// a successful boolean result, and no capability grants, so it can become the
-/// first immutable parity case for a later Rust/WASM rewrite.
-pub fn alloy_publication_smoke_scenario_digest() -> String {
-    #[derive(Serialize)]
-    struct PublicationSmokeScenario<'a> {
-        scenario_id: &'a str,
-        test_path: &'a str,
-        input: (),
-        expected_return: bool,
-        capability_grants: u32,
-    }
-
-    let scenario = PublicationSmokeScenario {
-        scenario_id: "alloy.publication-smoke",
-        test_path: ALLOY_PUBLICATION_SMOKE_TEST_PATH,
-        input: (),
-        expected_return: true,
-        capability_grants: 0,
-    };
-    // INVARIANT: PublicationSmokeScenario contains only statically serializable fields
-    let bytes = serde_json::to_vec(&scenario).expect("publication smoke scenario must serialize");
-    let mut hasher = Sha256::new();
-    hasher.update(ALLOY_PUBLICATION_SMOKE_SCENARIO_DOMAIN);
-    hasher.update(bytes);
-    format!("sha256:{}", hex::encode(hasher.finalize()))
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModuleAlloyAuthoredStageResult {
-    pub staging_id: String,
-    pub created: bool,
-    /// Current attachment generation proven by the owner.
-    pub attachment_revision: i64,
-    /// Immutable successor of this stage command, including on exact replay.
-    pub stage_revision: i64,
-    /// Current publish-request aggregate revision after this command.
-    pub request_revision: i64,
-}
+pub use rustok_modules_ports::{
+    ModuleAlloyAuthoredStageCommand, ModuleAlloyAuthoredStageResult,
+    alloy_publication_smoke_scenario_digest,
+};
 
 /// Metadata of bytes that a host has hashed before asking the owner for an
 /// upload slot and then attaching the artifact. The owner derives the storage

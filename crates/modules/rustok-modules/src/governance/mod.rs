@@ -9,7 +9,6 @@ pub mod actions_review;
 pub mod admissions;
 pub mod commands;
 pub mod constants;
-pub mod error;
 pub mod evidence;
 pub mod helpers;
 pub mod mapping;
@@ -34,8 +33,8 @@ pub mod validation_stages;
 pub mod validation_work_items;
 
 pub use constants::*;
-pub use error::*;
 pub use projections::SeaOrmModuleGovernanceService;
+pub use rustok_modules_ports::{ModuleGovernanceError, ModuleGovernanceErrorCategory};
 pub use snapshots::*;
 pub use types::*;
 pub use types_publication::*;

@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use rustok_core::RetentionPolicy;
-use rustok_modules::ModuleBuildPublicationReceipt;
 use rustok_modules_ports::ArtifactReleaseRef;
+use rustok_modules_ports::ModuleBuildPublicationReceipt;
 use rustok_sandbox::LocalSandboxScenarioComparison;
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::Expr;
@@ -534,10 +534,7 @@ pub(crate) fn model_to_component_candidate_build_execution(
         || !valid_digest(&model.provenance_digest)
         || model.source_reference != format!("cas://{}", model.archive_source_digest)
         || scenario_comparison.scenario_digest != model.scenario_digest
-        || publication.artifact.validate().is_err()
-        || publication.signature_manifest.validate().is_err()
-        || publication.artifact.registry != publication.signature_manifest.registry
-        || publication.artifact.repository != publication.signature_manifest.repository
+        || publication.validate().is_err()
     {
         return Err(ScriptError::Storage(
             "stored component candidate build execution contains invalid evidence".into(),

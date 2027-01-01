@@ -7,8 +7,10 @@ use rustok_core::events::{EventBus, EventTransport};
 #[cfg(feature = "iggy-worker")]
 use rustok_iggy::{IggyConfig, IggyTransport};
 #[cfg(feature = "profile-control")]
-use rustok_outbox::{IggyBrokerDelivery, OutboxRelay};
-#[cfg(feature = "profile-control")]
+use rustok_outbox::IggyBrokerDelivery;
+#[cfg(feature = "outbox-worker")]
+use rustok_outbox::OutboxRelay;
+#[cfg(feature = "outbox-worker")]
 use sea_orm::DatabaseConnection;
 
 #[cfg(feature = "iggy-worker")]
@@ -209,7 +211,7 @@ impl std::ops::Deref for OfflineContractDrainObserver {
 // transaction fences and the atomic retirement/profile commit.
 #[cfg(feature = "profile-control")]
 enum SuccessorRetirementTarget {
-    Outbox(rustok_outbox::RelayConfig),
+    Outbox(rustok_outbox_ports::RelayAdmissionBinding<sea_orm::DatabaseTransaction>),
 }
 
 #[cfg(feature = "profile-control")]
@@ -226,7 +228,10 @@ impl SuccessorRetirementTarget {
     ) -> rustok_core::Result<()> {
         match self {
             Self::Outbox(config) => {
-                config.verify_execution_admission_in_tx(txn).await?;
+                config
+                    .admit_in_tx(txn, &crate::runtime_preparation::relay_admission_context())
+                    .await
+                    .map_err(|error| rustok_core::Error::External(error.to_string()))?;
                 Ok(())
             }
         }
@@ -332,7 +337,7 @@ impl OfflineContractDrainObserver {
         old_route: &str,
         observation_id: uuid::Uuid,
         operator_id: uuid::Uuid,
-        relay_config: rustok_outbox::RelayConfig,
+        relay_admission: rustok_outbox_ports::RelayAdmissionBinding<sea_orm::DatabaseTransaction>,
     ) -> rustok_core::Result<serde_json::Value> {
         if old_route.is_empty()
             || old_route == self.native.broker().route_fingerprint()
@@ -343,6 +348,9 @@ impl OfflineContractDrainObserver {
                 "Invalid successor retirement identity".into(),
             ));
         }
+        relay_admission
+            .require_selected()
+            .map_err(|error| rustok_core::Error::External(error.to_string()))?;
         self.inspect_successor_settlement(
             db,
             required_groups,
@@ -351,7 +359,7 @@ impl OfflineContractDrainObserver {
                 old_route: old_route.to_owned(),
                 observation_id,
                 operator_id,
-                target: SuccessorRetirementTarget::Outbox(relay_config),
+                target: SuccessorRetirementTarget::Outbox(relay_admission),
             },
         )
         .await
@@ -1859,6 +1867,15 @@ pub async fn shutdown_unpublished_iggy(transport: Option<&Arc<IggyTransport>>) {
             "Unexpected error closing unpublished Iggy transport"
         ),
     }
+}
+
+/// Admit local delivery without abandoning durable historical route obligations.
+/// This check is available even when no Iggy client is linked.
+#[cfg(feature = "outbox-worker")]
+pub async fn verify_local_outbox_resume(
+    db: &impl sea_orm::ConnectionTrait,
+) -> rustok_core::Result<()> {
+    rustok_outbox_storage::OutboxConsumer::verify_local_resume(db).await
 }
 
 /// Compose the historical broker-only drain and its matching consumer from

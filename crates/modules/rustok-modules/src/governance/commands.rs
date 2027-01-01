@@ -541,59 +541,6 @@ impl ModuleExternalPrebuiltStageCommand {
     }
 }
 
-impl ModuleAlloyAuthoredStageCommand {
-    pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        let actor_id = self.context.actor_id.to_string();
-        if self.request_id.trim().is_empty()
-            || !(1..i64::MAX).contains(&self.expected_revision)
-            || self.context.validate().is_err()
-            || self.context.tenant_id != Some(self.alloy_tenant_id)
-            || self.alloy_tenant_id.is_nil()
-            || self.alloy_script_id.is_nil()
-            || receipt_digest_sha256(&self.artifact_digest).is_err()
-            || receipt_digest_sha256(&self.source_digest).is_err()
-            || self.artifact_digest != self.source_digest
-            || self.descriptor.validate().is_err()
-            || self.descriptor.payload_kind != crate::ArtifactPayloadKind::Rhai
-            || self.descriptor.module_kind != crate::ArtifactModuleKind::Optional
-            || self.descriptor.artifact_digest != self.artifact_digest
-            || self.descriptor.runtime_abi != rustok_sandbox::RHAI_SANDBOX_RUNTIME_ABI
-            || receipt_digest_sha256(&self.review_digest).is_err()
-            || receipt_digest_sha256(&self.sandbox_policy_digest).is_err()
-            || receipt_digest_sha256(&self.sandbox_scenario_digest).is_err()
-            || self.source_revision == 0
-            || self.sandbox_execution_id.is_nil()
-            || !self.reviewed_by_principal.is_object()
-            || !self.actor_principal.is_object()
-            || !matches!(
-                governance_principal_user_id(&self.actor_principal),
-                Some(principal_actor_id) if principal_actor_id == actor_id.as_str()
-            )
-            || self
-                .parent_release
-                .as_ref()
-                .is_some_and(|parent| parent.validate().is_err())
-        {
-            return Err(ModuleGovernanceError::InvalidAlloyAuthoredStageCommand);
-        }
-        if self.review_reference.trim().is_empty()
-            || self.review_reference.len() > MAX_PUBLICATION_EVIDENCE_REFERENCE_BYTES
-            || self.review_reference.contains(char::is_whitespace)
-            || self.review_policy_revision.trim().is_empty()
-            || self.review_policy_revision.len() > MAX_PUBLICATION_EVIDENCE_POLICY_REVISION_BYTES
-            || self.review_policy_revision.contains(char::is_whitespace)
-            || self.sandbox_test_path != ALLOY_PUBLICATION_SMOKE_TEST_PATH
-            || self.sandbox_scenario_digest != alloy_publication_smoke_scenario_digest()
-            || self.sandbox_executor != "rhai"
-            || self.sandbox_runtime_abi != rustok_sandbox::RHAI_SANDBOX_RUNTIME_ABI
-            || self.sandbox_capability_grants != 0
-        {
-            return Err(ModuleGovernanceError::InvalidAlloyAuthoredStageCommand);
-        }
-        Ok(())
-    }
-}
-
 impl ModulePublishArtifactAttachCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if self.request_id.trim().is_empty()

@@ -13,115 +13,8 @@ pub(crate) use rustok_outbox_storage::drain::{
     no_open_dispatch_attempt_predicate, required_consumers_acknowledged_predicate,
 };
 
-/// Upper bound on the rows one prune run deletes.
-///
-/// Retention deletes delivered rows in bounded batches so a large backlog is
-/// trimmed over several runs instead of holding one long write transaction.
-pub use rustok_outbox_storage::DEFAULT_RETENTION_BATCH_SIZE as DEFAULT_OUTBOX_RETENTION_BATCH_SIZE;
-
-/// Retention window and batch size of the delivered-event pruner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OutboxRetentionConfig {
-    /// How long a delivered event is kept before it may be pruned.
-    pub retention: chrono::Duration,
-    pub batch_size: u64,
-    /// How long a dead-lettered (`failed`) event is kept before it may be
-    /// pruned, measured from `created_at`. `None` (the default) keeps the
-    /// DLQ forever: pruning it is an explicit operator decision, because a
-    /// failed row is the only record that the event never landed. Required
-    /// consumer acknowledgements remain mandatory even with this window.
-    pub failed_retention: Option<chrono::Duration>,
-    /// How long a terminal (`completed`/`failed`) owner-operation receipt
-    /// is kept before it may be pruned, measured from `completed_at`.
-    /// `None` (the default) keeps receipts forever; once a receipt is
-    /// pruned, a late retry with the same idempotency key runs again.
-    pub receipt_retention: Option<chrono::Duration>,
-}
-
-impl Default for OutboxRetentionConfig {
-    fn default() -> Self {
-        Self {
-            retention: chrono::Duration::days(30),
-            batch_size: DEFAULT_OUTBOX_RETENTION_BATCH_SIZE,
-            failed_retention: None,
-            receipt_retention: None,
-        }
-    }
-}
-
-impl OutboxRetentionConfig {
-    /// Rejects a configuration that would either delete too eagerly or never
-    /// finish trimming the table.
-    pub fn validate(&self) -> Result<()> {
-        if self.retention <= chrono::Duration::zero() {
-            return Err(Error::Validation(
-                "outbox retention window must be positive".to_string(),
-            ));
-        }
-        if let Some(failed_retention) = self.failed_retention
-            && failed_retention <= chrono::Duration::zero()
-        {
-            return Err(Error::Validation(
-                "outbox failed-event retention window must be positive".to_string(),
-            ));
-        }
-        if let Some(receipt_retention) = self.receipt_retention
-            && receipt_retention <= chrono::Duration::zero()
-        {
-            return Err(Error::Validation(
-                "outbox operation-receipt retention window must be positive".to_string(),
-            ));
-        }
-        for window in [
-            Some(self.retention),
-            self.failed_retention,
-            self.receipt_retention,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if window != chrono::Duration::milliseconds(window.num_milliseconds()) {
-                return Err(Error::Validation(
-                    "outbox event retention windows must use whole milliseconds".into(),
-                ));
-            }
-        }
-        let maximum = chrono::Duration::days(3650);
-        if self.retention > maximum
-            || self.failed_retention.is_some_and(|window| window > maximum)
-            || self
-                .receipt_retention
-                .is_some_and(|window| window > maximum)
-        {
-            return Err(Error::Validation(
-                "outbox retention windows must not exceed 3650 days".to_string(),
-            ));
-        }
-        if !(1..=rustok_outbox_storage::MAX_RETENTION_BATCH_SIZE).contains(&self.batch_size) {
-            return Err(Error::Validation(format!(
-                "outbox retention batch size must be between 1 and {}",
-                rustok_outbox_storage::MAX_RETENTION_BATCH_SIZE
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// Result of one bounded prune run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct OutboxPruneReport {
-    /// Delivered rows deleted by this run.
-    pub pruned: u64,
-    /// Dead-lettered rows deleted by this run (only when a failed-event
-    /// retention window is configured).
-    pub pruned_failed: u64,
-    /// Terminal owner-operation receipts deleted by this run (only when a
-    /// receipt retention window is configured).
-    pub pruned_receipts: u64,
-    /// Whether a candidate batch filled its limit. Busy skipped rows may
-    /// still remain even when this is false.
-    pub batch_exhausted: bool,
-}
+pub use rustok_outbox_ports::DEFAULT_RETENTION_BATCH_SIZE as DEFAULT_OUTBOX_RETENTION_BATCH_SIZE;
+pub use rustok_outbox_ports::{OutboxPruneReport, OutboxRetentionConfig};
 
 /// Bounded retention for `sys_events`.
 ///
@@ -161,7 +54,9 @@ impl OutboxRetention {
     /// fences, skipping busy PostgreSQL rows. Recheck the same predicates
     /// before deletion; a contended row is left for a later sweep.
     pub async fn prune_once(&self) -> Result<OutboxPruneReport> {
-        self.config.validate()?;
+        self.config
+            .validate()
+            .map_err(|error| Error::Validation(error.message))?;
         rustok_outbox_storage::idempotency::verify_receipt_retention_policy(
             &self.db,
             self.config.receipt_retention,
@@ -733,22 +628,43 @@ mod tests {
             .await
             .expect("register second consumer");
 
-        let retention = OutboxRetention::new(db.clone()).with_config(OutboxRetentionConfig {
+        let policy = OutboxRetentionConfig {
             retention: chrono::Duration::milliseconds(1),
             ..Default::default()
-        });
+        };
+        let selected: rustok_outbox_ports::SharedOutboxRetentionPort =
+            std::sync::Arc::new(OutboxRetention::new(db.clone()).with_config(policy));
+        let context = || {
+            rustok_api::PortContext::new(
+                "platform",
+                rustok_api::PortActor::service("retention-test"),
+                "und",
+                uuid::Uuid::new_v4().to_string(),
+            )
+            .with_idempotency_key(uuid::Uuid::new_v4().to_string())
+            .with_deadline(std::time::Duration::from_secs(5))
+        };
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        assert_eq!(retention.prune_once().await.expect("held prune").pruned, 0);
+        assert_eq!(
+            selected
+                .prune_once(context(), policy)
+                .await
+                .expect("held prune")
+                .report
+                .pruned,
+            0
+        );
 
         first
             .acknowledge_existing("consumer.one", event_id)
             .await
             .expect("first consumer acknowledgement");
         assert_eq!(
-            retention
-                .prune_once()
+            selected
+                .prune_once(context(), policy)
                 .await
                 .expect("partially acknowledged prune")
+                .report
                 .pruned,
             0
         );
@@ -757,13 +673,60 @@ mod tests {
             .acknowledge_existing("consumer.two", event_id)
             .await
             .expect("second consumer acknowledgement");
+        let mut foreign = context();
+        foreign.tenant_id = "tenant-foreign".into();
         assert_eq!(
-            retention
-                .prune_once()
+            selected.prune_once(foreign, policy).await.unwrap_err().kind,
+            rustok_api::PortErrorKind::Forbidden
+        );
+        let wrong = OutboxRetentionConfig {
+            batch_size: policy.batch_size + 1,
+            ..policy
+        };
+        assert_eq!(
+            selected
+                .prune_once(context(), wrong)
                 .await
-                .expect("fully acknowledged prune")
+                .unwrap_err()
+                .code,
+            "outbox.retention_policy_mismatch"
+        );
+        let no_deadline = rustok_api::PortContext::new(
+            "platform",
+            rustok_api::PortActor::service("retention-test"),
+            "und",
+            "missing-deadline",
+        )
+        .with_idempotency_key("retention-test");
+        assert_eq!(
+            selected
+                .prune_once(no_deadline, policy)
+                .await
+                .unwrap_err()
+                .kind,
+            rustok_api::PortErrorKind::Timeout
+        );
+        assert!(
+            crate::entity::Entity::find_by_id(event_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let response = selected
+            .prune_once(context(), policy)
+            .await
+            .expect("fully acknowledged prune");
+        response.validate(&policy).unwrap();
+        assert_eq!(response.report.pruned, 1);
+        assert_eq!(
+            selected
+                .prune_once(context(), policy)
+                .await
+                .unwrap()
+                .report
                 .pruned,
-            1
+            0
         );
         assert!(
             crate::entity::Entity::find_by_id(event_id)

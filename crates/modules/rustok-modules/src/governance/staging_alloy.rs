@@ -12,6 +12,16 @@ use super::receipts_reviews::lock_publish_request;
 use super::validation_evidence::*;
 use super::*;
 
+#[async_trait::async_trait]
+impl rustok_modules_ports::AlloyReleaseGovernance for SeaOrmModuleGovernanceService {
+    async fn stage_alloy_authored(
+        &self,
+        command: ModuleAlloyAuthoredStageCommand,
+    ) -> Result<ModuleAlloyAuthoredStageResult, ModuleGovernanceError> {
+        SeaOrmModuleGovernanceService::stage_alloy_authored(self, command).await
+    }
+}
+
 impl SeaOrmModuleGovernanceService {
     /// Stages one reviewed immutable Alloy source revision for an already
     /// submitted registry artifact. This path is deliberately neither a
@@ -357,6 +367,13 @@ impl SeaOrmModuleGovernanceService {
             .await?;
             tx.commit().await.map_err(store_error)?;
             return Ok(ModuleAlloyAuthoredStageResult {
+                request_id: command.request_id.clone(),
+                alloy_tenant_id: command.alloy_tenant_id,
+                alloy_script_id: command.alloy_script_id,
+                source_revision: command.source_revision,
+                source_digest: command.source_digest.clone(),
+                review_digest: command.review_digest.clone(),
+                idempotency_key: command.context.idempotency_key,
                 staging_id: existing_id,
                 created: false,
                 attachment_revision,
@@ -460,6 +477,13 @@ impl SeaOrmModuleGovernanceService {
         .await?;
         tx.commit().await.map_err(store_error)?;
         Ok(ModuleAlloyAuthoredStageResult {
+            request_id: command.request_id.clone(),
+            alloy_tenant_id: command.alloy_tenant_id,
+            alloy_script_id: command.alloy_script_id,
+            source_revision: command.source_revision,
+            source_digest: command.source_digest.clone(),
+            review_digest: command.review_digest.clone(),
+            idempotency_key: command.context.idempotency_key,
             staging_id,
             created: true,
             attachment_revision,

@@ -1,4 +1,4 @@
-use rustok_modules::ModuleCommandContext;
+use rustok_modules_ports::ModuleCommandContext;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;

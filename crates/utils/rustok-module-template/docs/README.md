@@ -45,3 +45,6 @@ capability in the standalone template.
 - [Implementation plan](./implementation-plan.md)
 - [Crate README](../README.md)
 - [CRATE_API](../CRATE_API.md)
+
+The standalone template reads immutable artifact and build protocol declarations
+from `rustok-modules-ports`, without linking the native Modules runtime.

@@ -2,8 +2,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rustok_core::{Error, Result};
+use rustok_outbox_ports::OutboxPruneReport;
 #[cfg(feature = "outbox-worker")]
-use rustok_outbox::OutboxRetention;
+use rustok_outbox_ports::{OutboxRetentionConfig, SharedOutboxRetentionPort};
 use rustok_outbox_storage::idempotency;
 use sea_orm::DatabaseConnection;
 use tokio::task::JoinHandle;
@@ -58,7 +59,8 @@ pub fn owner_receipt_retention_failure_total() -> u64 {
 #[derive(Clone)]
 pub struct OutboxRetentionRuntimeConfig {
     pub interval: Duration,
-    pub retention: OutboxRetention,
+    pub retention: SharedOutboxRetentionPort,
+    pub policy: OutboxRetentionConfig,
 }
 
 /// Receipt maintenance on deployments where there is no Outbox relay.
@@ -70,32 +72,31 @@ pub struct OwnerReceiptRetentionRuntimeConfig {
     pub batch_size: u64,
 }
 
-#[derive(Default)]
-struct RetentionReport {
-    pruned: u64,
-    pruned_failed: u64,
-    pruned_receipts: u64,
-    batch_exhausted: bool,
-}
-
 enum RetentionTarget {
     #[cfg(feature = "outbox-worker")]
-    Outbox(OutboxRetention),
+    Outbox(OutboxRetentionRuntimeConfig),
     OwnerReceipts(OwnerReceiptRetentionRuntimeConfig),
 }
 
 impl RetentionTarget {
-    async fn prune_once(&self) -> Result<RetentionReport> {
+    async fn prune_once(&self) -> Result<OutboxPruneReport> {
         let config = match self {
             #[cfg(feature = "outbox-worker")]
-            Self::Outbox(retention) => {
-                let report = retention.prune_once().await?;
-                return Ok(RetentionReport {
-                    pruned: report.pruned,
-                    pruned_failed: report.pruned_failed,
-                    pruned_receipts: report.pruned_receipts,
-                    batch_exhausted: report.batch_exhausted,
-                });
+            Self::Outbox(config) => {
+                config
+                    .policy
+                    .validate()
+                    .map_err(|error| Error::Validation(error.to_string()))?;
+                let context = retention_worker_context();
+                let projection = config
+                    .retention
+                    .prune_once(context, config.policy)
+                    .await
+                    .map_err(|error| Error::External(error.to_string()))?;
+                projection
+                    .validate(&config.policy)
+                    .map_err(|error| Error::External(error.to_string()))?;
+                return Ok(projection.report);
             }
             Self::OwnerReceipts(config) => config,
         };
@@ -112,12 +113,24 @@ impl RetentionTarget {
                 0
             }
         };
-        Ok(RetentionReport {
+        Ok(OutboxPruneReport {
             pruned_receipts,
             batch_exhausted: pruned_receipts >= config.batch_size,
             ..Default::default()
         })
     }
+}
+
+#[cfg(feature = "outbox-worker")]
+fn retention_worker_context() -> rustok_api::PortContext {
+    rustok_api::PortContext::new(
+        "platform",
+        rustok_api::PortActor::service("rustok-server.outbox-retention-worker"),
+        "und",
+        format!("outbox-retention:{}", uuid::Uuid::new_v4()),
+    )
+    .with_idempotency_key(format!("outbox-retention-tick:{}", uuid::Uuid::new_v4()))
+    .with_deadline(Duration::from_secs(600))
 }
 
 #[cfg(feature = "outbox-worker")]
@@ -127,7 +140,7 @@ pub fn spawn_outbox_retention_worker(
 ) -> JoinHandle<()> {
     spawn_retention_worker(
         config.interval,
-        RetentionTarget::Outbox(config.retention),
+        RetentionTarget::Outbox(config),
         "outbox_retention",
         &OUTBOX_RETENTION_FAILURE_TOTAL,
         stop_rx,
@@ -244,7 +257,7 @@ mod tests {
     use rustok_outbox::{OutboxRetention, OutboxRetentionConfig};
     use sea_orm::{ConnectionTrait, Database};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
-    use std::time::Duration;
+    use std::{sync::Arc, time::Duration};
 
     async fn test_db() -> sea_orm::DatabaseConnection {
         let db = Database::connect("sqlite::memory:")
@@ -257,6 +270,69 @@ mod tests {
         db
     }
 
+    struct SelectedRetention {
+        calls: std::sync::atomic::AtomicU64,
+        expected: OutboxRetentionConfig,
+    }
+
+    #[async_trait::async_trait]
+    impl rustok_outbox_ports::OutboxRetentionPort for SelectedRetention {
+        async fn prune_once(
+            &self,
+            context: rustok_api::PortContext,
+            policy: OutboxRetentionConfig,
+        ) -> std::result::Result<
+            rustok_outbox_ports::OutboxRetentionProjection,
+            rustok_api::PortError,
+        > {
+            rustok_outbox_ports::require_outbox_retention_policy(&context)?;
+            assert_eq!(policy, self.expected);
+            let first = self
+                .calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                == 0;
+            Ok(rustok_outbox_ports::OutboxRetentionProjection {
+                policy: if first {
+                    OutboxRetentionConfig {
+                        batch_size: policy.batch_size + 1,
+                        ..policy
+                    }
+                } else {
+                    policy
+                },
+                report: rustok_outbox_ports::OutboxPruneReport::default(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_retention_rejects_foreign_policy_projection_without_fallback() {
+        let policy = OutboxRetentionConfig::default();
+        let selected = Arc::new(SelectedRetention {
+            calls: std::sync::atomic::AtomicU64::new(0),
+            expected: policy,
+        });
+        let target = super::RetentionTarget::Outbox(OutboxRetentionRuntimeConfig {
+            interval: Duration::from_secs(1),
+            retention: selected.clone(),
+            policy,
+        });
+        assert!(
+            target
+                .prune_once()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("retention_policy_mismatch")
+        );
+        assert_eq!(selected.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(
+            target.prune_once().await.unwrap(),
+            rustok_outbox_ports::OutboxPruneReport::default()
+        );
+        assert_eq!(selected.calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+
     #[tokio::test]
     async fn supervisor_stops_on_the_shutdown_signal() {
         let db = test_db().await;
@@ -264,11 +340,14 @@ mod tests {
         let handle = spawn_outbox_retention_worker(
             OutboxRetentionRuntimeConfig {
                 interval: Duration::from_millis(5),
-                retention: OutboxRetention::new(db).with_config(OutboxRetentionConfig {
-                    retention: chrono::Duration::days(30),
+                policy: OutboxRetentionConfig {
                     batch_size: 10,
                     ..Default::default()
-                }),
+                },
+                retention: Arc::new(OutboxRetention::new(db).with_config(OutboxRetentionConfig {
+                    batch_size: 10,
+                    ..Default::default()
+                })),
             },
             stop_rx,
         );
@@ -294,7 +373,8 @@ mod tests {
         let handle = spawn_outbox_retention_worker(
             OutboxRetentionRuntimeConfig {
                 interval: Duration::from_millis(5),
-                retention: OutboxRetention::new(db),
+                retention: Arc::new(OutboxRetention::new(db)),
+                policy: OutboxRetentionConfig::default(),
             },
             stop_rx,
         );
@@ -350,7 +430,8 @@ mod tests {
         let handle = spawn_outbox_retention_worker(
             OutboxRetentionRuntimeConfig {
                 interval: Duration::ZERO,
-                retention,
+                retention: Arc::new(retention),
+                policy: OutboxRetentionConfig::default(),
             },
             stop_rx,
         );
