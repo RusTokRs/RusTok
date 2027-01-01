@@ -16,7 +16,7 @@ import { useLocale } from '@rustok/next-fluent/client';
 import { useRouter } from 'next/navigation';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useForm, type Resolver } from 'react-hook-form';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import * as z from 'zod';
 import { cn } from '@/shared/lib/utils';
 import {

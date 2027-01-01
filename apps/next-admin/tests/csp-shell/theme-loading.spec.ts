@@ -3,9 +3,18 @@ import { expect, test, type Page } from '@playwright/test';
 
 let fixture: Server;
 let loginDelay = 0;
+let resetStatus = 200;
 
 test.beforeAll(async () => {
   fixture = createServer((request, response) => {
+    if (request.method === 'POST' && request.url === '/api/auth/reset/request') {
+      request.resume();
+      request.once('end', () => {
+        response.writeHead(resetStatus, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify(resetStatus === 200 ? { status: 'ok' } : { status: 'rejected' }));
+      });
+      return;
+    }
     if (request.url !== '/api/auth/login-options') {
       response.writeHead(404).end();
       return;
@@ -50,11 +59,8 @@ test('persisted user theme is class-only across a full reload', async ({ page })
   await assertScheme(page, 'dark');
 });
 
-test('system theme switches update browser chrome without injected transition styles', async ({ page }) => {
-  // Starting dark forces the host metadata effect to run: SSR meta is light.
-  await page.emulateMedia({ colorScheme: 'dark' });
+async function installStyleObserver(page: Page) {
   await page.addInitScript(() => {
-    localStorage.setItem('theme', 'system');
     const observed: string[] = [];
     const lastText = new WeakMap<HTMLStyleElement, string>();
     const recordStyle = (style: HTMLStyleElement) => {
@@ -83,28 +89,25 @@ test('system theme switches update browser chrome without injected transition st
       characterData: true
     });
   });
-  const observedStyles = async () => {
+  return async () => {
     const text = await page.locator('html').getAttribute('data-observed-runtime-styles');
     if (text === null) throw new Error('Runtime stylesheet observer did not initialize');
     return JSON.parse(text) as string[];
   };
+}
+
+test('system theme switches update browser chrome without injected transition styles', async ({ page }) => {
+  // Starting dark forces the host metadata effect to run: SSR meta is light.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.addInitScript(() => localStorage.setItem('theme', 'system'));
+  const observedStyles = await installStyleObserver(page);
   await page.goto('/auth/sign-in');
   await expect(page.getByRole('heading', { name: 'Sign in to admin' })).toBeVisible();
   await assertScheme(page, 'dark');
 
   const initialStyles = await observedStyles();
-  // Sonner 2.0.8 ships a pre-existing runtime stylesheet with toast-local
-  // transition:none rules, not next-themes' global transition suppressor.
-  // This is evidence of a separate strict-CSP blocker, not an allowlist.
-  const transitionStyles = initialStyles.filter(css => /transition\s*:\s*none/i.test(css));
-  for (const css of transitionStyles) {
-    expect(css, 'Unclassified runtime transition stylesheet').toContain('[data-sonner-toast]');
-    expect(css, 'Unclassified runtime transition stylesheet').toContain('[data-sonner-toaster]');
-    expect(css, 'Global theme-transition suppression must never be injected').not.toMatch(/\*,\s*\*::before,\s*\*::after\s*\{/);
-  }
-  if (transitionStyles.length) {
-    console.log('Existing Sonner runtime stylesheet observed before theme switching; strict admin CSP remains open.');
-  }
+  expect(initialStyles.filter(css => /transition\s*:\s*none/i.test(css)), 'Runtime transition styles must be absent').toEqual([]);
+  expect(initialStyles.filter(css => /data-sonner/.test(css)), 'Legacy toast stylesheet must be absent').toEqual([]);
 
   await page.emulateMedia({ colorScheme: 'light' });
   await assertScheme(page, 'light');
@@ -128,5 +131,42 @@ test('slow route streams a native indeterminate progress control and removes it 
     await expect(progress).toHaveCount(0);
   } finally {
     loginDelay = 0;
+  }
+});
+
+
+test('real reset request success and rejection use static, dismissible notices', async ({ page }) => {
+  const observedStyles = await installStyleObserver(page);
+  await page.goto('/reset-password');
+  await expect(page.getByRole('heading', { name: 'Request reset email' })).toBeVisible();
+  await page.getByLabel('Email').fill('fixture@example.test');
+  const initialStyles = await observedStyles();
+  const notifications = page.getByRole('list', { name: 'Notifications' });
+  const button = page.getByRole('button', { name: 'Send reset link' });
+  try {
+    resetStatus = 200;
+    await button.click();
+    const success = notifications.getByRole('status');
+    await expect(success).toHaveText('If an account matches, a reset link will be sent.');
+    const close = notifications.getByRole('button', { name: 'Dismiss notification' });
+    await close.focus();
+    // Keyboard focus must pause the four-second success lifetime.
+    await page.waitForTimeout(4300);
+    await expect(success).toBeVisible();
+    expect(await notifications.locator('[style]').count()).toBe(0);
+    expect(await notifications.getAttribute('style')).toBeNull();
+    await close.click();
+    await expect(success).toHaveCount(0);
+
+    resetStatus = 503;
+    await button.click();
+    const error = notifications.getByRole('alert');
+    await expect(error).toHaveText('Could not request a reset link. Check the workspace and try again.');
+    expect(await notifications.locator('[style]').count()).toBe(0);
+    expect(await observedStyles(), 'Notifications introduced a runtime stylesheet').toEqual(initialStyles);
+    await page.mouse.move(0, 0);
+    await expect(error).toHaveCount(0, { timeout: 8000 });
+  } finally {
+    resetStatus = 200;
   }
 });

@@ -13,7 +13,7 @@ import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import { Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { GraphqlError } from '@/shared/api/graphql';
 import { isDefinitiveOwnerWriteRefusal } from '@/shared/api/owner-write-confirmation';
 import type {

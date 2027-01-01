@@ -46,6 +46,11 @@ Local documentation for `apps/next-admin`.
   No root NProgress runtime or custom inline meta bootstrap is shipped.
   Full document nonce integration and authenticated strict CSP evidence remain open;
 
+- the host notification store (`@/shared/ui/toast/store`) owns transient
+  success, error, warning and upload promise notifications for all mounted
+  packages; the root Toaster renders bounded static-class flow layout, with
+  accessible announcements and localized dismissal. Modules do not ship
+  separate toast providers or styles;
 - canonical FSD layers for host: `app`, `shared`, `entities`, `features`, `widgets`;
 - backend integration goes through `apps/server` and shared transport packages;
 - the shared Apollo client disables in-flight query deduplication: Apollo's

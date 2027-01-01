@@ -2,7 +2,7 @@
 
 import { useTranslations } from '@rustok/next-fluent/client';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { Button } from '@/components/ui/button';
 import {
   Card,

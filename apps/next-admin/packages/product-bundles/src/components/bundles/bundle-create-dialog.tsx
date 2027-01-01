@@ -9,7 +9,7 @@
 'use client';
 
 import * as React from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import {
   Dialog,
   DialogContent,

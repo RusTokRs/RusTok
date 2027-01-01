@@ -2,7 +2,7 @@
 
 import { useCallback, useState, type FormEvent } from 'react';
 import { useTranslations } from '@rustok/next-fluent/client';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { AdminGraphqlGatewayError, GraphqlError } from '@/shared/api/graphql';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';

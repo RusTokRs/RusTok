@@ -25,7 +25,7 @@ import {
 } from '@tabler/icons-react';
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import type { PostSummary, GqlOpts } from '../../api/posts';
 import {
   archivePost,

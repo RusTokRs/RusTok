@@ -3,7 +3,7 @@
 import type { OAuthAppSession } from '../api';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from '@rustok/next-fluent/client';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 
 import {
   CreateOAuthAppInput,

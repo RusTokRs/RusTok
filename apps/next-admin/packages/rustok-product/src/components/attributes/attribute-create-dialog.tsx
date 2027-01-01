@@ -22,7 +22,7 @@ import {
   SelectValue
 } from '@/shared/ui/shadcn/select';
 import { Plus, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import type { CreateProductAttributePayload } from '../../api/types';
 
 interface AttributeCreateDialogProps {

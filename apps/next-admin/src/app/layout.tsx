@@ -1,6 +1,6 @@
 import { Providers } from '@/widgets/app-shell';
 import { auth } from '@/auth';
-import { Toaster } from '@/shared/ui/shadcn/sonner';
+import { Toaster } from '@/shared/ui/toast/toaster';
 import { fontVariables } from '@/shared/lib/themes/font.config';
 import { DEFAULT_THEME, META_THEME_COLORS } from '@/shared/lib/themes/theme.config';
 import ThemeProvider from '@/shared/lib/themes/theme-provider';

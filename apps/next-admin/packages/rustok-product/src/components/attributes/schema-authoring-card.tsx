@@ -35,7 +35,7 @@ import { SearchableSelect } from '../shared/searchable-select';
 import { SearchableCategorySelect } from '../categories/searchable-category-select';
 import { Label } from '@/shared/ui/shadcn/label';
 import { Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import type {
   ProductEffectiveForm,
   ProductEffectiveFormAttribute,

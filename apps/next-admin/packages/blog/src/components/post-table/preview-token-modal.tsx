@@ -3,7 +3,7 @@
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 import { useEffect, useRef, useState } from 'react';
 import { Copy, ExternalLink } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { Modal } from '@/shared/ui/shadcn/modal';
 import { Button } from '@/components/ui/button';
 import {
