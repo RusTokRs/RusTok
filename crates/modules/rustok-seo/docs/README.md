@@ -61,9 +61,12 @@ scoped proof is a configuration failure, not a new owner lookup. Target
 responses must stay inside the selected exact fallback chain; hreflang
 alternates must be enabled in that policy. Explicit SEO metadata can supply
 admitted fallback copy, but cannot replace the target's canonical locale.
-Pages uses the shared candidate grammar for metadata and exact landing
-bindings; other registered owners and persisted sitemap jobs still require
-their owner-specific language cutovers.
+Pages, Blog, Product and Taxonomy use the shared exact candidate grammar
+inside their owner projections and public route selection. Blog preserves
+active Channel and publication-version checks; Product preserves batched
+metadata and Media delivery; Taxonomy preserves route-key ambiguity and
+owner scope. Forum's audience/route composition and persisted sitemap jobs
+still require their owner-specific language cutovers.
 
 ## Scope
 

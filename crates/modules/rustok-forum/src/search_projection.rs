@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use rustok_api::SharedStaticModuleSettingsReader;
+use rustok_api::{SharedStaticModuleSettingsReader, StorageScope};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 use rustok_profiles_ports::ProfileSummaryReader;
@@ -284,31 +284,32 @@ impl ForumSearchProjectionSource {
 
     async fn project_candidate(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         candidate: &ProjectionCandidate,
     ) -> Result<Option<SearchProjectionDocument>> {
         match candidate {
             ProjectionCandidate::Category { entity_id, locale } => {
-                self.project_category(tenant_id, *entity_id, locale).await
+                self.project_category(storage, *entity_id, locale).await
             }
             ProjectionCandidate::Topic { entity_id, locale } => {
-                self.project_topic(tenant_id, *entity_id, locale).await
+                self.project_topic(storage, *entity_id, locale).await
             }
             ProjectionCandidate::Reply { entity_id, locale } => {
-                self.project_reply(tenant_id, *entity_id, locale).await
+                self.project_reply(storage, *entity_id, locale).await
             }
         }
     }
 
     async fn project_category(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         locale: &str,
     ) -> Result<Option<SearchProjectionDocument>> {
+        let tenant_id = storage.for_adapter();
         let category = self
             .discovery
-            .get_public_category_with_locale_fallback(tenant_id, category_id, locale, None)
+            .get_public_category_with_locale_fallback(storage, category_id, locale, None)
             .await
             .map_err(map_forum_error)?;
         let Some(category) = category else {
@@ -372,13 +373,14 @@ impl ForumSearchProjectionSource {
 
     async fn project_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         locale: &str,
     ) -> Result<Option<SearchProjectionDocument>> {
+        let tenant_id = storage.for_adapter();
         let topic = self
             .discovery
-            .get_public_topic_with_locale_fallback(tenant_id, topic_id, locale, None, None)
+            .get_public_topic_with_locale_fallback(storage, topic_id, locale, None, None)
             .await
             .map_err(map_forum_error)?;
         let Some(topic) = topic else {
@@ -390,7 +392,7 @@ impl ForumSearchProjectionSource {
         let route = exact_topic_route(&self.db, tenant_id, topic.id, locale).await?;
         let category = self
             .discovery
-            .get_public_category_with_locale_fallback(tenant_id, topic.category_id, locale, None)
+            .get_public_category_with_locale_fallback(storage, topic.category_id, locale, None)
             .await
             .map_err(map_forum_error)?;
         let Some(category) = category else {
@@ -464,14 +466,15 @@ impl ForumSearchProjectionSource {
 
     async fn project_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         locale: &str,
     ) -> Result<Option<SearchProjectionDocument>> {
+        let tenant_id = storage.for_adapter();
         let reply = self
             .discovery
             .get_public_reply_with_locale_fallback(
-                tenant_id,
+                storage,
                 reply_id,
                 locale,
                 None,
@@ -488,7 +491,7 @@ impl ForumSearchProjectionSource {
         }
         let topic = self
             .discovery
-            .get_public_topic_with_locale_fallback(tenant_id, reply.topic_id, locale, None, None)
+            .get_public_topic_with_locale_fallback(storage, reply.topic_id, locale, None, None)
             .await
             .map_err(map_forum_error)?;
         let Some(topic) = topic else {
@@ -500,7 +503,7 @@ impl ForumSearchProjectionSource {
         let topic_route = exact_topic_route(&self.db, tenant_id, topic.id, locale).await?;
         let category = self
             .discovery
-            .get_public_category_with_locale_fallback(tenant_id, topic.category_id, locale, None)
+            .get_public_category_with_locale_fallback(storage, topic.category_id, locale, None)
             .await
             .map_err(map_forum_error)?;
         let Some(category) = category else {
@@ -757,9 +760,10 @@ impl SearchProjectionSource for ForumSearchProjectionSource {
                 "Forum Search projection page size must be between 1 and {MAX_SEARCH_PROJECTION_PAGE_SIZE}"
             )));
         }
+        let storage = crate::services::storage_scope(tenant_id).map_err(map_forum_error)?;
         if !self
             .discovery
-            .anonymous_reading_allowed(tenant_id)
+            .anonymous_reading_allowed(storage)
             .await
             .map_err(map_forum_error)?
         {
@@ -772,7 +776,7 @@ impl SearchProjectionSource for ForumSearchProjectionSource {
             .flatten();
         let mut documents = Vec::with_capacity(candidates.len());
         for candidate in candidates {
-            if let Some(document) = self.project_candidate(tenant_id, &candidate).await? {
+            if let Some(document) = self.project_candidate(storage, &candidate).await? {
                 documents.push(document);
             }
         }
@@ -788,9 +792,10 @@ impl SearchProjectionSource for ForumSearchProjectionSource {
         entity_type: &str,
         entity_id: Uuid,
     ) -> Result<Vec<SearchProjectionDocument>> {
+        let storage = crate::services::storage_scope(tenant_id).map_err(map_forum_error)?;
         if !self
             .discovery
-            .anonymous_reading_allowed(tenant_id)
+            .anonymous_reading_allowed(storage)
             .await
             .map_err(map_forum_error)?
         {
@@ -801,7 +806,7 @@ impl SearchProjectionSource for ForumSearchProjectionSource {
             .await?;
         let mut documents = Vec::with_capacity(candidates.len());
         for candidate in candidates {
-            if let Some(document) = self.project_candidate(tenant_id, &candidate).await? {
+            if let Some(document) = self.project_candidate(storage, &candidate).await? {
                 documents.push(document);
             }
         }

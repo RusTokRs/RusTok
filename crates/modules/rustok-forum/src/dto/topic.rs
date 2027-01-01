@@ -231,7 +231,7 @@ impl ListTopicsFilter {
     /// Locale/channel arguments are already normalized by their canonical owner helpers.
     pub(crate) fn cursor_scope(
         &self,
-        tenant_id: Uuid,
+        storage: rustok_api::StorageScope,
         viewer_id: Option<Uuid>,
         locale: &str,
         fallback: Option<&str>,
@@ -240,7 +240,7 @@ impl ListTopicsFilter {
     ) -> ForumResult<[u8; 32]> {
         use sha2::{Digest, Sha256};
         let mut context = serde_json::to_vec(&(
-            tenant_id,
+            storage.for_adapter(),
             viewer_id,
             self.category_id,
             self.status,
@@ -476,27 +476,34 @@ mod tests {
 
     #[test]
     fn selection_scope_binds_context_but_not_page_size_or_after() {
-        let tenant = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
         let viewer = Some(Uuid::new_v4());
         let mut filter = ListTopicsFilter::default();
         let scope = filter
-            .cursor_scope(tenant, viewer, "en", Some("ru"), Some("web"), true)
+            .cursor_scope(storage, viewer, "en", Some("ru"), Some("web"), true)
             .unwrap();
         filter.per_page = 1;
         filter.after = Some("position".into());
         assert_eq!(
             scope,
             filter
-                .cursor_scope(tenant, viewer, "en", Some("ru"), Some("web"), true)
+                .cursor_scope(storage, viewer, "en", Some("ru"), Some("web"), true)
                 .unwrap()
         );
         for changed in [
-            filter.cursor_scope(Uuid::new_v4(), viewer, "en", Some("ru"), Some("web"), true),
-            filter.cursor_scope(tenant, None, "en", Some("ru"), Some("web"), true),
-            filter.cursor_scope(tenant, viewer, "fr", Some("ru"), Some("web"), true),
-            filter.cursor_scope(tenant, viewer, "en", Some("fr"), Some("web"), true),
-            filter.cursor_scope(tenant, viewer, "en", Some("ru"), Some("mobile"), true),
-            filter.cursor_scope(tenant, viewer, "en", Some("ru"), Some("web"), false),
+            filter.cursor_scope(
+                rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+                viewer,
+                "en",
+                Some("ru"),
+                Some("web"),
+                true,
+            ),
+            filter.cursor_scope(storage, None, "en", Some("ru"), Some("web"), true),
+            filter.cursor_scope(storage, viewer, "fr", Some("ru"), Some("web"), true),
+            filter.cursor_scope(storage, viewer, "en", Some("fr"), Some("web"), true),
+            filter.cursor_scope(storage, viewer, "en", Some("ru"), Some("mobile"), true),
+            filter.cursor_scope(storage, viewer, "en", Some("ru"), Some("web"), false),
         ] {
             assert_ne!(scope, changed.unwrap());
         }

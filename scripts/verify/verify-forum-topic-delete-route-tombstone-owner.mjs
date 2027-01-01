@@ -37,10 +37,10 @@ mustContain(
   "topic delete owner delegation",
 );
 mustContain(owner, "FORUM_TOPIC_DELETED_ROUTE_REASON", "stable delete reason");
-mustContain(owner, "mark_topic_thread_deleted_in_tx(&txn, tenant_id, topic_id).await?", "thread tombstone write");
+mustContain(owner, "mark_topic_thread_deleted_in_tx(&txn, storage, topic_id).await?", "thread tombstone write");
 if (
   owner.indexOf("record_delete_tombstones_in_tx") >
-  owner.indexOf("mark_topic_thread_deleted_in_tx(&txn, tenant_id, topic_id).await?")
+  owner.indexOf("mark_topic_thread_deleted_in_tx(&txn, storage, topic_id).await?")
 ) {
   throw new Error("route tombstones must be recorded before thread soft-delete");
 }
@@ -61,7 +61,7 @@ mustContain(test, '"Topic deleted"', "fixed reason assertion");
 mustContain(test, "target_topic_id", "null target assertion");
 mustContain(
   mergeRegression,
-  ".delete(tenant_id, source_topic_id, admin)",
+  ".delete(storage, source_topic_id, admin)",
   "merged-source delete regression",
 );
 mustContain(

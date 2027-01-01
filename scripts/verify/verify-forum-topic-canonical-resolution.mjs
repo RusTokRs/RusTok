@@ -183,7 +183,7 @@ includesAll(
     "ForumTopicCanonicalResolutionService::new(self.db.clone())",
     "resolution.canonical_topic_id",
     "pub async fn get_with_canonical_resolution_and_locale_fallback(",
-    ".is_topic_visible(tenant_id, resolution.canonical_topic_id, &scope)",
+    ".is_topic_visible(storage, resolution.canonical_topic_id, &scope)",
   ],
   "TopicService facade",
 );

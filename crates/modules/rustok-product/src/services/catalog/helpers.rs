@@ -1066,61 +1066,77 @@ pub async fn find_published_product_id_by_handle(
     fallback_locale: &str,
     public_channel_slug: Option<&str>,
 ) -> CommerceResult<Option<Uuid>> {
-    if let Some(product_id) =
-        find_published_product_id_for_locale(db, tenant_id, handle, locale, public_channel_slug)
-            .await?
-    {
-        return Ok(Some(product_id));
+    let mut candidates = vec![locale.to_owned()];
+    if !locale_tags_match(fallback_locale, locale) {
+        candidates.push(fallback_locale.to_owned());
     }
-
-    if !locale_tags_match(fallback_locale, locale)
-        && let Some(product_id) = find_published_product_id_for_locale(
-            db,
-            tenant_id,
-            handle,
-            fallback_locale,
-            public_channel_slug,
-        )
-        .await?
-    {
-        return Ok(Some(product_id));
-    }
-
-    find_published_product_id_any_locale(db, tenant_id, handle, public_channel_slug).await
+    find_published_product_id_for_candidates(
+        db,
+        tenant_id,
+        handle,
+        &candidates,
+        public_channel_slug,
+        true,
+    )
+    .await
 }
 
-pub async fn find_published_product_id_for_locale(
+/// Scoped public route resolution never searches unrelated handle locales.
+pub(crate) async fn find_published_product_id_by_handle_for_publication(
     db: &DatabaseConnection,
     tenant_id: Uuid,
     handle: &str,
     locale: &str,
-    public_channel_slug: Option<&str>,
+    channel_slug: &str,
+    policy: &rustok_api::SiteLocaleAdmission,
 ) -> CommerceResult<Option<Uuid>> {
-    let translations = entities::product_translation::Entity::find()
-        .filter(entities::product_translation::Column::TenantId.eq(tenant_id))
-        .filter(entities::product_translation::Column::Handle.eq(handle))
-        .all(db)
-        .await?
-        .into_iter()
-        .filter(|translation| locale_tags_match(&translation.locale, locale))
-        .collect();
-
-    find_first_published_product(db, tenant_id, translations, public_channel_slug).await
+    if !policy.matches_publication(tenant_id, channel_slug, locale) {
+        return Ok(None);
+    }
+    find_published_product_id_for_candidates(
+        db,
+        tenant_id,
+        handle,
+        &policy.exact_candidates(locale),
+        Some(channel_slug),
+        false,
+    )
+    .await
 }
 
-pub async fn find_published_product_id_any_locale(
+/// One canonical handle resolver; only independent reads allow an unrelated
+/// locale after the explicit owner tiers. Load matching handle identities
+/// once, retain exact locale ordering and the existing publication fence.
+async fn find_published_product_id_for_candidates(
     db: &DatabaseConnection,
     tenant_id: Uuid,
     handle: &str,
+    candidates: &[String],
     public_channel_slug: Option<&str>,
+    independent_any_locale: bool,
 ) -> CommerceResult<Option<Uuid>> {
     let translations = entities::product_translation::Entity::find()
         .filter(entities::product_translation::Column::TenantId.eq(tenant_id))
         .filter(entities::product_translation::Column::Handle.eq(handle))
         .all(db)
         .await?;
-
-    find_first_published_product(db, tenant_id, translations, public_channel_slug).await
+    for candidate in candidates {
+        let matching = translations
+            .iter()
+            .filter(|translation| locale_tags_match(&translation.locale, candidate))
+            .cloned()
+            .collect();
+        if let Some(id) =
+            find_first_published_product(db, tenant_id, matching, public_channel_slug).await?
+        {
+            return Ok(Some(id));
+        }
+    }
+    if independent_any_locale {
+        return find_first_published_product(db, tenant_id, translations, public_channel_slug)
+            .await;
+    }
+    Ok(None)
 }
 
 pub async fn find_first_published_product(

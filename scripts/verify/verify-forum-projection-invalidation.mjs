@@ -195,7 +195,7 @@ for (const marker of [
 }
 requireMarker(
   replyInline,
-  /publish_forum_topic_projection_in_tx\(\s*&self\.event_bus,\s*&txn,\s*crate::services::storage_scope\(tenant_id\)\?,\s*security\.user_id,\s*topic_id,?\s*\)/,
+  /publish_forum_topic_projection_in_tx\(\s*&self\.event_bus,\s*&txn,\s*storage,\s*security\.user_id,\s*topic_id,?\s*\)/,
   replyInlinePath,
 );
 for (const marker of [

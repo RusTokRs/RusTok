@@ -249,12 +249,12 @@ async fn concurrent_topic_creates_by_the_same_author_honor_the_cooldown() -> Tes
             async move {
                 let (one, two) = tokio::join!(
                     first.create(
-                        seed.tenant,
+                        rustok_api::StorageScope::try_from(seed.tenant).expect("fixture storage"),
                         customer(seed.author),
                         topic_input(seed.category, "rate-one")
                     ),
                     second.create(
-                        seed.tenant,
+                        rustok_api::StorageScope::try_from(seed.tenant).expect("fixture storage"),
                         customer(seed.author),
                         topic_input(seed.category, "rate-two")
                     ),
@@ -267,7 +267,7 @@ async fn concurrent_topic_creates_by_the_same_author_honor_the_cooldown() -> Tes
         assert_topic_state(&database.db, seed, 1).await?;
         topic_service(database.db.clone(), taxonomy)
             .create(
-                seed.tenant,
+                rustok_api::StorageScope::try_from(seed.tenant).expect("fixture storage"),
                 customer(seed.other_author),
                 topic_input(seed.category, "rate-other"),
             )
@@ -287,7 +287,7 @@ async fn concurrent_reply_creates_by_the_same_author_honor_the_cooldown() -> Tes
         // still post the first reply; the concurrent second reply is refused.
         let topic = topic_service(database.db.clone(), taxonomy.clone())
             .create(
-                seed.tenant,
+                rustok_api::StorageScope::try_from(seed.tenant).expect("fixture storage"),
                 customer(seed.author),
                 topic_input(seed.category, "reply-rate-topic"),
             )
@@ -299,13 +299,13 @@ async fn concurrent_reply_creates_by_the_same_author_honor_the_cooldown() -> Tes
             async move {
                 let (one, two) = tokio::join!(
                     first.create(
-                        seed.tenant,
+                        rustok_api::StorageScope::try_from(seed.tenant).expect("fixture storage"),
                         customer(seed.author),
                         topic,
                         reply_input("rate-one")
                     ),
                     second.create(
-                        seed.tenant,
+                        rustok_api::StorageScope::try_from(seed.tenant).expect("fixture storage"),
                         customer(seed.author),
                         topic,
                         reply_input("rate-two")
@@ -319,7 +319,7 @@ async fn concurrent_reply_creates_by_the_same_author_honor_the_cooldown() -> Tes
         assert_reply_state(&database.db, seed, topic, 1).await?;
         reply_service(database.db.clone(), taxonomy)
             .create(
-                seed.tenant,
+                rustok_api::StorageScope::try_from(seed.tenant).expect("fixture storage"),
                 customer(seed.other_author),
                 topic,
                 reply_input("rate-other"),

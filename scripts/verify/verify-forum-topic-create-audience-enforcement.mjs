@@ -150,8 +150,8 @@ requireText(createBlock, "&self.create_audience", "topic facade must retain its 
 rejectText(createBlock, ".create_command(", "topic facade must not bypass configured admission without context");
 const ownerStart = rawOwner.indexOf("pub(crate) async fn create_with_audience_authorization(");
 const ownerCreate = spaced(rawOwner.slice(ownerStart));
-const requireIndex = ownerCreate.indexOf(".require_in_tx(&txn, tenant_id, input.category_id, &security, context)");
-const lockIndex = ownerCreate.indexOf("lock_category_tree_in_tx(&txn, tenant_id)");
+const requireIndex = ownerCreate.indexOf(".require_in_tx(");
+const lockIndex = ownerCreate.indexOf("lock_category_tree_in_tx(&txn, storage.for_adapter())");
 const firstWriteIndex = ownerCreate.indexOf("forum_topic::ActiveModel");
 if (ownerStart < 0 || lockIndex < 0 || requireIndex < lockIndex || firstWriteIndex < requireIndex) {
   failures.push("topic owner must authorize after the hierarchy lock and before topic writes");

@@ -44,19 +44,28 @@ async fn author_cannot_edit_deleted_reply() {
     let owner = SecurityContext::new(UserRole::Manager, Some(author_id));
 
     let reply = service
-        .create(tenant_id, owner.clone(), topic_id, reply_input("original"))
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            owner.clone(),
+            topic_id,
+            reply_input("original"),
+        )
         .await
         .expect("unmoderated reply should publish");
 
     service
-        .delete(tenant_id, reply.id, owner.clone())
+        .delete(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            reply.id,
+            owner.clone(),
+        )
         .await
         .expect("owner should soft-delete reply explicitly");
     assert_eq!(reply_status(&db, reply.id).await, "deleted");
 
     let error = service
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             reply.id,
             owner,
             UpdateReplyInput {
@@ -91,7 +100,12 @@ async fn moderator_cannot_approve_reply_in_archived_topic() {
     let admin = SecurityContext::new(UserRole::Admin, Some(moderator_id));
 
     let pending = service
-        .create(tenant_id, owner, topic_id, reply_input("pending reply"))
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            owner,
+            topic_id,
+            reply_input("pending reply"),
+        )
         .await
         .expect("moderated reply should be stored as pending");
     assert_eq!(reply_status(&db, pending.id).await, "pending");
@@ -130,7 +144,12 @@ async fn moderator_cannot_mark_solution_in_archived_topic() {
     let admin = SecurityContext::new(UserRole::Admin, Some(moderator_id));
 
     let reply = service
-        .create(tenant_id, owner, topic_id, reply_input("answer"))
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            owner,
+            topic_id,
+            reply_input("answer"),
+        )
         .await
         .expect("unmoderated reply should publish");
 

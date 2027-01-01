@@ -21,10 +21,8 @@ function forbid(text, marker, label) {
 const files = {
   lib: "crates/modules/rustok-forum/src/lib.rs",
   mentions: "crates/modules/rustok-forum/src/mentions.rs",
-  mentionsImport: "crates/modules/rustok-forum/src/mentions_import.rs",
   relationPreparation: "crates/modules/rustok-forum/src/import_relation_preparation.rs",
   relationOwner: "crates/modules/rustok-forum/src/services/mention_relation.rs",
-  relationImport: "crates/modules/rustok-forum/src/services/mention_relation_import.rs",
   services: "crates/modules/rustok-forum/src/services/mod.rs",
 };
 
@@ -32,40 +30,45 @@ const source = Object.fromEntries(
   Object.entries(files).map(([key, path]) => [key, read(path)]),
 );
 
-for (const marker of [
-  'pub mod mentions {',
-  'include!("mentions_import.rs");',
-  'include!("mentions.rs");',
-]) need(source.lib, marker, "forum import mention include wiring");
-if (source.lib.indexOf('include!("mentions_import.rs");') > source.lib.indexOf('include!("mentions.rs");')) {
-  throw new Error("forum import mention include must precede mentions.rs");
+function region(source, start, end, label) {
+  const first = source.indexOf(start);
+  const last = source.indexOf(end, first);
+  if (first < 0 || last <= first) {
+    failures.push(`${label}: missing owner boundary`);
+    return "";
+  }
+  return source.slice(first, last);
 }
 
-for (const marker of [
-  'mod mention_relation {',
-  'include!("mention_relation_import.rs");',
-  'include!("mention_relation.rs");',
-  'mod mention_relation {',
-  'include!("mention_relation_import.rs");',
-]) need(source.services, marker, "forum import relation persistence wiring");
-if (source.services.indexOf('include!("mention_relation_import.rs");') > source.services.indexOf('include!("mention_relation.rs");')) {
-  throw new Error("forum import relation persistence include must precede mention_relation.rs");
-}
+need(source.lib, "pub mod mentions;", "Forum mention owner wiring");
+need(source.services, "mod mention_relation;", "Forum relation owner wiring");
+const mentionsImport = region(
+  source.mentions,
+  "pub(crate) fn from_import_admission(",
+  "pub fn users(",
+  "admitted mention constructor",
+);
+const relationImport = region(
+  source.relationOwner,
+  "pub(crate) async fn persist_import_admitted_in_tx(",
+  "fn validate_import_relation_source(",
+  "import relation persistence",
+);
 
 for (const marker of [
   'pub(crate) fn from_import_admission(',
-  'ProfileService::normalize_handle',
+  'normalize_profile_handle(&handle)',
   'handle must already be normalized',
   'maps multiple handles onto one user',
   'FORUM_MAX_MENTION_TARGETS_PER_REVISION',
   'ResolvedForumMention { user_id, handle }',
-]) need(source.mentionsImport, marker, "FORUM-34N admitted mention constructor");
+]) need(mentionsImport, marker, "FORUM-34N admitted mention constructor");
 for (const marker of [
   'ProfilesReader',
   'resolve_forum_mentions(',
   '.await',
   'Uuid::new_v4',
-]) forbid(source.mentionsImport, marker, "admitted mention constructor boundary");
+]) forbid(mentionsImport, marker, "admitted mention constructor boundary");
 
 for (const marker of [
   'pub(crate) async fn persist_import_admitted_in_tx(',
@@ -84,7 +87,7 @@ for (const marker of [
   'EmitAddedTargetEvents',
   'SuppressAddedTargetEvents',
   'does not support admitted quote revisions yet',
-]) need(source.relationImport, marker, "FORUM-34N relation persistence bridge");
+]) need(relationImport, marker, "FORUM-34N relation persistence bridge");
 
 for (const marker of [
   'SecurityContext',
@@ -97,7 +100,7 @@ for (const marker of [
   '.insert(',
   'ActiveModel',
   'Uuid::new_v4',
-]) forbid(source.relationImport, marker, "relation bridge single-owner boundary");
+]) forbid(relationImport, marker, "relation bridge single-owner boundary");
 
 for (const marker of [
   'pub(crate) async fn persist_in_tx(',

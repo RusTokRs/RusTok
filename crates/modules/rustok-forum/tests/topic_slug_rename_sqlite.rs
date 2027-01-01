@@ -101,7 +101,7 @@ async fn rename_records_one_alias_and_old_route_becomes_gone_after_delete() -> T
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let topic_id = service
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -215,7 +215,13 @@ async fn rename_records_one_alias_and_old_route_becomes_gone_after_delete() -> T
         "new-route"
     );
 
-    service.delete(tenant_id, topic_id, admin).await?;
+    service
+        .delete(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            topic_id,
+            admin,
+        )
+        .await?;
 
     let old_deleted = route_service
         .resolve(storage, "en", &short_id, "old-route")

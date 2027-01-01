@@ -186,7 +186,7 @@ impl ForumTopicReadStateService {
                 storage
                     .rows::<forum_topic::Entity>()
                     .filter(forum_topic::Column::Id.eq(*visible_topic_id)),
-                storage.for_adapter(),
+                storage,
                 &route_scope,
                 &[],
             )
@@ -939,7 +939,7 @@ impl ForumVisibilityScopedReadStateService {
                     storage
                         .rows::<forum_topic::Entity>()
                         .filter(forum_topic::Column::Id.eq(*visible_topic_id)),
-                    storage.for_adapter(),
+                    storage,
                     route_scope,
                     &[],
                 )
@@ -1070,7 +1070,7 @@ impl ForumVisibilityScopedReadStateService {
                 .with_taxonomy_port(self.taxonomy_port.clone())
                 .is_authenticated_category_visible_in_tx(
                     &txn,
-                    storage.for_adapter(),
+                    storage,
                     category_id,
                     &category_viewer,
                 )
@@ -1145,7 +1145,7 @@ impl ForumVisibilityScopedReadStateService {
                 storage
                     .rows::<forum_topic::Entity>()
                     .filter(forum_topic::Column::Id.eq(topic.id)),
-                storage.for_adapter(),
+                storage,
                 &route_scope,
                 &[],
             )

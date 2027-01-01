@@ -1,7 +1,7 @@
 use rustok_api::{StorageScope, bound_table::PARTITION};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryFilter, QueryOrder, QueryResult, Statement,
+    QueryFilter, QueryOrder, QueryResult, Statement,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -13,7 +13,6 @@ use crate::entities::{forum_topic, forum_topic_channel_access};
 use crate::error::{ForumError, ForumResult};
 use crate::state_machine::TopicStatus;
 
-use super::category_audience::lock_category_tree_in_tx;
 use super::category_visibility::is_category_public_to_anonymous_with_port;
 use super::topic_audience::load_policy_for_topic_with_port;
 use super::topic_audience_lock::lock_topic_audience_scopes_in_tx;
@@ -43,21 +42,13 @@ impl ForumTopicRouteTombstoneVisibilityService {
         Self { db }
     }
 
-    /// Acquires the category-tree policy scope before the caller claims the topic row.
-    pub(crate) async fn lock_category_scope_in_tx(
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-    ) -> ForumResult<()> {
-        lock_category_tree_in_tx(txn, tenant_id).await
-    }
-
     /// Acquires the canonical topic-audience advisory scope after the topic row has been claimed.
     pub(crate) async fn lock_topic_audience_scope_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<()> {
-        lock_topic_audience_scopes_in_tx(txn, tenant_id, &[topic_id]).await
+        lock_topic_audience_scopes_in_tx(txn, storage.for_adapter(), &[topic_id]).await
     }
 
     /// Records one exact immutable snapshot after the caller has locked and reloaded the topic row.
@@ -66,11 +57,10 @@ impl ForumTopicRouteTombstoneVisibilityService {
     pub(crate) async fn record_locked_delete_snapshot_in_tx(
         port: &dyn crate::ForumTaxonomyPort,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic: &forum_topic::Model,
     ) -> ForumResult<()> {
-        let storage = crate::services::storage_scope(tenant_id)?;
-        let channel_slugs = load_source_channel_slugs(txn, tenant_id, topic.id).await?;
+        let channel_slugs = load_source_channel_slugs(txn, storage, topic.id).await?;
         // The topic lifecycle owner holds its delete/restore and topic locks.
         // An existing generation belongs to a completed earlier deletion, not
         // to the current transaction (the active delete snapshot is new).
@@ -88,26 +78,20 @@ impl ForumTopicRouteTombstoneVisibilityService {
                     port,
                     txn,
                     txn.into(),
-                    crate::services::storage_scope(tenant_id)?,
+                    storage,
                     topic.category_id,
                 )
                 .await?
-                && topic_audience_allows_public_in_tx(port, txn, tenant_id, topic).await?,
+                && topic_audience_allows_public_in_tx(port, txn, storage, topic).await?,
             route_channel_restricted: !channel_slugs.is_empty(),
             route_channel_count: u64::try_from(channel_slugs.len())
                 .map_err(|_| ForumError::TopicRouteResolutionConflict)?,
             route_channel_digest: route_channel_digest(&channel_slugs),
         };
 
-        insert_snapshot_in_tx(txn, tenant_id, topic.id, &snapshot).await?;
-        insert_snapshot_channels_in_tx(
-            txn,
-            tenant_id,
-            topic.id,
-            deletion_generation,
-            &channel_slugs,
-        )
-        .await?;
+        insert_snapshot_in_tx(txn, storage, topic.id, &snapshot).await?;
+        insert_snapshot_channels_in_tx(txn, storage, topic.id, deletion_generation, &channel_slugs)
+            .await?;
 
         let stored = load_snapshot(txn, storage, topic.id, false)
             .await?
@@ -158,21 +142,29 @@ impl ForumTopicRouteTombstoneVisibilityService {
 async fn topic_audience_allows_public_in_tx(
     port: &dyn crate::ForumTaxonomyPort,
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic: &forum_topic::Model,
 ) -> ForumResult<bool> {
-    let policy = load_policy_for_topic_with_port(port, txn, txn.into(), tenant_id, topic).await?;
+    let policy =
+        load_policy_for_topic_with_port(port, txn, txn.into(), storage.for_adapter(), topic)
+            .await?;
     let security = SecurityContext::public_read();
     let facts = ForumAudienceFacts::default();
     for layer in &policy.inherited_category_layers {
-        if !ForumAudienceEvaluator::decide(tenant_id, &layer.constraints, &security, &facts)?
-            .allowed
+        if !ForumAudienceEvaluator::decide(
+            storage.for_adapter(),
+            &layer.constraints,
+            &security,
+            &facts,
+        )?
+        .allowed
         {
             return Ok(false);
         }
     }
     if let Some(constraints) = &policy.configured_constraints
-        && !ForumAudienceEvaluator::decide(tenant_id, constraints, &security, &facts)?.allowed
+        && !ForumAudienceEvaluator::decide(storage.for_adapter(), constraints, &security, &facts)?
+            .allowed
     {
         return Ok(false);
     }
@@ -181,14 +173,14 @@ async fn topic_audience_allows_public_in_tx(
 
 async fn load_source_channel_slugs<C>(
     db: &C,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
 ) -> ForumResult<Vec<String>>
 where
     C: ConnectionTrait,
 {
-    let rows = forum_topic_channel_access::Entity::find()
-        .filter(forum_topic_channel_access::Column::TenantId.eq(tenant_id))
+    let rows = storage
+        .rows::<forum_topic_channel_access::Entity>()
         .filter(forum_topic_channel_access::Column::TopicId.eq(topic_id))
         .order_by_asc(forum_topic_channel_access::Column::ChannelSlug)
         .all(db)
@@ -351,7 +343,7 @@ fn snapshot_from_row(row: QueryResult) -> ForumResult<StoredForumTopicRouteTombs
 
 async fn insert_snapshot_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     snapshot: &StoredForumTopicRouteTombstoneVisibility,
 ) -> ForumResult<()> {
@@ -360,15 +352,17 @@ async fn insert_snapshot_in_tx(
     let statement = match txn.get_database_backend() {
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            r#"
+            format!(
+                r#"
             INSERT INTO forum_topic_route_tombstone_visibility (
-                tenant_id, topic_id, deletion_generation, publicly_disclosable, route_channel_restricted,
+                {PARTITION}, topic_id, deletion_generation, publicly_disclosable, route_channel_restricted,
                 route_channel_count, route_channel_digest, created_at
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)
-            "#,
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
                 snapshot.deletion_generation.into(),
                 snapshot.publicly_disclosable.into(),
@@ -379,15 +373,17 @@ async fn insert_snapshot_in_tx(
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
-            r#"
+            format!(
+                r#"
             INSERT INTO forum_topic_route_tombstone_visibility (
-                tenant_id, topic_id, deletion_generation, publicly_disclosable, route_channel_restricted,
+                {PARTITION}, topic_id, deletion_generation, publicly_disclosable, route_channel_restricted,
                 route_channel_count, route_channel_digest, created_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            "#,
+            "#
+            ),
             vec![
-                tenant_id.into(),
+                storage.for_adapter().into(),
                 topic_id.into(),
                 snapshot.deletion_generation.into(),
                 snapshot.publicly_disclosable.into(),
@@ -404,7 +400,7 @@ async fn insert_snapshot_in_tx(
 
 async fn insert_snapshot_channels_in_tx(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     deletion_generation: i64,
     channel_slugs: &[String],
@@ -413,14 +409,16 @@ async fn insert_snapshot_channels_in_tx(
         let statement = match txn.get_database_backend() {
             DatabaseBackend::Postgres => Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                r#"
+                format!(
+                    r#"
                 INSERT INTO forum_topic_route_tombstone_channels (
-                    tenant_id, topic_id, deletion_generation, channel_slug
+                    {PARTITION}, topic_id, deletion_generation, channel_slug
                 )
                 VALUES ($1, $2, $3, $4)
-                "#,
+                "#
+                ),
                 vec![
-                    tenant_id.into(),
+                    storage.for_adapter().into(),
                     topic_id.into(),
                     deletion_generation.into(),
                     channel_slug.clone().into(),
@@ -428,14 +426,16 @@ async fn insert_snapshot_channels_in_tx(
             ),
             DatabaseBackend::Sqlite => Statement::from_sql_and_values(
                 DatabaseBackend::Sqlite,
-                r#"
+                format!(
+                    r#"
                 INSERT INTO forum_topic_route_tombstone_channels (
-                    tenant_id, topic_id, deletion_generation, channel_slug
+                    {PARTITION}, topic_id, deletion_generation, channel_slug
                 )
                 VALUES (?, ?, ?, ?)
-                "#,
+                "#
+                ),
                 vec![
-                    tenant_id.into(),
+                    storage.for_adapter().into(),
                     topic_id.into(),
                     deletion_generation.into(),
                     channel_slug.clone().into(),

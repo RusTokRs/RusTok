@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -69,7 +70,7 @@ impl ForumReplyAudienceReadService {
     /// is enforced before the reply body is loaded.
     pub async fn get_authenticated_owner_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         reply_id: Uuid,
@@ -79,8 +80,8 @@ impl ForumReplyAudienceReadService {
         let locale = required_context_locale(&context)?;
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         self.visibility
-            .validate_viewer_context(tenant_id, &viewer)?;
-        let reply = self.reply_service.find_reply(tenant_id, reply_id).await?;
+            .validate_viewer_context(storage.for_adapter(), &viewer)?;
+        let reply = self.reply_service.find_reply(storage, reply_id).await?;
         if reply.status != ReplyStatus::Approved
             && !can_read_non_public(&security, Resource::ForumReplies, reply.author_id)
         {
@@ -88,7 +89,7 @@ impl ForumReplyAudienceReadService {
         }
         let Some(admission) = self
             .visibility
-            .admit_exact_read(tenant_id, reply.topic_id, None, &viewer)
+            .admit_exact_read(storage.for_adapter(), reply.topic_id, None, &viewer)
             .await?
         else {
             return Err(ForumError::ReplyNotFound(reply_id));
@@ -96,12 +97,12 @@ impl ForumReplyAudienceReadService {
 
         let response = self
             .reply_service
-            .get_with_locale_fallback(tenant_id, security, reply_id, &locale, fallback_locale)
+            .get_with_locale_fallback(storage, security, reply_id, &locale, fallback_locale)
             .await?;
         if !matches_authorized_reply(&reply, &response)
             || !self
                 .visibility
-                .exact_read_still_current(tenant_id, &admission, None, &viewer)
+                .exact_read_still_current(storage.for_adapter(), &admission, None, &viewer)
                 .await?
         {
             return Err(ForumError::ReplyNotFound(reply_id));
@@ -114,7 +115,7 @@ impl ForumReplyAudienceReadService {
     /// non-approved and route-channel-ineligible replies are indistinguishable.
     pub async fn get_public_storefront_visible_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
@@ -123,10 +124,14 @@ impl ForumReplyAudienceReadService {
     ) -> ForumResult<Option<ReplyResponse>> {
         let security = SecurityContext::public_read();
         enforce_scope(&security, Resource::ForumReplies, Action::Read)?;
-        if !self.visibility.anonymous_reading_allowed(tenant_id).await? {
+        if !self
+            .visibility
+            .anonymous_reading_allowed(storage.for_adapter())
+            .await?
+        {
             return Ok(None);
         }
-        let reply = match self.reply_service.find_reply(tenant_id, reply_id).await {
+        let reply = match self.reply_service.find_reply(storage, reply_id).await {
             Ok(reply) => reply,
             Err(ForumError::ReplyNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
@@ -143,7 +148,7 @@ impl ForumReplyAudienceReadService {
         let scope = ForumTopicVisibilityScope::storefront_for_viewer(channel_slug, false)?;
         let Some(admission) = self
             .visibility
-            .admit_exact_read(tenant_id, reply.topic_id, Some(&scope), &viewer)
+            .admit_exact_read(storage.for_adapter(), reply.topic_id, Some(&scope), &viewer)
             .await?
         else {
             return Ok(None);
@@ -151,13 +156,18 @@ impl ForumReplyAudienceReadService {
 
         match self
             .reply_service
-            .get_with_locale_fallback(tenant_id, security, reply_id, locale, fallback_locale)
+            .get_with_locale_fallback(storage, security, reply_id, locale, fallback_locale)
             .await
         {
             Ok(response) if matches_authorized_reply(&reply, &response) => {
                 if self
                     .visibility
-                    .exact_read_still_current(tenant_id, &admission, Some(&scope), &viewer)
+                    .exact_read_still_current(
+                        storage.for_adapter(),
+                        &admission,
+                        Some(&scope),
+                        &viewer,
+                    )
                     .await?
                 {
                     Ok(Some(response))
@@ -176,7 +186,7 @@ impl ForumReplyAudienceReadService {
     /// status-ineligible replies are intentionally indistinguishable.
     pub async fn get_authenticated_storefront_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         reply_id: Uuid,
@@ -188,8 +198,8 @@ impl ForumReplyAudienceReadService {
         let channel_slug = context.channel.clone();
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         self.visibility
-            .validate_viewer_context(tenant_id, &viewer)?;
-        let reply = match self.reply_service.find_reply(tenant_id, reply_id).await {
+            .validate_viewer_context(storage.for_adapter(), &viewer)?;
+        let reply = match self.reply_service.find_reply(storage, reply_id).await {
             Ok(reply) => reply,
             Err(ForumError::ReplyNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
@@ -206,7 +216,7 @@ impl ForumReplyAudienceReadService {
             ForumTopicVisibilityScope::storefront_for_viewer(channel_slug.as_deref(), true)?;
         let Some(admission) = self
             .visibility
-            .admit_exact_read(tenant_id, reply.topic_id, Some(&scope), &viewer)
+            .admit_exact_read(storage.for_adapter(), reply.topic_id, Some(&scope), &viewer)
             .await?
         else {
             return Ok(None);
@@ -214,13 +224,18 @@ impl ForumReplyAudienceReadService {
 
         match self
             .reply_service
-            .get_with_locale_fallback(tenant_id, security, reply_id, &locale, fallback_locale)
+            .get_with_locale_fallback(storage, security, reply_id, &locale, fallback_locale)
             .await
         {
             Ok(response) if matches_authorized_reply(&reply, &response) => {
                 if self
                     .visibility
-                    .exact_read_still_current(tenant_id, &admission, Some(&scope), &viewer)
+                    .exact_read_still_current(
+                        storage.for_adapter(),
+                        &admission,
+                        Some(&scope),
+                        &viewer,
+                    )
                     .await?
                 {
                     Ok(Some(response))
@@ -238,7 +253,7 @@ impl ForumReplyAudienceReadService {
     /// visibility. Denied and missing parent topics both resolve as absent.
     pub async fn list_authenticated_owner_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         topic_id: Uuid,
@@ -249,13 +264,13 @@ impl ForumReplyAudienceReadService {
         let locale = required_context_locale(&context)?;
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         let admission = self
-            .require_owner_topic_admission(tenant_id, topic_id, &viewer)
+            .require_owner_topic_admission(storage, topic_id, &viewer)
             .await?;
         filter.locale = Some(locale);
         let page = self
             .reply_service
             .list_for_topic_with_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 topic_id,
                 filter,
@@ -264,7 +279,7 @@ impl ForumReplyAudienceReadService {
             .await?;
         if !self
             .visibility
-            .exact_read_still_current(tenant_id, &admission, None, &viewer)
+            .exact_read_still_current(storage.for_adapter(), &admission, None, &viewer)
             .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -275,7 +290,7 @@ impl ForumReplyAudienceReadService {
     /// Exact authenticated GraphQL owner list returning full reply responses.
     pub async fn list_response_authenticated_owner_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         topic_id: Uuid,
@@ -287,13 +302,13 @@ impl ForumReplyAudienceReadService {
         let locale = required_context_locale(&context)?;
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         let admission = self
-            .require_owner_topic_admission(tenant_id, topic_id, &viewer)
+            .require_owner_topic_admission(storage, topic_id, &viewer)
             .await?;
         filter.locale = Some(locale);
         let page = self
             .reply_service
             .list_response_for_topic_by_statuses_with_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 topic_id,
                 filter,
@@ -303,7 +318,7 @@ impl ForumReplyAudienceReadService {
             .await?;
         if !self
             .visibility
-            .exact_read_still_current(tenant_id, &admission, None, &viewer)
+            .exact_read_still_current(storage.for_adapter(), &admission, None, &viewer)
             .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
@@ -315,7 +330,7 @@ impl ForumReplyAudienceReadService {
     /// richer-audience-denied parent topics all return an empty connection.
     pub async fn list_public_storefront_visible_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         filter: ListRepliesFilter,
         fallback_locale: Option<&str>,
@@ -328,7 +343,7 @@ impl ForumReplyAudienceReadService {
         let scope = ForumTopicVisibilityScope::storefront_for_viewer(channel_slug, false)?;
         let Some(admission) = self
             .visibility
-            .admit_exact_read(tenant_id, topic_id, Some(&scope), &viewer)
+            .admit_exact_read(storage.for_adapter(), topic_id, Some(&scope), &viewer)
             .await?
         else {
             return Ok(empty_reply_page());
@@ -337,7 +352,7 @@ impl ForumReplyAudienceReadService {
         let page = match self
             .reply_service
             .list_response_for_topic_by_statuses_with_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 topic_id,
                 filter,
@@ -352,7 +367,7 @@ impl ForumReplyAudienceReadService {
         };
         if !self
             .visibility
-            .exact_read_still_current(tenant_id, &admission, Some(&scope), &viewer)
+            .exact_read_still_current(storage.for_adapter(), &admission, Some(&scope), &viewer)
             .await?
         {
             return Ok(empty_reply_page());
@@ -365,7 +380,7 @@ impl ForumReplyAudienceReadService {
     /// connection without exposing the rejecting policy layer.
     pub async fn list_authenticated_storefront_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         topic_id: Uuid,
@@ -381,7 +396,7 @@ impl ForumReplyAudienceReadService {
             ForumTopicVisibilityScope::storefront_for_viewer(channel_slug.as_deref(), true)?;
         let Some(admission) = self
             .visibility
-            .admit_exact_read(tenant_id, topic_id, Some(&scope), &viewer)
+            .admit_exact_read(storage.for_adapter(), topic_id, Some(&scope), &viewer)
             .await?
         else {
             return Ok(empty_reply_page());
@@ -391,7 +406,7 @@ impl ForumReplyAudienceReadService {
         let page = match self
             .reply_service
             .list_response_for_topic_by_statuses_with_locale_fallback(
-                tenant_id,
+                storage,
                 security,
                 topic_id,
                 filter,
@@ -406,7 +421,7 @@ impl ForumReplyAudienceReadService {
         };
         if !self
             .visibility
-            .exact_read_still_current(tenant_id, &admission, Some(&scope), &viewer)
+            .exact_read_still_current(storage.for_adapter(), &admission, Some(&scope), &viewer)
             .await?
         {
             return Ok(empty_reply_page());
@@ -416,12 +431,12 @@ impl ForumReplyAudienceReadService {
 
     async fn require_owner_topic_admission(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<TopicReadAdmission> {
         self.visibility
-            .admit_exact_read(tenant_id, topic_id, None, viewer)
+            .admit_exact_read(storage.for_adapter(), topic_id, None, viewer)
             .await?
             .ok_or(ForumError::TopicNotFound(topic_id))
     }

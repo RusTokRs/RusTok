@@ -115,7 +115,7 @@ if (profileMentionPort.includes("DatabaseTransaction") || read("crates/modules/r
 }
 const mentionAdapter = read("crates/modules/rustok-distribution/src/forum_profiles.rs");
 requireText(mentionAdapter, "in_process_profile_mention_reader(db)", "Distribution must use the Profiles owner factory");
-requireText(mentionAdapter, ".find_mention_targets_in_tx(txn, tenant_id, handles)", "Distribution must preserve the exact Forum transaction");
+requireText(mentionAdapter.replace(/\s+/g, " "), ".find_mention_targets_in_tx( txn, rustok_api::StorageScope::try_from(tenant_id)", "Distribution must preserve the exact Forum transaction");
 requireText(mentionService, ".find_mention_targets_in_tx(txn, prepared.tenant_id, &handles)", "Forum mention persistence must pass its write transaction to Profiles");
 requireText(profilesReader, ".order_by_asc(entities::profile::Column::UserId)", "Profiles must acquire the mention locks in stable order");
 requireText(profilesReader, "DbBackend::Postgres => Ok(query.lock_shared())", "Profiles must fence concurrent changes to the admitted identities");
@@ -136,7 +136,7 @@ requireOrder(
   replyPublication,
   [
     "pub(crate) async fn publish_topic_replied_in_tx(",
-    "ReplyService::find_reply_for_update_in_tx(txn, tenant_id, reply_id)",
+    "ReplyService::find_reply_for_update_in_tx(txn, storage, reply_id)",
     "reply.status != ReplyStatus::Approved",
     ".publish_in_tx(",
     "DomainEvent::ForumTopicReplied",
@@ -207,7 +207,7 @@ requireOrder(
   topicCreate,
   [
     ".prepare(",
-    "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
+    "let txn = begin_storage_write(&self.db).await?;",
     "forum_topic_translation::ActiveModel",
     ".persist_in_tx(&txn, prepared_relations)",
     "DomainEvent::ForumTopicCreated",
@@ -226,7 +226,7 @@ requireOrder(
   [
     "prepare_topic_relation_body_for_update",
     ".prepare(",
-    "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
+    "let txn = begin_storage_write(&self.db).await?;",
     "self.upsert_translation_in_tx(",
     ".persist_in_tx(&txn, prepared_relations)",
     "txn.commit().await?;",
@@ -243,7 +243,7 @@ requireOrder(
   replyCreate,
   [
     ".prepare(",
-    "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
+    "let txn = begin_storage_write(&self.db).await?;",
     "forum_reply_body::ActiveModel",
     ".persist_in_tx(&txn, prepared_relations)",
     "publish_topic_replied_in_tx(",
@@ -257,7 +257,7 @@ requireOrder(
   replyUpdate,
   [
     ".prepare(",
-    "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
+    "let txn = begin_storage_write(&self.db).await?;",
     "self.upsert_body_in_tx(",
     ".persist_in_tx(&txn, prepared_relations)",
     "txn.commit().await?;",

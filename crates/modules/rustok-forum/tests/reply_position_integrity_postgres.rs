@@ -40,7 +40,7 @@ async fn postgres_allocates_unique_contiguous_reply_positions() -> TestResult<()
                     .with_settings_providers(posting_cooldown::zero_cooldown_providers())
                     .with_taxonomy_port(taxonomy)
                     .create(
-                        seed.tenant_id,
+                        rustok_api::StorageScope::try_from(seed.tenant_id).expect("fixture storage"),
                         SecurityContext::new(UserRole::Customer, Some(seed.authors[index])),
                         seed.topic_id,
                         reply_input(&format!("concurrent reply {index}")),

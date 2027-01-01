@@ -126,7 +126,7 @@ async fn resolve_authorized_public_category_route(
         )?;
         service
             .get_authenticated_storefront_list_visible_with_audience_context(
-                storage.for_adapter(),
+                storage,
                 security,
                 audience_context,
                 resolution.canonical.category_id,
@@ -136,7 +136,7 @@ async fn resolve_authorized_public_category_route(
     } else {
         service
             .get_public_storefront_visible_with_locale_fallback(
-                storage.for_adapter(),
+                storage,
                 resolution.canonical.category_id,
                 resolution.canonical.locale.as_str(),
                 Some(default_locale),

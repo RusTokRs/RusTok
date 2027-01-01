@@ -254,7 +254,13 @@ impl ModerationService {
             txn.commit().await?;
             return Ok(());
         }
-        TopicService::set_pinned_in_tx(&txn, tenant_id, topic_id, pinned).await?;
+        TopicService::set_pinned_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            topic_id,
+            pinned,
+        )
+        .await?;
         self.event_bus
             .publish_in_tx(
                 &txn,
@@ -338,7 +344,13 @@ impl ModerationService {
         let old_status = current.to_string();
         let new_status = target.to_string();
 
-        TopicService::set_status_in_tx(&txn, tenant_id, topic_id, target).await?;
+        TopicService::set_status_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            topic_id,
+            target,
+        )
+        .await?;
         if archives_counted_topic || restores_counted_topic {
             // Topic.reply_count counts approved replies even while archived.
             // Category.reply_count and user statistics only count replies in
@@ -718,7 +730,13 @@ impl ModerationService {
             txn.commit().await?;
             return Ok(());
         }
-        TopicService::set_locked_in_tx(&txn, tenant_id, topic_id, locked).await?;
+        TopicService::set_locked_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            topic_id,
+            locked,
+        )
+        .await?;
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
@@ -770,7 +788,7 @@ impl ModerationService {
             return Err(ForumError::TopicArchived);
         }
         lock_topic_solution_scopes_in_tx(&txn, storage, &[topic_id]).await?;
-        let reply = ReplyService::find_reply_for_update_in_tx(&txn, tenant_id, reply_id).await?;
+        let reply = ReplyService::find_reply_for_update_in_tx(&txn, storage, reply_id).await?;
         if reply.topic_id != topic_id {
             return Err(ForumError::Validation(
                 "Reply belongs to another topic".to_string(),
@@ -796,7 +814,7 @@ impl ModerationService {
         }
         let previous_solution_author_id =
             if let Some(previous_reply_id) = previous_solution_reply_id {
-                ReplyService::find_reply_in_tx(&txn, tenant_id, previous_reply_id)
+                ReplyService::find_reply_in_tx(&txn, storage, previous_reply_id)
                     .await?
                     .author_id
             } else {
@@ -898,7 +916,7 @@ impl ModerationService {
             txn.commit().await?;
             return Ok(false);
         }
-        let solution_author_id = ReplyService::find_reply_in_tx(&txn, tenant_id, solution.reply_id)
+        let solution_author_id = ReplyService::find_reply_in_tx(&txn, storage, solution.reply_id)
             .await?
             .author_id;
         let removed = forum_solution::Entity::delete_many()
@@ -968,7 +986,12 @@ impl ModerationService {
         if topic.status == TopicStatus::Pending && target == ReplyStatus::Approved {
             return Err(ForumError::TopicAwaitingModeration);
         }
-        let reply = ReplyService::find_reply_for_update_in_tx(&txn, tenant_id, reply_id).await?;
+        let reply = ReplyService::find_reply_for_update_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            reply_id,
+        )
+        .await?;
         if reply.topic_id != topic_id {
             return Err(ForumError::Validation(
                 "Reply belongs to another topic".to_string(),
@@ -994,7 +1017,13 @@ impl ModerationService {
         let old_status = current.to_string();
         let new_status = target.to_string();
 
-        ReplyService::set_status_in_tx(&txn, tenant_id, reply_id, target).await?;
+        ReplyService::set_status_in_tx(
+            &txn,
+            crate::services::storage_scope(tenant_id)?,
+            reply_id,
+            target,
+        )
+        .await?;
 
         if became_public {
             // First (or renewed) public appearance subscribes the author as a
@@ -1013,7 +1042,7 @@ impl ModerationService {
             Some(
                 super::reply_publication::apply_publication_change_in_tx(
                     &txn,
-                    tenant_id,
+                    crate::services::storage_scope(tenant_id)?,
                     &reply,
                     became_public,
                 )
@@ -1042,7 +1071,7 @@ impl ModerationService {
             super::reply_publication::publish_topic_replied_in_tx(
                 &self.event_bus,
                 &txn,
-                tenant_id,
+                crate::services::storage_scope(tenant_id)?,
                 topic_id,
                 reply_id,
             )

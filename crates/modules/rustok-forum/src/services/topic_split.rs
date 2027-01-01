@@ -317,12 +317,7 @@ impl ForumTopicSplitService {
             crate::services::topic::TopicService::new(self.db.clone(), self.event_bus.clone())
                 .with_flex_runtime(self.flex_runtime.clone());
         let fields = topic_service
-            .prepare_topic_custom_fields_for_create(
-                &txn,
-                storage.for_adapter(),
-                &prepared.locale,
-                json!({}),
-            )
+            .prepare_topic_custom_fields_for_create(&txn, storage, &prepared.locale, json!({}))
             .await?;
         let target = storage
             .insert_legacy_on::<forum_topic::Entity>(
@@ -349,7 +344,7 @@ impl ForumTopicSplitService {
             topic_service
                 .persist_topic_localized_in_tx(
                     &txn,
-                    storage.for_adapter(),
+                    storage,
                     prepared.target_topic_id,
                     locale,
                     values,

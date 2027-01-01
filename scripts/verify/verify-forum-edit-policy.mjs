@@ -20,7 +20,7 @@ export const GRAPHQL_SETTINGS_DEFAULT_SITES = [
 ];
 
 export function inspectGraphqlSettingsErrors(source, label, expectedCount) {
-  const calls = [...source.matchAll(/\.default_(?:topics_per_page|replies_per_page|topic_order)\(tenant_id\)\s*\.await\s*\?/g)];
+  const calls = [...source.matchAll(/\.default_(?:topics_per_page|replies_per_page|topic_order)\((?:tenant_id|storage\.for_adapter\(\))\)\s*\.await\s*\?/g)];
   return calls.length === expectedCount ? [] : [
     `${label}: expected ${expectedCount} settings defaults propagating typed errors unchanged, found ${calls.length}`,
   ];
@@ -83,8 +83,8 @@ export function inspectTopicEditPolicy(source) {
   const end = source.indexOf("    pub(crate) async fn ", start + 1);
   const body = source.slice(start, end < 0 ? undefined : end);
   const markers = [
-    "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
-    "lock_category_tree_in_tx(&txn, tenant_id)",
+    "let txn = begin_storage_write(&self.db).await?;",
+    "lock_category_tree_in_tx(&txn, storage.for_adapter())",
     "Self::claim_topic_update_in_tx(",
     "Self::find_topic_in_tx(",
     "enforce_owned_scope(",

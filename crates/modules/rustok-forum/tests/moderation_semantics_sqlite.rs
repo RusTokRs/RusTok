@@ -24,7 +24,7 @@ async fn sqlite_enforces_locked_and_moderated_reply_semantics() -> TestResult<()
     let locked_result = ReplyService::new(db.clone(), event_bus(db.clone()))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            locked.tenant_id,
+            rustok_api::StorageScope::try_from(locked.tenant_id).expect("fixture storage"),
             customer_security(locked.author_id),
             locked.topic_id,
             reply_input("must be rejected"),
@@ -39,7 +39,7 @@ async fn sqlite_enforces_locked_and_moderated_reply_semantics() -> TestResult<()
     let reply = ReplyService::new(db.clone(), bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            moderated.tenant_id,
+            rustok_api::StorageScope::try_from(moderated.tenant_id).expect("fixture storage"),
             customer_security(moderated.author_id),
             moderated.topic_id,
             reply_input("pending reply"),

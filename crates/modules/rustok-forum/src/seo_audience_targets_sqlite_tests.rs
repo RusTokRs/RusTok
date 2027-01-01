@@ -157,7 +157,7 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
         TopicService::new(db.clone(), event_bus.clone())
             .with_settings_providers(settings.clone())
             .create(
-                tenant,
+                rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
                 admin.clone(),
                 CreateTopicInput {
                     locale: "en".into(),
@@ -176,7 +176,7 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
     let ordered_topics = ForumTopicAudienceListService::new(db.clone(), event_bus.clone())
         .with_settings_providers(settings)
         .list_public_storefront_visible_with_locale_fallback(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             ListTopicsFilter {
                 search: None,
                 order: Default::default(),
@@ -211,7 +211,7 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
         .expect("topic audience fixture");
     let mut runtime = SeoTargetRuntimeContext {
         runtime_extensions: Default::default(),
-            publication: None,
+        publication: None,
         db,
         event_bus,
         static_settings_reader: Some(reader),

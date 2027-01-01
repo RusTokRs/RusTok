@@ -69,7 +69,7 @@ async fn merge_topics_moves_replies_and_updates_category_counters() {
         .with_settings_providers(zero_cooldown_providers());
     let topic_a = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -87,7 +87,7 @@ async fn merge_topics_moves_replies_and_updates_category_counters() {
 
     let topic_b = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -107,7 +107,7 @@ async fn merge_topics_moves_replies_and_updates_category_counters() {
         .with_settings_providers(zero_cooldown_providers());
     let _reply_a = reply_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             topic_a.id,
             CreateReplyInput {
@@ -121,7 +121,7 @@ async fn merge_topics_moves_replies_and_updates_category_counters() {
 
     let _reply_b = reply_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             topic_b.id,
             CreateReplyInput {

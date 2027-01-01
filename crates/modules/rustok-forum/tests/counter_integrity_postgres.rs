@@ -52,7 +52,7 @@ async fn concurrent_replies_preserve_atomic_counters() -> TestResult<()> {
                     .with_settings_providers(posting_cooldown::zero_cooldown_providers())
                     .with_taxonomy_port(taxonomy)
                     .create(
-                        tenant_id,
+                        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                         SecurityContext::new(UserRole::Customer, Some(author_id)),
                         topic_id,
                         CreateReplyInput {
@@ -130,7 +130,7 @@ async fn concurrent_topics_preserve_atomic_counters() -> TestResult<()> {
                     .with_settings_providers(posting_cooldown::zero_cooldown_providers())
                     .with_taxonomy_port(taxonomy)
                     .create(
-                        tenant_id,
+                        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                         SecurityContext::new(UserRole::Customer, Some(author_id)),
                         CreateTopicInput {
                             locale: "en".to_string(),

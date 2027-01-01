@@ -40,7 +40,7 @@ governs the incremental migration. Votes, subscriptions, subscription policy,
 topic read state, unread summaries, tag assignments, accepted solutions, their merge receipts,
 topic move, merge, split, fork, reply-range move and slug rename, the event
 journal, notification delivery, projection revisions, topic and category
-route resolution, and the Category service use the
+route resolution, Topic and Reply read/write operations, and the Category service use the
 [platform binding](./README.md#storage-binding). Forum GraphQL fields derive
 the scope from the admitted request. The category owner uses it for membership,
 lifecycle, policy and the canonical Taxonomy hierarchy commands.
@@ -48,9 +48,13 @@ The shared reader takes one ordered snapshot of live topic rows. The widget
 score correlates votes with the topic and its partition. The original
 database keys, event payloads and command identities remain in use.
 
-Topic and Reply owner persistence, richer audience policies, import and export
-envelopes, and projection/worker adapters still need coordinated internal
-scope migration with their consumers.
+Topic and Reply commands share platform writer admission and bind localized
+rows, related reads, recovery snapshots and route disclosure in the same
+scope. Native transports and owner import writers forward the admitted
+binding. Physical partition columns and portable wire fields remain at the
+storage and integration boundaries. Richer audience policy management,
+portable import/export envelopes and projection/worker adapters still need
+coordinated migration with their consumers.
 The current work has library compilation evidence. SQLite and PostgreSQL
 runtime checks for replay, concurrent writes, audience denial and isolation
 remain pending.
@@ -2360,11 +2364,11 @@ is the retained runtime-evidence protocol and stays
 duplicate deliveries, acknowledgement failure with restart, multi-process delivery,
 raw and semantic poison quarantine, missing-delivery repair, snapshot-only backfill,
 search-disabled recovery and the deletion/ACL ordering case - and only the assembled
-`LINK-FORUM-03` cross-module runtime proof can advance the aggregate. The two per-slice
-handoffs `crates/modules/rustok-forum/docs/forum-23b2g2b3d7-normal-delivery-proof.md`
-and `crates/modules/rustok-forum/docs/forum-23b2g2b3d8-deletion-acl-ordering-proof.md`
-carry the exact `cargo test --ignored` invocations and the PostgreSQL prerequisites; no
-agent may substitute a static guard for that run. `FORUM-23B2G2B3D1` is the canonical
+`LINK-FORUM-03` cross-module runtime proof can advance the aggregate. The runtime
+evidence contract records the commands and prerequisites. `FORUM-23B2G2B3D8`
+specifies the deletion/ACL scenario in
+`crates/modules/rustok-forum/contracts/forum-search-versioned-invalidation-deletion-acl-ordering-proof.json`.
+This scenario still requires PostgreSQL execution. `FORUM-23B2G2B3D1` is the canonical
 plan-sync slice and is satisfied by the two subsections above; the read-only
 `node scripts/audit/forum_plan_requirements.mjs` reports which markers the verifier
 family demands of this section.

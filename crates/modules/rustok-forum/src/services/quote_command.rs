@@ -171,12 +171,16 @@ impl ForumQuoteCommandService {
             .load_source(&read_txn, tenant_id, source, &locale)
             .await?;
         enforce_owned_scope(&security, source.resource(), Action::Update, owner_id)?;
-        let expected_revision =
-            localized_quote_revision_ids_in(&read_txn, tenant_id, target.kind(), &[target.id()])
-                .await?
-                .get(&(target.id(), locale.clone()))
-                .copied()
-                .ok_or_else(ForumError::relation_revision_unavailable)?;
+        let expected_revision = localized_quote_revision_ids_in(
+            &read_txn,
+            crate::services::storage_scope(tenant_id)?,
+            target.kind(),
+            &[target.id()],
+        )
+        .await?
+        .get(&(target.id(), locale.clone()))
+        .copied()
+        .ok_or_else(ForumError::relation_revision_unavailable)?;
         read_txn.commit().await?;
         let settings = self.settings.module_settings(tenant_id).await?;
         enforce_author_edit_window(
@@ -241,9 +245,14 @@ impl ForumQuoteCommandService {
         security: &SecurityContext,
     ) -> ForumResult<()> {
         let initial_reply = match source {
-            ForumQuoteSource::Reply(id) => {
-                Some(super::reply_facade::ReplyService::find_reply_in_tx(txn, tenant_id, id).await?)
-            }
+            ForumQuoteSource::Reply(id) => Some(
+                super::reply_facade::ReplyService::find_reply_in_tx(
+                    txn,
+                    crate::services::storage_scope(tenant_id)?,
+                    id,
+                )
+                .await?,
+            ),
             ForumQuoteSource::Topic(_) => None,
         };
         let topic_id = match source {
@@ -274,7 +283,9 @@ impl ForumQuoteCommandService {
             ForumQuoteSource::Topic(_) => (topic.author_id, topic.created_at),
             ForumQuoteSource::Reply(id) => {
                 let reply = super::reply_facade::ReplyService::find_reply_for_update_in_tx(
-                    txn, tenant_id, id,
+                    txn,
+                    crate::services::storage_scope(tenant_id)?,
+                    id,
                 )
                 .await?;
                 if reply.topic_id != topic_id {

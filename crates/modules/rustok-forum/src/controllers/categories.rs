@@ -91,7 +91,7 @@ pub async fn list_categories(
     let list_started_at = Instant::now();
     let page = service
         .list_authenticated_owner_visible_with_audience_context(
-            tenant.id,
+            super::engagement_storage(&tenant, &auth)?,
             forum_security(&auth),
             context,
             pagination.page,
@@ -176,7 +176,7 @@ pub async fn get_category(
     .map_err(crate::controllers::map_forum_error)?;
     let category = category_audience_read_service(&runtime)
         .get_authenticated_owner_visible_with_audience_context(
-            tenant.id,
+            super::engagement_storage(&tenant, &auth)?,
             forum_security(&auth),
             context,
             id,
@@ -393,7 +393,7 @@ pub async fn subscribe_category(
     // mutation: a post-commit read failure must not masquerade as a failed write.
     let mut category = category_audience_read_service(&runtime)
         .get_authenticated_owner_visible_with_audience_context(
-            tenant.id,
+            super::engagement_storage(&tenant, &auth)?,
             forum_security(&auth),
             context.clone(),
             id,
@@ -464,7 +464,7 @@ pub async fn unsubscribe_category(
     .map_err(crate::controllers::map_forum_error)?;
     let mut category = category_audience_read_service(&runtime)
         .get_authenticated_owner_visible_with_audience_context(
-            tenant.id,
+            super::engagement_storage(&tenant, &auth)?,
             forum_security(&auth),
             context.clone(),
             id,

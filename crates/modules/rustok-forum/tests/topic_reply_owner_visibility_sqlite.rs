@@ -103,7 +103,7 @@ async fn create_topic(
     TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: "en".into(),
@@ -132,7 +132,7 @@ async fn create_reply(
     ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             topic_id,
             CreateReplyInput {
@@ -239,7 +239,12 @@ async fn inherited_authenticated_floor_guards_topic_and_reply_owner_reads() {
     let topics = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let page = topics
-        .list_with_locale_fallback(tenant_id, public.clone(), topic_filter(), Some("en"))
+        .list_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            public.clone(),
+            topic_filter(),
+            Some("en"),
+        )
         .await
         .expect("public owner topic page should resolve");
     let public_topics = page.items;
@@ -253,7 +258,12 @@ async fn inherited_authenticated_floor_guards_topic_and_reply_owner_reads() {
     );
 
     let page = topics
-        .list_with_locale_fallback(tenant_id, authenticated.clone(), topic_filter(), Some("en"))
+        .list_with_locale_fallback(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            authenticated.clone(),
+            topic_filter(),
+            Some("en"),
+        )
         .await
         .expect("authenticated owner topic page should resolve");
     let authenticated_topics = page.items;
@@ -270,7 +280,7 @@ async fn inherited_authenticated_floor_guards_topic_and_reply_owner_reads() {
         matches!(
             topics
                 .get_with_locale_fallback(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     public.clone(),
                     restricted_topic,
                     "en",
@@ -284,7 +294,7 @@ async fn inherited_authenticated_floor_guards_topic_and_reply_owner_reads() {
     assert_eq!(
         topics
             .get_with_locale_fallback(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 authenticated.clone(),
                 restricted_topic,
                 "en",
@@ -300,7 +310,13 @@ async fn inherited_authenticated_floor_guards_topic_and_reply_owner_reads() {
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     assert_eq!(
         replies
-            .get_with_locale_fallback(tenant_id, public.clone(), public_reply, "en", Some("en"),)
+            .get_with_locale_fallback(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                public.clone(),
+                public_reply,
+                "en",
+                Some("en"),
+            )
             .await
             .expect("public reply in public category should resolve")
             .id,
@@ -310,7 +326,7 @@ async fn inherited_authenticated_floor_guards_topic_and_reply_owner_reads() {
         matches!(
             replies
                 .get_with_locale_fallback(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     public.clone(),
                     restricted_reply,
                     "en",
@@ -325,7 +341,7 @@ async fn inherited_authenticated_floor_guards_topic_and_reply_owner_reads() {
         matches!(
             replies
                 .list_response_for_topic_with_locale_fallback(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     public,
                     restricted_topic,
                     reply_filter(),
@@ -339,7 +355,7 @@ async fn inherited_authenticated_floor_guards_topic_and_reply_owner_reads() {
 
     let authenticated_reply_page = replies
         .list_response_for_topic_with_locale_fallback(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             authenticated.clone(),
             restricted_topic,
             reply_filter(),
@@ -352,7 +368,13 @@ async fn inherited_authenticated_floor_guards_topic_and_reply_owner_reads() {
     assert_eq!(authenticated_reply_page.items[0].id, restricted_reply);
     assert_eq!(
         replies
-            .get_with_locale_fallback(tenant_id, authenticated, restricted_reply, "en", Some("en"),)
+            .get_with_locale_fallback(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                authenticated,
+                restricted_reply,
+                "en",
+                Some("en"),
+            )
             .await
             .expect("authenticated exact reply read should resolve")
             .id,

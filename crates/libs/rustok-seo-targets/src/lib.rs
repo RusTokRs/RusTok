@@ -573,6 +573,36 @@ pub struct SeoTargetRuntimeContext {
     pub static_settings_reader: Option<rustok_api::SharedStaticModuleSettingsReader>,
 }
 
+/// Shared read admission for every SEO owner. Missing or foreign selected
+/// scope never falls through to an independent or owner-native policy.
+#[cfg(feature = "server")]
+#[derive(Clone, Copy, Debug)]
+pub enum SeoRoutePublication<'a> {
+    Independent,
+    Selected(&'a rustok_api::SiteLocaleAdmission),
+    Unavailable,
+}
+
+#[cfg(feature = "server")]
+impl SeoTargetRuntimeContext {
+    pub fn route_publication(
+        &self,
+        tenant_id: Uuid,
+        channel_slug: Option<&str>,
+        locale: &str,
+    ) -> SeoRoutePublication<'_> {
+        match (channel_slug, self.publication.as_ref()) {
+            (None, None) => SeoRoutePublication::Independent,
+            (Some(slug), Some(admission))
+                if admission.matches_publication(tenant_id, slug, locale) =>
+            {
+                SeoRoutePublication::Selected(admission)
+            }
+            _ => SeoRoutePublication::Unavailable,
+        }
+    }
+}
+
 /// Exact-locale Product-owned Category metadata, distinct from SEO overrides.
 #[cfg(feature = "server")]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

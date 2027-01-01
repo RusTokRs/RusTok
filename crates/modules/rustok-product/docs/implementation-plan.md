@@ -4640,3 +4640,17 @@ reconstructing the historical SQL reader on explicit withdrawal. The
 projection validates scope and is bounded by the selected caller budget;
 owner-local transaction writes and seeded projected mode are unchanged.
 The historical Flex migration link remains explicitly allowed under MP-05.
+
+## Channel-owned SEO public route language selection (2027-01-01)
+
+Scoped SEO single and batch target reads bind the exact shared publication
+policy before queries; the lean four-query projection retains its batching.
+Product metadata selects the first requested/configured/default candidate
+actually present, not a base language or lexical fallback. Disabled
+translation inventory and out-of-chain image alt text cannot reach SEO
+metadata. Cover delivery remains selected Media authority with the exact
+effective locale. The handle resolver shares one candidate executor with
+independent reads; only independent scope may search unrelated locales.
+Publication and channel visibility remain owner-enforced.
+
+337 scoped Product cases passed (three ignored), including real SQLite scoped same-handle lookup, single/batch parity and selected image-alt projection.

@@ -54,7 +54,7 @@ async fn conversion_preserves_blog_tag_permissions_and_usage() {
     let topic = TopicService::new(db.clone(), events.clone())
         .with_settings_providers(zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -275,7 +275,7 @@ async fn promotion_rejects_topics_with_replies_and_preserves_the_source() {
     let topic = TopicService::new(db.clone(), events.clone())
         .with_settings_providers(zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -295,7 +295,7 @@ async fn promotion_rejects_topics_with_replies_and_preserves_the_source() {
         .with_settings_providers(zero_cooldown_providers());
     reply_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             topic.id,
             CreateReplyInput {
@@ -308,7 +308,7 @@ async fn promotion_rejects_topics_with_replies_and_preserves_the_source() {
         .expect("first reply should be created");
     reply_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security.clone(),
             topic.id,
             CreateReplyInput {

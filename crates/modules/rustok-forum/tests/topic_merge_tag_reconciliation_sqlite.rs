@@ -112,7 +112,7 @@ async fn create_topic(
     Ok(TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -190,7 +190,7 @@ async fn merge_tag_reconciliation_is_atomic_idempotent_and_preserves_relation_id
     let stale_service_update = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .update(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             source_topic_id,
             admin.clone(),
             UpdateTopicInput {

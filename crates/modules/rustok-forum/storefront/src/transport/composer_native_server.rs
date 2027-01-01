@@ -90,6 +90,8 @@ async fn storefront_topic_create_native(
             .map_err(ServerFnError::new)?
             .0
             .ok_or_else(|| ServerFnError::new("Authentication required"))?;
+        let storage = rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+            .map_err(ServerFnError::new)?;
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
@@ -142,7 +144,7 @@ async fn storefront_topic_create_native(
         .with_mention_reader(runtime_ctx.shared_get::<rustok_forum::SharedForumMentionReader>());
         let topic = service
             .create_command_with_audience_context(
-                tenant.id,
+                storage,
                 security,
                 audience_context,
                 CreateTopicCommandInput {
@@ -206,6 +208,8 @@ async fn storefront_reply_create_native(
             .map_err(ServerFnError::new)?
             .0
             .ok_or_else(|| ServerFnError::new("Authentication required"))?;
+        let storage = rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+            .map_err(ServerFnError::new)?;
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
@@ -265,7 +269,7 @@ async fn storefront_reply_create_native(
         .with_mention_reader(runtime_ctx.shared_get::<rustok_forum::SharedForumMentionReader>());
         let reply = service
             .create_command_with_audience_context(
-                tenant.id,
+                storage,
                 security,
                 topic_id,
                 audience_context,

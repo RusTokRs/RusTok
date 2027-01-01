@@ -120,7 +120,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -140,7 +140,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     let reply = ReplyService::new(db.clone(), event_bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             topic.id,
             CreateReplyInput {

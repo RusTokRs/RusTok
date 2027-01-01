@@ -187,6 +187,7 @@ fn read_context(
 async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let foreign_tenant_id = Uuid::new_v4();
     let admin_user_id = Uuid::new_v4();
     let allowed_user_id = Uuid::new_v4();
@@ -208,7 +209,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
     let topic_id = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -285,7 +286,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
     assert!(
         service
             .get_public_storefront_visible_with_locale_fallback(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 topic_id,
                 "en",
                 Some("en"),
@@ -306,7 +307,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
     let allowed_security = SecurityContext::new(UserRole::Customer, Some(allowed_user_id));
     let allowed = service
         .get_authenticated_storefront_visible_with_audience_context(
-            tenant_id,
+            storage,
             allowed_security.clone(),
             read_context(tenant_id, allowed_user_id, Some("web"), "allowed-read"),
             topic_id,
@@ -334,7 +335,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
     assert!(
         service
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 SecurityContext::new(UserRole::Customer, Some(low_trust_user_id)),
                 read_context(tenant_id, low_trust_user_id, Some("web"), "low-trust-read"),
                 topic_id,
@@ -347,7 +348,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
     assert!(
         service
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 SecurityContext::new(UserRole::Customer, Some(explicitly_denied_user_id)),
                 read_context(
                     tenant_id,
@@ -370,7 +371,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
     assert!(
         service
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 allowed_security.clone(),
                 read_context(tenant_id, allowed_user_id, None, "route-channel-miss"),
                 topic_id,
@@ -392,7 +393,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
     assert!(matches!(
         ForumTopicAudienceReadService::new(db.clone(), event_bus)
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 allowed_security.clone(),
                 read_context(tenant_id, allowed_user_id, Some("web"), "missing-provider"),
                 topic_id,
@@ -409,7 +410,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
     assert!(matches!(
         service
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 allowed_security.clone(),
                 read_context(
                     foreign_tenant_id,
@@ -426,7 +427,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
     assert!(matches!(
         service
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 allowed_security,
                 read_context(
                     tenant_id,
@@ -452,7 +453,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
     assert!(
         service
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 SecurityContext::new(UserRole::Customer, Some(allowed_user_id)),
                 read_context(tenant_id, allowed_user_id, Some("web"), "missing-topic"),
                 Uuid::new_v4(),
@@ -507,7 +508,7 @@ async fn graphql_storefront_list_uses_guest_gate_but_keeps_authorized_viewer_rea
     let topic_id = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             SecurityContext::new(UserRole::Admin, Some(admin_id)),
             CreateTopicInput {
                 locale: "en".into(),
@@ -748,7 +749,7 @@ async fn selected_topic_read_rejects_close_policy_revocation_and_canonical_chang
         ids.push(
             topics
                 .create(
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                     admin.clone(),
                     CreateTopicInput {
                         locale: "en".into(),
@@ -806,7 +807,7 @@ async fn selected_topic_read_rejects_close_policy_revocation_and_canonical_chang
         if owner_read {
             assert!(matches!(
                 service.get_authenticated_owner_visible_with_audience_context(
-                    tenant_id, reader.clone(), context, topic_id, Some("en"),
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), reader.clone(), context, topic_id, Some("en"),
                 ).await,
                 Err(ForumError::TopicNotFound(id)) if id == topic_id
             ));
@@ -814,7 +815,7 @@ async fn selected_topic_read_rejects_close_policy_revocation_and_canonical_chang
             assert!(
                 service
                     .get_authenticated_storefront_visible_with_audience_context(
-                        tenant_id,
+                        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                         reader.clone(),
                         context,
                         topic_id,
@@ -839,6 +840,7 @@ async fn selected_topic_read_rejects_close_policy_revocation_and_canonical_chang
 async fn reply_reads_discard_parent_revocation_and_page_cursor() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin_id = Uuid::new_v4();
     let reader_id = Uuid::new_v4();
     for user in [admin_id, reader_id] {
@@ -856,7 +858,7 @@ async fn reply_reads_discard_parent_revocation_and_page_cursor() {
         let slug = format!("reply-race-{operation}");
         let topic = topics
             .create(
-                tenant_id,
+                storage,
                 admin.clone(),
                 CreateTopicInput {
                     locale: "en".into(),
@@ -876,7 +878,7 @@ async fn reply_reads_discard_parent_revocation_and_page_cursor() {
             reply_ids.push(
                 replies
                     .create(
-                        tenant_id,
+                        storage,
                         admin.clone(),
                         topic.id,
                         CreateReplyInput {
@@ -929,14 +931,14 @@ async fn reply_reads_discard_parent_revocation_and_page_cursor() {
         match operation {
             0 => assert!(matches!(
                 service.get_authenticated_owner_visible_with_audience_context(
-                    tenant_id, reader.clone(), context, reply_ids[0], Some("en"),
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), reader.clone(), context, reply_ids[0], Some("en"),
                 ).await,
                 Err(ForumError::ReplyNotFound(id)) if id == reply_ids[0]
             )),
             1 => assert!(
                 service
                     .get_authenticated_storefront_visible_with_audience_context(
-                        tenant_id,
+                        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                         reader.clone(),
                         context,
                         reply_ids[0],
@@ -949,20 +951,20 @@ async fn reply_reads_discard_parent_revocation_and_page_cursor() {
             ),
             2 => assert!(matches!(
                 service.list_authenticated_owner_visible_with_audience_context(
-                    tenant_id, reader.clone(), context, topic.id, filter, Some("en"),
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), reader.clone(), context, topic.id, filter, Some("en"),
                 ).await,
                 Err(ForumError::TopicNotFound(id)) if id == topic.id
             )),
             3 => assert!(matches!(
                 service.list_response_authenticated_owner_visible_with_audience_context(
-                    tenant_id, reader.clone(), context, topic.id, filter, Some("en"), None,
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), reader.clone(), context, topic.id, filter, Some("en"), None,
                 ).await,
                 Err(ForumError::TopicNotFound(id)) if id == topic.id
             )),
             _ => {
                 let page = service
                     .list_authenticated_storefront_visible_with_audience_context(
-                        tenant_id,
+                        storage,
                         reader.clone(),
                         context,
                         topic.id,
@@ -989,6 +991,7 @@ async fn reply_reads_discard_parent_revocation_and_page_cursor() {
 async fn author_edits_require_current_parent_audience_even_without_new_content() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin_id = Uuid::new_v4();
     let author_id = Uuid::new_v4();
     for user in [admin_id, author_id] {
@@ -1003,7 +1006,7 @@ async fn author_edits_require_current_parent_audience_even_without_new_content()
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -1020,7 +1023,7 @@ async fn author_edits_require_current_parent_audience_even_without_new_content()
         .expect("author topic");
     let reply = replies
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             topic.id,
             CreateReplyInput {
@@ -1053,7 +1056,12 @@ async fn author_edits_require_current_parent_audience_even_without_new_content()
     };
     assert_eq!(
         replies
-            .update(tenant_id, reply.id, author.clone(), empty_reply_edit())
+            .update(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                reply.id,
+                author.clone(),
+                empty_reply_edit()
+            )
             .await
             .expect("admitted empty update")
             .content_plain_text,
@@ -1076,19 +1084,19 @@ async fn author_edits_require_current_parent_audience_even_without_new_content()
         .await
         .expect("revoke author audience");
     assert!(matches!(
-        topics.update(tenant_id, topic.id, author.clone(), topic_edit()).await,
+        topics.update(rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), topic.id, author.clone(), topic_edit()).await,
         Err(ForumError::TopicNotFound(id)) if id == topic.id
     ));
     assert!(matches!(
-        replies.update(tenant_id, reply.id, author.clone(), reply_edit()).await,
+        replies.update(rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), reply.id, author.clone(), reply_edit()).await,
         Err(ForumError::ReplyNotFound(id)) if id == reply.id
     ));
     assert!(matches!(
-        replies.update(tenant_id, reply.id, author.clone(), empty_reply_edit()).await,
+        replies.update(rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), reply.id, author.clone(), empty_reply_edit()).await,
         Err(ForumError::ReplyNotFound(id)) if id == reply.id
     ));
     let unchanged = replies
-        .get(tenant_id, admin.clone(), reply.id, "en")
+        .get(storage, admin.clone(), reply.id, "en")
         .await
         .expect("operator read");
     assert_eq!(unchanged.content_plain_text, "Original reply body");
@@ -1110,7 +1118,7 @@ async fn author_edits_require_current_parent_audience_even_without_new_content()
         .await
         .expect("trust policy");
     assert!(matches!(
-        topics.update(tenant_id, topic.id, author.clone(), topic_edit()).await,
+        topics.update(rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), topic.id, author.clone(), topic_edit()).await,
         Err(ForumError::TopicNotFound(id)) if id == topic.id
     ));
     let facts = Arc::new(RecordingFactsPort {
@@ -1125,24 +1133,29 @@ async fn author_edits_require_current_parent_audience_even_without_new_content()
     assert!(matches!(
         trusted_topics
             .with_quote_audience_context(mismatched)
-            .update(tenant_id, topic.id, author.clone(), topic_edit())
+            .update(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                topic.id,
+                author.clone(),
+                topic_edit()
+            )
             .await,
         Err(ForumError::Validation(_))
     ));
     TopicService::with_audience_facts(db.clone(), event_bus.clone(), facts.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .with_quote_audience_context(matching.clone())
-        .update(tenant_id, topic.id, author.clone(), topic_edit())
+        .update(storage, topic.id, author.clone(), topic_edit())
         .await
         .expect("admitted author topic edit");
     ReplyService::with_audience_facts(db.clone(), event_bus.clone(), facts)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .with_quote_audience_context(matching)
-        .update(tenant_id, reply.id, author, reply_edit())
+        .update(storage, reply.id, author, reply_edit())
         .await
         .expect("admitted author reply edit");
     replies
-        .update(tenant_id, reply.id, admin, reply_edit())
+        .update(storage, reply.id, admin, reply_edit())
         .await
         .expect("operator Update:All remains available");
 }
@@ -1151,6 +1164,7 @@ async fn author_edits_require_current_parent_audience_even_without_new_content()
 async fn reply_position_read_model_applies_parent_and_moderation_admission_before_paging() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin_id = Uuid::new_v4();
     let reader_id = Uuid::new_v4();
     for user in [admin_id, reader_id] {
@@ -1162,7 +1176,7 @@ async fn reply_position_read_model_applies_parent_and_moderation_admission_befor
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -1184,7 +1198,7 @@ async fn reply_position_read_model_applies_parent_and_moderation_admission_befor
         reply_ids.push(
             replies
                 .create(
-                    tenant_id,
+                    storage,
                     admin.clone(),
                     topic.id,
                     CreateReplyInput {
@@ -1308,6 +1322,7 @@ async fn reply_position_read_model_applies_parent_and_moderation_admission_befor
 async fn topic_audience_lists_reject_revocation_during_external_fact_resolution() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin_id = Uuid::new_v4();
     let reader_id = Uuid::new_v4();
     for user in [admin_id, reader_id] {
@@ -1322,7 +1337,7 @@ async fn topic_audience_lists_reject_revocation_during_external_fact_resolution(
         let category = create_category(&db, tenant_id, admin.clone(), &slug, None).await;
         let topic = topics
             .create(
-                tenant_id,
+                storage,
                 admin.clone(),
                 CreateTopicInput {
                     locale: "en".into(),
@@ -1374,7 +1389,7 @@ async fn topic_audience_lists_reject_revocation_during_external_fact_resolution(
         let error = match operation {
             0 => service
                 .list_authenticated_owner_visible_with_audience_context(
-                    tenant_id,
+                    storage,
                     reader.clone(),
                     context,
                     filter,
@@ -1384,7 +1399,7 @@ async fn topic_audience_lists_reject_revocation_during_external_fact_resolution(
                 .expect_err("revoked owner list must fail closed"),
             1 => service
                 .list_authenticated_storefront_visible_with_audience_context(
-                    tenant_id,
+                    storage,
                     reader.clone(),
                     context,
                     filter,
@@ -1451,6 +1466,7 @@ impl ForumAudienceFactsPort for SecondCallRevokes {
 async fn storefront_unread_scan_rechecks_topics_selected_in_earlier_batches() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin_id = Uuid::new_v4();
     let reader_id = Uuid::new_v4();
     for user in [admin_id, reader_id] {
@@ -1464,7 +1480,7 @@ async fn storefront_unread_scan_rechecks_topics_selected_in_earlier_batches() {
     for slug in ["scan-one", "scan-two", "scan-three"] {
         topics
             .create(
-                tenant_id,
+                storage,
                 admin.clone(),
                 CreateTopicInput {
                     locale: "en".into(),
@@ -1488,7 +1504,7 @@ async fn storefront_unread_scan_rechecks_topics_selected_in_earlier_batches() {
     };
     let ordered = topics
         .list(
-            tenant_id,
+            storage,
             admin.clone(),
             ListTopicsFilter {
                 per_page: 10,

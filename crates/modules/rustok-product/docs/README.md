@@ -116,6 +116,13 @@ does not emit a synthetic catalog URL. SEO still applies its existing explicit
 overrides and configured default social image. Authoring continues to receive
 the Media asset reference through the separate SEO descriptor contract.
 
+For Channel-scoped SEO routes, the selected language policy restricts
+handle lookup, single/batched metadata and alternate links to the exact
+admitted candidates. Attachment alt copy uses the selected effective
+locale's configured chain, not generic image fallback from a disabled
+language. Authoring and independent sitemap scans retain their inventory;
+persisted scoped sitemap generation is a separate cutover.
+
 ## Product translation journal
 
 The nine active Product translation providers expose tenant-scoped commit

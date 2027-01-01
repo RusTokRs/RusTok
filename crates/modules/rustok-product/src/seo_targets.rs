@@ -163,6 +163,17 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetLoadRequest<'_>,
     ) -> AnyResult<Option<SeoLoadedTargetRecord>> {
+        let publication = match product_publication(
+            runtime,
+            request.scope,
+            request.tenant_id,
+            request.channel_slug,
+            request.locale,
+        ) {
+            rustok_seo_targets::SeoRoutePublication::Independent => None,
+            rustok_seo_targets::SeoRoutePublication::Selected(policy) => Some(policy),
+            rustok_seo_targets::SeoRoutePublication::Unavailable => return Ok(None),
+        };
         let service = CatalogService::new(runtime.db.clone(), runtime.event_bus.clone());
         let product = service
             .get_product_seo_projection(
@@ -173,7 +184,7 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
             )
             .await
             .map_err(SeoTargetError::provider)?;
-        let Some(product) = product else {
+        let Some(mut product) = product else {
             return Ok(None);
         };
 
@@ -196,6 +207,11 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
             }
         }
 
+        let Some(effective_locale) =
+            prepare_product_locale(&mut product, publication, request.locale)
+        else {
+            return Ok(None);
+        };
         let image = if matches!(request.scope, SeoTargetLoadScope::PublicRoute) {
             load_public_covers(
                 runtime,
@@ -204,15 +220,17 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
                 request.locale,
                 request.default_locale,
                 request.channel_slug,
+                publication,
             )
             .await
             .remove(&product.id)
         } else {
             authoring_cover(&product, request.locale, request.default_locale)
         };
-        Ok(Some(map_product_response(
+        Ok(Some(map_selected_product_response(
             &product,
             request.locale,
+            &effective_locale,
             request.default_locale,
             image,
         )))
@@ -226,6 +244,24 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetLoadTargetsRequest<'_>,
     ) -> AnyResult<Vec<(Uuid, Option<SeoLoadedTargetRecord>)>> {
+        let publication = match product_publication(
+            runtime,
+            request.scope,
+            request.tenant_id,
+            request.channel_slug,
+            request.locale,
+        ) {
+            rustok_seo_targets::SeoRoutePublication::Independent => None,
+            rustok_seo_targets::SeoRoutePublication::Selected(policy) => Some(policy),
+            rustok_seo_targets::SeoRoutePublication::Unavailable => {
+                return Ok(request
+                    .target_ids
+                    .iter()
+                    .copied()
+                    .map(|id| (id, None))
+                    .collect());
+            }
+        };
         let service = CatalogService::new(runtime.db.clone(), runtime.event_bus.clone());
         let projections = service
             .get_product_seo_projections(
@@ -251,6 +287,7 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
             } else {
                 None
             };
+        let mut effective_locales = HashMap::new();
         let mut by_id = projections
             .into_iter()
             .filter(|projection| {
@@ -260,7 +297,12 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
                         && visible.contains(&projection.id)
                 })
             })
-            .map(|projection| (projection.id, projection))
+            .filter_map(|mut projection| {
+                let effective =
+                    prepare_product_locale(&mut projection, publication, request.locale)?;
+                effective_locales.insert(projection.id, effective);
+                Some((projection.id, projection))
+            })
             .collect::<HashMap<_, _>>();
         let mut public_covers = if visible_public_ids.is_some() {
             // Resolve the borrowed map lookups before entering the async loader.
@@ -276,6 +318,7 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
                 request.locale,
                 request.default_locale,
                 request.channel_slug,
+                publication,
             )
             .await
         } else {
@@ -283,13 +326,20 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
         };
         let mut records = Vec::with_capacity(request.target_ids.len());
         for target_id in request.target_ids.iter().copied() {
-            let record = by_id.remove(&target_id).map(|projection| {
+            let record = by_id.remove(&target_id).and_then(|projection| {
+                let effective_locale = effective_locales.remove(&target_id)?;
                 let image = if visible_public_ids.is_some() {
                     public_covers.remove(&target_id)
                 } else {
                     authoring_cover(&projection, request.locale, request.default_locale)
                 };
-                map_product_response(&projection, request.locale, request.default_locale, image)
+                Some(map_selected_product_response(
+                    &projection,
+                    request.locale,
+                    &effective_locale,
+                    request.default_locale,
+                    image,
+                ))
             });
             records.push((target_id, record));
         }
@@ -304,6 +354,27 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
         let Some(handle) = parse_product_route(request.route)? else {
             return Ok(None);
         };
+        let publication = match runtime.route_publication(
+            request.tenant_id,
+            request.channel_slug,
+            request.locale,
+        ) {
+            rustok_seo_targets::SeoRoutePublication::Unavailable => return Ok(None),
+            rustok_seo_targets::SeoRoutePublication::Selected(policy) => Some(policy),
+            rustok_seo_targets::SeoRoutePublication::Independent => None,
+        };
+        if let Some(policy) = publication {
+            let Some(scope) = policy.channel_scope() else {
+                return Ok(None);
+            };
+            let id = crate::services::catalog::helpers::find_published_product_id_by_handle_for_publication(
+                &runtime.db, request.tenant_id, &handle, request.locale, &scope.slug, policy,
+            ).await.map_err(SeoTargetError::provider)?;
+            return Ok(id.map(|target_id| SeoRouteMatchRecord {
+                target_kind: self.slug(),
+                target_id,
+            }));
+        }
         let service = CatalogService::new(runtime.db.clone(), runtime.event_bus.clone());
         let product = service
             .get_published_product_by_handle_with_locale_fallback(
@@ -399,6 +470,7 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
                 request.default_locale,
                 request.default_locale,
                 None,
+                None,
             )
             .await;
             let mut by_id = projections
@@ -422,6 +494,60 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
 
         Ok(candidates)
     }
+}
+
+/// Authoring keeps its independent inventory; public scope uses the shared
+/// three-way admission result without constructing a second policy.
+fn product_publication<'a>(
+    runtime: &'a SeoTargetRuntimeContext,
+    scope: SeoTargetLoadScope,
+    tenant: Uuid,
+    channel: Option<&str>,
+    locale: &str,
+) -> rustok_seo_targets::SeoRoutePublication<'a> {
+    if matches!(scope, SeoTargetLoadScope::Authoring) {
+        return rustok_seo_targets::SeoRoutePublication::Independent;
+    }
+    runtime.route_publication(tenant, channel, locale)
+}
+
+fn prepare_product_locale(
+    projection: &mut ProductSeoProjection,
+    policy: Option<&rustok_api::SiteLocaleAdmission>,
+    locale: &str,
+) -> Option<String> {
+    let Some(policy) = policy else {
+        return Some(locale.to_owned());
+    };
+    let (_, effective) = policy.select_exact(locale, &projection.translations, |item| {
+        item.locale.as_str()
+    })?;
+    projection
+        .translations
+        .retain(|item| policy.admits(&item.locale));
+    for image in &mut projection.images {
+        image
+            .translations
+            .retain(|item| policy.admits(&item.locale));
+        // The generic projection's alt could have been chosen from a disabled locale.
+        image.alt_text = policy
+            .select_exact(&effective, &image.translations, |item| item.locale.as_str())
+            .and_then(|(item, _)| item.alt_text.clone());
+    }
+    Some(effective)
+}
+
+fn map_selected_product_response(
+    projection: &ProductSeoProjection,
+    requested: &str,
+    effective: &str,
+    default_locale: &str,
+    image: Option<SeoTargetImageRecord>,
+) -> SeoLoadedTargetRecord {
+    // Existing owner mapper selects the exact effective translation first.
+    let mut record = map_product_response(projection, effective, default_locale, image);
+    record.requested_locale = Some(requested.to_owned());
+    record
 }
 
 fn product_summary_from_projection(
@@ -612,6 +738,7 @@ async fn load_public_covers<'a, I>(
     locale: &str,
     default_locale: &str,
     channel_slug: Option<&str>,
+    publication: Option<&rustok_api::SiteLocaleAdmission>,
 ) -> HashMap<Uuid, SeoTargetImageRecord>
 where
     I: IntoIterator<Item = &'a ProductSeoProjection> + Send,
@@ -620,7 +747,15 @@ where
     let provider = runtime.runtime_extensions.get::<MediaPublicImageProvider>();
     let deadline = Instant::now() + COVER_READ_BUDGET;
     let mut pending = projections.into_iter().filter_map(|projection| {
-        let (image, alt, locale) = cover_context(projection, locale, default_locale)?;
+        let (image, alt, locale) = if let Some(policy) = publication {
+            let (_, effective) = policy.select_exact(locale, &projection.translations, |item| {
+                item.locale.as_str()
+            })?;
+            let image = projection.images.first()?;
+            (image, image.alt_text.clone(), effective)
+        } else {
+            cover_context(projection, locale, default_locale)?
+        };
         Some((projection.id, image, alt, locale))
     });
     let mut jobs = JoinSet::new();
@@ -763,6 +898,225 @@ fn summarize_text(value: &str) -> Option<String> {
 #[cfg(test)]
 mod route_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn scoped_product_handle_and_batch_read_select_only_configured_owner_candidates() {
+        use crate::entities::{product, product_image, product_translation};
+        use sea_orm::{ActiveModelTrait, ConnectionTrait, Database, DbBackend, Schema, Set};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let schema = Schema::new(DbBackend::Sqlite);
+        for table in [
+            schema.create_table_from_entity(product::Entity),
+            schema.create_table_from_entity(product_translation::Entity),
+            schema.create_table_from_entity(product_image::Entity),
+        ] {
+            db.execute(&table).await.unwrap();
+        }
+        let tenant_id = Uuid::new_v4();
+        let (disabled, base, selected) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let now = chrono::Utc::now();
+        for (id, locale, handle) in [
+            (disabled, "en", "chair"),
+            (base, "sr-Latn", "chair"),
+            (selected, "fr-CA", "chair"),
+        ] {
+            product::ActiveModel {
+                id: Set(id),
+                tenant_id: Set(tenant_id),
+                status: Set(product::ProductStatus::Active),
+                metadata: Set(serde_json::json!({})),
+                revision: Set(1),
+                created_at: Set(now.into()),
+                updated_at: Set(now.into()),
+                published_at: Set(Some(now.into())),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+            product_translation::ActiveModel {
+                id: Set(Uuid::new_v4()),
+                product_id: Set(id),
+                tenant_id: Set(tenant_id),
+                locale: Set(locale.into()),
+                title: Set(locale.into()),
+                handle: Set(handle.into()),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+        }
+        product_translation::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            product_id: Set(selected),
+            tenant_id: Set(tenant_id),
+            locale: Set("en".into()),
+            title: Set("Disabled alternate".into()),
+            handle: Set("only-disabled".into()),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let tag = |s| rustok_api::RuntimeLocale::new(s).unwrap();
+        let scope = rustok_api::ChannelPublicationScope {
+            tenant_id,
+            channel_id: Uuid::new_v4(),
+            slug: "web".into(),
+            revision: 1,
+        };
+        let policy = rustok_api::SiteLocaleAdmission::new(
+            ["sr-Latn-RS", "sr-Latn", "fr-CA", "ru"],
+            "ru".into(),
+        )
+        .with_channel_policy(
+            scope,
+            [(tag("sr-Latn-RS"), tag("fr-CA"))].into_iter().collect(),
+        )
+        .unwrap();
+        let mut runtime = SeoTargetRuntimeContext {
+            runtime_extensions: Default::default(),
+            publication: None,
+            db,
+            event_bus: rustok_test_utils::mock_non_durable_event_bus(),
+            static_settings_reader: None,
+        };
+        let provider = ProductSeoTargetProvider;
+        let request = SeoTargetRouteResolveRequest {
+            tenant_id,
+            default_locale: "en",
+            locale: "sr-Latn-RS",
+            route: "/products/chair",
+            channel_slug: Some("web"),
+        };
+        assert!(
+            provider
+                .resolve_route(&runtime, request)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        runtime.publication = Some(policy);
+        assert_eq!(
+            provider
+                .resolve_route(&runtime, request)
+                .await
+                .unwrap()
+                .unwrap()
+                .target_id,
+            selected
+        );
+        assert!(
+            provider
+                .resolve_route(
+                    &runtime,
+                    SeoTargetRouteResolveRequest {
+                        route: "/products/only-disabled",
+                        ..request
+                    }
+                )
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let ids = [disabled, base, selected];
+        let batch = provider
+            .load_targets(
+                &runtime,
+                SeoTargetLoadTargetsRequest {
+                    tenant_id,
+                    default_locale: "en",
+                    locale: "sr-Latn-RS",
+                    target_ids: &ids,
+                    scope: SeoTargetLoadScope::PublicRoute,
+                    channel_slug: Some("web"),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(batch[0].1.is_none());
+        assert!(batch[1].1.is_none());
+        let result = batch[2].1.as_ref().unwrap();
+        assert_eq!(result.effective_locale, "fr-CA");
+        assert_eq!(result.alternates.len(), 1);
+        let one = provider
+            .load_target(
+                &runtime,
+                SeoTargetLoadRequest {
+                    tenant_id,
+                    default_locale: "en",
+                    locale: "sr-Latn-RS",
+                    target_id: selected,
+                    scope: SeoTargetLoadScope::PublicRoute,
+                    channel_slug: Some("web"),
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(one.canonical_route, result.canonical_route);
+        assert_eq!(one.effective_locale, result.effective_locale);
+    }
+
+    #[test]
+    fn scoped_product_translation_and_image_alt_never_use_unrelated_languages() {
+        let scope = rustok_api::ChannelPublicationScope {
+            tenant_id: Uuid::new_v4(),
+            channel_id: Uuid::new_v4(),
+            slug: "web".into(),
+            revision: 2,
+        };
+        let tag = |s| rustok_api::RuntimeLocale::new(s).unwrap();
+        let policy = rustok_api::SiteLocaleAdmission::new(
+            ["sr-Latn-RS", "sr-Latn", "fr-CA", "ru"],
+            "ru".into(),
+        )
+        .with_channel_policy(
+            scope,
+            [(tag("sr-Latn-RS"), tag("fr-CA"))].into_iter().collect(),
+        )
+        .unwrap();
+        let translation = |locale: &str, handle: &str| ProductTranslationResponse {
+            locale: locale.into(),
+            title: handle.into(),
+            handle: handle.into(),
+            description: None,
+            meta_title: None,
+            meta_description: None,
+        };
+        let mut product = ProductSeoProjection {
+            id: Uuid::new_v4(),
+            status: ProductStatus::Active,
+            published_at: Some(chrono::Utc::now()),
+            translations: vec![
+                translation("en", "disabled"),
+                translation("sr-Latn", "base"),
+                translation("fr-CA", "configured"),
+            ],
+            images: vec![ProductImageResponse {
+                id: Uuid::new_v4(),
+                media_id: Uuid::new_v4(),
+                url: "https://example.com/image".into(),
+                position: 0,
+                alt_text: Some("disabled".into()),
+                translations: vec![crate::dto::ProductImageTranslationResponse {
+                    locale: "en".into(),
+                    alt_text: Some("disabled".into()),
+                }],
+            }],
+        };
+        let effective = prepare_product_locale(&mut product, Some(&policy), "sr-Latn-RS").unwrap();
+        assert_eq!(effective, "fr-CA");
+        assert!(product.images[0].alt_text.is_none());
+        let record = map_selected_product_response(&product, "sr-Latn-RS", &effective, "en", None);
+        assert_eq!(record.effective_locale, "fr-CA");
+        assert_eq!(record.requested_locale.as_deref(), Some("sr-Latn-RS"));
+        assert_eq!(record.canonical_route, product_route("configured"));
+        assert!(record.alternates.iter().all(|entry| entry.locale != "en"));
+        product.translations.retain(|item| item.locale == "sr-Latn");
+        assert!(prepare_product_locale(&mut product, Some(&policy), "sr-Latn-RS").is_none());
+    }
 
     #[tokio::test]
     async fn public_cover_omits_legacy_urls_without_media_but_keeps_real_owner_images() {

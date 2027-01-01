@@ -209,7 +209,11 @@ impl ForumSearchResultEligibilityService {
         {
             if self
                 .category_visibility
-                .is_category_visible(tenant_id, category_id, &category_viewer)
+                .is_category_visible(
+                    crate::services::storage_scope(tenant_id)?,
+                    category_id,
+                    &category_viewer,
+                )
                 .await?
             {
                 visible_categories.insert(category_id);

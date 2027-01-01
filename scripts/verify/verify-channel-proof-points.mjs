@@ -218,8 +218,7 @@ assertAll('crates/modules/rustok-forum/src/services/topic_visibility.rs', [
 // was folded into it); the pin follows the code instead of a path that no longer
 // exists, otherwise the script aborted here and never checked the tail.
 assertAll('crates/modules/rustok-forum/src/services/topic.rs', [
-  'apply_tenant_scoped_storefront_channel_filter',
-  'matching_tenant_topic_channel_access_subquery',
+  'apply_storefront_channel_filter',
   'normalize_public_channel_slug',
 ]);
 assertAll('crates/modules/rustok-forum/src/seo_targets.rs', [

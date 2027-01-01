@@ -26,12 +26,19 @@ includes(`${forum}/services/engagement_mode.rs`,
   'pub async fn anonymous_reading_allowed(', 'FORUM_PUBLIC_SETTINGS_UNAVAILABLE',
   'self.module_settings(tenant_id).await?.allow_anonymous_reading');
 for (const owner of [
-  'category_audience_visibility.rs', 'topic_audience_visibility.rs',
-  'category_audience_read.rs', 'topic_audience_list.rs',
+  'topic_audience_visibility.rs',
   'search_result_eligibility.rs',
 ]) {
   includes(`${forum}/services/${owner}`, 'anonymous_reading_allowed(tenant_id)');
 }
+includes(`${forum}/services/topic_audience_list.rs`,
+  'storage: StorageScope', 'anonymous_reading_allowed(storage.for_adapter())');
+includes(`${forum}/services/category_audience_visibility.rs`,
+  'storage: StorageScope', 'anonymous_reading_allowed(storage.for_adapter())',
+  'self.policy_allows(&self.db, storage, category_id, viewer)');
+includes(`${forum}/services/category_audience_read.rs`,
+  'storage: StorageScope', 'anonymous_reading_allowed(storage)',
+  '.is_category_visible(storage, category_id, &viewer)');
 for (const owner of ['topic_audience_read.rs', 'reply_audience_read.rs']) {
   includes(`${forum}/services/${owner}`, '.admit_exact_read(', '.exact_read_still_current(');
 }
@@ -123,11 +130,11 @@ includes('crates/modules/rustok-search/src/dictionaries.rs',
 includes('apps/server/src/services/forum_search_result_eligibility.rs',
   'async fn public_forum_discovery_allowed(', '.public_discovery_allowed(tenant_id)');
 includes(`${forum}/search_projection.rs`,
-  'fn build_with_extensions(', 'anonymous_reading_allowed(tenant_id)');
+  'fn build_with_extensions(', 'anonymous_reading_allowed(storage)');
 includes('crates/modules/rustok-seo/src/services/targets.rs',
   'static_settings_reader: self.static_settings_reader.clone()');
 const seoTargets = includes(`${forum}/seo_audience_targets.rs`,
-  'if !discovery.anonymous_reading_allowed(tenant_id).await.map_err(SeoTargetError::provider)?',
+  'if !discovery.anonymous_reading_allowed(storage).await.map_err(SeoTargetError::provider)?',
   'async fn public_sitemap_requires_refresh(',
   'ForumTopicAudienceListService::new(runtime.db.clone(), runtime.event_bus.clone())',
   'last_visible_cursor = item.sort_key.map(|key| key.encode())',
@@ -148,7 +155,7 @@ includes(`${forum}/seo_audience_targets_sqlite_tests.rs`,
   'first public category SEO page', 'first public topic SEO page');
 const sitemapHooks = [...seoTargets.matchAll(/async fn public_sitemap_requires_refresh\([\s\S]*?(?=async fn sitemap_candidates\()/g)];
 if (sitemapHooks.length !== 2 || sitemapHooks.some(([hook]) =>
-  !hook.includes('.anonymous_reading_allowed(tenant_id)') || !hook.includes('Ok(true)')
+  !containsMarker(hook, '.anonymous_reading_allowed(storage)') || !hook.includes('Ok(true)')
 )) {
   throw new Error('Forum sitemap must always recheck current owner candidates, including when anonymous reading is enabled');
 }

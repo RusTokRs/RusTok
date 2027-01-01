@@ -130,4 +130,20 @@ for (const entry of [
 }
 const pagesSeo = read('crates/modules/rustok-pages/src/seo_targets.rs');
 hasAll(pagesSeo, ['publication_for_route', 'RoutePublication::Unavailable => return Ok(None)', 'from_delivery_admission', 'with_publication_locales'], 'Pages selected SEO provider');
+hasAll(targets, ['pub enum SeoRoutePublication', 'pub fn route_publication', 'admission.matches_publication'], 'shared SEO scoped selection');
+const apiPublication = read('crates/libs/rustok-api/src/locale/site_admission.rs');
+hasAll(apiPublication, ['pub fn select_exact', 'self.exact_candidates(locale)', 'locale_tags_match'], 'one exact candidate grammar');
+const blogSeo = read('crates/modules/rustok-blog/src/integrations/seo_targets.rs');
+const blogRead = read('crates/modules/rustok-blog/src/services/post/queries.rs');
+const blogChannel = read('crates/modules/rustok-blog/src/integrations/channel_availability.rs');
+hasAll(blogSeo, ['runtime.route_publication', 'with_publication_locales', 'SeoRoutePublication::Unavailable => return Ok(None)'], 'Blog scoped SEO target and route');
+hasAll(blogRead, ['.select_exact(locale, &translations', 'policy.admits(tag)', '.by_publication(storage, scope)'], 'Blog exact owner copy and public recheck');
+hasAll(blogChannel, ['pub(crate) async fn by_publication', 'ChannelSelection::IdAndSlug'], 'Blog exact Channel identity');
+hasAll(productSeoTargets, ['prepare_product_locale', 'find_published_product_id_by_handle_for_publication', 'policy.select_exact', 'retain(|item| policy.admits(&item.locale))', 'effective_locales'], 'Product single/batch/public routes');
+const productHandle = read('crates/modules/rustok-product/src/services/catalog/helpers.rs');
+hasAll(productHandle, ['find_published_product_id_for_candidates', 'policy.exact_candidates(locale)', 'if independent_any_locale'], 'one Product handle resolver with scoped tiers');
+const taxonomySeo = read('crates/modules/rustok-taxonomy/src/seo_targets.rs');
+const taxonomyReader = read('crates/modules/rustok-taxonomy/src/owner_category_read.rs');
+hasAll(taxonomySeo, ['runtime.route_publication', 'load_scoped_categories_in_with_publication', 'policy.exact_candidates(&locale)'], 'Taxonomy scoped SEO target and route');
+hasAll(taxonomyReader, ['load_scoped_categories_in_with_publication', '.select_exact(locale, &translations', 'available_locales.retain'], 'Taxonomy exact owner projection');
 console.log('[verify-seo-fba] SEO media and request-scoped publication boundaries verified');

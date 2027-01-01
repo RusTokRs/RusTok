@@ -80,7 +80,7 @@ for (const marker of [
   "pub(crate) async fn hidden_category_ids_for_viewer(",
   "pub(crate) async fn is_topic_category_visible_to_viewer(",
   "Unlike storefront visibility",
-  "forum_topic::Column::TenantId.eq(tenant_id)",
+  ".rows::<forum_topic::Entity>()",
   "forum_topic::Column::Id.eq(topic_id)",
   "forum_topic::Column::CategoryId.is_not_in(hidden_category_ids)",
   "Ok(select.one(&self.db).await?.is_some())",
@@ -162,7 +162,7 @@ const topicPageRead = between(
 );
 for (const marker of [
   "enforce_scope(&security, Resource::ForumTopics, Action::List)?",
-  ".hidden_category_ids_for_viewer(tenant_id, !security.is_public_read())",
+  ".hidden_category_ids_for_viewer(storage, !security.is_public_read())",
   ".list_with_locale_fallback_and_hidden_categories(",
 ]) {
   requireText(topicPageRead, marker, `topic owner page is missing ${marker}`);
@@ -205,8 +205,8 @@ const replyExactRead = between(
 );
 for (const marker of [
   "enforce_scope(&security, Resource::ForumReplies, Action::Read)?",
-  "let reply = self.inner.find_reply(tenant_id, reply_id).await?",
-  ".topic_category_is_visible(tenant_id, reply.topic_id, &security)",
+  "let reply = self.inner.find_reply(storage, reply_id).await?",
+  ".topic_category_is_visible(storage, reply.topic_id, &security)",
   "return Err(ForumError::ReplyNotFound(reply_id))",
   "let response = self",
 ]) {
@@ -227,17 +227,17 @@ if (
 
 for (const marker of [
   "enforce_scope(&security, Resource::ForumReplies, Action::List)?",
-  ".topic_category_is_visible(tenant_id, topic_id, &security)",
+  ".topic_category_is_visible(storage, topic_id, &security)",
   "return Err(ForumError::TopicNotFound(topic_id))",
   "if !security.is_public_read()",
   "return Ok(true)",
   "ForumTopicVisibilityService::new(self.db.clone())",
-  ".is_topic_category_visible_to_viewer(tenant_id, topic_id, false)",
+  ".is_topic_category_visible_to_viewer(storage, topic_id, false)",
 ]) {
   requireText(replyFacade, marker, `reply owner facade is missing ${marker}`);
 }
 const replyVisibilityUses =
-  replyFacade.match(/\.topic_category_is_visible\(tenant_id, topic_id, &security\)/g) ?? [];
+  replyFacade.match(/\.topic_category_is_visible\(storage, topic_id, &security\)/g) ?? [];
 if (replyVisibilityUses.length !== 2) {
   failures.push(`expected two guarded reply page paths, found ${replyVisibilityUses.length}`);
 }

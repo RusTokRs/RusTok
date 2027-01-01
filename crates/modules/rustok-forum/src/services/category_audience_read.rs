@@ -2,7 +2,7 @@ use crate::ports::taxonomy::ForumTaxonomyPort;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::{Action, PortContext, Resource, StorageScope};
 use rustok_core::SecurityContext;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
@@ -76,14 +76,14 @@ impl ForumCategoryAudienceReadService {
 
     pub async fn get_authenticated_owner_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         category_id: Uuid,
         fallback_locale: Option<&str>,
     ) -> ForumResult<CategoryResponse> {
         self.get_authenticated_visible_with_audience_context(
-            tenant_id,
+            storage,
             security,
             context,
             category_id,
@@ -94,14 +94,14 @@ impl ForumCategoryAudienceReadService {
 
     pub async fn get_authenticated_storefront_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         category_id: Uuid,
         fallback_locale: Option<&str>,
     ) -> ForumResult<CategoryResponse> {
         self.get_authenticated_visible_with_audience_context(
-            tenant_id,
+            storage,
             security,
             context,
             category_id,
@@ -112,7 +112,7 @@ impl ForumCategoryAudienceReadService {
 
     async fn get_authenticated_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         category_id: Uuid,
@@ -122,7 +122,7 @@ impl ForumCategoryAudienceReadService {
         let locale = context_locale(&context, "selected category")?;
         let viewer = ForumCategoryAudienceViewer::authenticated(security.clone(), context)?;
         self.get_visible(
-            tenant_id,
+            storage,
             security,
             viewer,
             category_id,
@@ -135,13 +135,13 @@ impl ForumCategoryAudienceReadService {
 
     pub async fn get_public_storefront_visible_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<CategoryResponse> {
         self.get_visible(
-            tenant_id,
+            storage,
             SecurityContext::public_read(),
             ForumCategoryAudienceViewer::public(),
             category_id,
@@ -154,7 +154,7 @@ impl ForumCategoryAudienceReadService {
 
     async fn get_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         viewer: ForumCategoryAudienceViewer,
         category_id: Uuid,
@@ -164,14 +164,14 @@ impl ForumCategoryAudienceReadService {
     ) -> ForumResult<CategoryResponse> {
         if !self
             .visibility
-            .is_category_visible(tenant_id, category_id, &viewer)
+            .is_category_visible(storage, category_id, &viewer)
             .await?
         {
             return Err(ForumError::CategoryNotFound(category_id));
         }
         self.category_service
             .get_selected_with_access(
-                super::storage_scope(tenant_id)?,
+                storage,
                 security,
                 category_id,
                 locale,
@@ -183,7 +183,7 @@ impl ForumCategoryAudienceReadService {
 
     pub async fn list_authenticated_owner_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         page: u64,
@@ -191,7 +191,7 @@ impl ForumCategoryAudienceReadService {
         fallback_locale: Option<&str>,
     ) -> ForumResult<ForumCategoryAudiencePage> {
         self.list_authenticated_visible_with_audience_context(
-            tenant_id,
+            storage,
             security,
             context,
             page,
@@ -203,7 +203,7 @@ impl ForumCategoryAudienceReadService {
 
     pub async fn list_authenticated_storefront_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         page: u64,
@@ -211,7 +211,7 @@ impl ForumCategoryAudienceReadService {
         fallback_locale: Option<&str>,
     ) -> ForumResult<ForumCategoryAudiencePage> {
         self.list_authenticated_visible_with_audience_context(
-            tenant_id,
+            storage,
             security,
             context,
             page,
@@ -223,7 +223,7 @@ impl ForumCategoryAudienceReadService {
 
     async fn list_authenticated_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         page: u64,
@@ -234,7 +234,7 @@ impl ForumCategoryAudienceReadService {
         let locale = context_locale(&context, "category list")?;
         let viewer = ForumCategoryAudienceViewer::authenticated(security.clone(), context)?;
         self.list_visible(
-            tenant_id,
+            storage,
             security,
             viewer,
             &locale,
@@ -247,14 +247,14 @@ impl ForumCategoryAudienceReadService {
 
     pub async fn list_public_storefront_visible_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         locale: &str,
         page: u64,
         per_page: u64,
         fallback_locale: Option<&str>,
     ) -> ForumResult<ForumCategoryAudiencePage> {
         self.list_visible(
-            tenant_id,
+            storage,
             SecurityContext::public_read(),
             ForumCategoryAudienceViewer::public(),
             locale,
@@ -267,7 +267,7 @@ impl ForumCategoryAudienceReadService {
 
     async fn list_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         viewer: ForumCategoryAudienceViewer,
         locale: &str,
@@ -277,8 +277,7 @@ impl ForumCategoryAudienceReadService {
     ) -> ForumResult<ForumCategoryAudiencePage> {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         validate_page(page, per_page)?;
-        if !viewer.is_authenticated()
-            && !self.visibility.anonymous_reading_allowed(tenant_id).await?
+        if !viewer.is_authenticated() && !self.visibility.anonymous_reading_allowed(storage).await?
         {
             return Ok(ForumCategoryAudiencePage {
                 items: Vec::new(),
@@ -306,7 +305,7 @@ impl ForumCategoryAudienceReadService {
             let (candidates, candidate_total) = self
                 .category_service
                 .list_paginated_with_locale_fallback(
-                    super::storage_scope(tenant_id)?,
+                    storage,
                     security.clone(),
                     locale,
                     candidate_page,
@@ -322,7 +321,7 @@ impl ForumCategoryAudienceReadService {
             for category in candidates {
                 if self
                     .visibility
-                    .is_category_visible(tenant_id, category.id, &viewer)
+                    .is_category_visible(storage, category.id, &viewer)
                     .await?
                 {
                     if visible_total >= requested_start && visible_total < requested_end {
@@ -347,7 +346,7 @@ impl ForumCategoryAudienceReadService {
 
     pub async fn tree_authenticated_owner_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         mut query: CategoryTreeQuery,
@@ -357,10 +356,7 @@ impl ForumCategoryAudienceReadService {
         let viewer = ForumCategoryAudienceViewer::authenticated(security.clone(), context)?;
         query.locale = Some(locale);
 
-        let mut tree = self
-            .category_service
-            .tree(super::storage_scope(tenant_id)?, security, query)
-            .await?;
+        let mut tree = self.category_service.tree(storage, security, query).await?;
         let mut category_ids = Vec::with_capacity(tree.total_nodes as usize);
         collect_category_ids(&tree.roots, &mut category_ids);
         if category_ids.len() > MAX_FORUM_CATEGORY_TREE_NODES as usize {
@@ -373,7 +369,7 @@ impl ForumCategoryAudienceReadService {
         for category_id in category_ids {
             if self
                 .visibility
-                .is_category_visible(tenant_id, category_id, &viewer)
+                .is_category_visible(storage, category_id, &viewer)
                 .await?
             {
                 visible_ids.insert(category_id);
@@ -456,7 +452,7 @@ impl ForumCategoryAudienceReadService {
     /// category selection to the currently rendered category page.
     pub async fn get_authenticated_storefront_list_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         category_id: Uuid,
@@ -466,7 +462,7 @@ impl ForumCategoryAudienceReadService {
         let locale = context_locale(&context, "storefront selected category")?;
         let viewer = ForumCategoryAudienceViewer::authenticated(security.clone(), context)?;
         self.get_visible(
-            tenant_id,
+            storage,
             security,
             viewer,
             category_id,
@@ -483,14 +479,14 @@ impl ForumCategoryAudienceReadService {
     /// category audience layer has been evaluated.
     pub async fn tree_public_storefront_visible_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<CategoryTreeResponse> {
         let security = SecurityContext::public_read();
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         // Do not even load Taxonomy rows when the tenant disallows public discovery.
-        if !self.visibility.anonymous_reading_allowed(tenant_id).await? {
+        if !self.visibility.anonymous_reading_allowed(storage).await? {
             return Ok(CategoryTreeResponse {
                 roots: Vec::new(),
                 total_nodes: 0,
@@ -501,7 +497,7 @@ impl ForumCategoryAudienceReadService {
         let mut tree = self
             .category_service
             .tree(
-                super::storage_scope(tenant_id)?,
+                storage,
                 security,
                 CategoryTreeQuery {
                     locale: Some(locale.to_string()),
@@ -522,7 +518,7 @@ impl ForumCategoryAudienceReadService {
         for category_id in category_ids {
             if self
                 .visibility
-                .is_category_visible(tenant_id, category_id, &viewer)
+                .is_category_visible(storage, category_id, &viewer)
                 .await?
             {
                 visible_ids.insert(category_id);

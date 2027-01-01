@@ -106,7 +106,7 @@ impl ForumCategoryTopicCreateAudiencePolicyService {
             self.taxonomy_port.as_ref(),
             &txn,
             (&txn).into(),
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             category_id,
         )
         .await?;
@@ -268,7 +268,7 @@ where
         port,
         db,
         db.as_forum_taxonomy_connection(),
-        tenant_id,
+        crate::services::storage_scope(tenant_id)?,
         category_id,
     )
     .await?;
@@ -300,7 +300,7 @@ where
 {
     crate::services::audience_storage::load_audience_layers_raw(
         db,
-        tenant_id,
+        crate::services::storage_scope(tenant_id)?,
         subject_ids,
         "forum_category_topic_create_audience",
         "category_id",

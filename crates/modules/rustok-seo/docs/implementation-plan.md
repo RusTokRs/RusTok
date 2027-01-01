@@ -268,4 +268,22 @@ read scopes aligned, and reject stale/foreign files rather than serving
 another Channel's XML. Preserve the operator generation grant, job
 receipts and existing privacy refresh fences. Owner-specific Blog, Forum,
 Product and Taxonomy target fallback selection, sitemap, Translation and
-independent host language remain open. The grouped locked/offline local library packet passed 510 tests: 173 API, 159 Pages, 168 SEO and 10 shared target contract cases; zero failures/ignored. Focused SEO, Pages, Channel and host context source guards plus locked FBA table passed.
+independent host language remain open. The grouped locked/offline local library packet passed 510 tests: 173 API, 159 Pages, 168 SEO and 10 shared target contract cases; zero failures/ignored. Focused SEO, Pages, Channel and host context source guards plus locked FBA table passed. The selected embedded SEO/Pages/Forum/Blog server library compiled locked/offline; live database/deployment acceptance remains open.
+
+## Blog, Product and Taxonomy provider language selection (2027-01-01)
+
+The shared SEO runtime now owns a single request-local route admission
+selector with independent, selected and unavailable outcomes. The portable
+language contract provides exact translation selection so Pages, Blog,
+Product and Taxonomy do not invent their own scoped fallback grammar.
+Missing or substituted policy never falls through to independent reads.
+Blog retains exact selected Channel identity and publication-version fences;
+Product retains single/batched projection and same handle/visibility
+resolution; Taxonomy retains exact scope and ambiguous alias refusal.
+Forum's public discovery, internal metadata mapper and canonical route
+descriptor must be cut together next; merely filtering the final response
+would leave its owner fallback and locale-bearing routes inconsistent.
+Sitemap jobs and stored files remain a separate selected-Channel/revision
+boundary; no publication grants are inferred from independent bulk scans.
+
+976 distinct scoped Rust tests passed after the focused stale Blog fixture rerun; four ignored. Selected real server profile with `mod-seo,mod-blog,mod-product,mod-pages` compiled locked/offline. Locked FBA table and focused source guards passed. No PostgreSQL/live deployment acceptance is claimed.

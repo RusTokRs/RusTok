@@ -73,6 +73,7 @@ async fn create_category(
 #[tokio::test]
 async fn topic_and_reply_votes_round_trip_through_read_paths() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(test_settings_providers(db.clone()));
@@ -89,7 +90,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
     let category = create_category(&category_service, tenant_id, admin, false).await;
     let topic = topic_service
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -106,7 +107,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
         .expect("topic should be created");
     let reply = reply_service
         .create(
-            tenant_id,
+            storage,
             author,
             topic.id,
             CreateReplyInput {
@@ -140,14 +141,14 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
         .expect("reply downvote should succeed");
 
     let topic_after_vote = topic_service
-        .get(tenant_id, voter.clone(), topic.id, "en")
+        .get(storage, voter.clone(), topic.id, "en")
         .await
         .expect("topic should load for voter");
     assert_eq!(topic_after_vote.vote_score, 1);
     assert_eq!(topic_after_vote.current_user_vote, Some(1));
 
     let reply_after_vote = reply_service
-        .get(tenant_id, voter.clone(), reply.id, "en")
+        .get(storage, voter.clone(), reply.id, "en")
         .await
         .expect("reply should load for voter");
     assert_eq!(reply_after_vote.vote_score, -1);
@@ -155,7 +156,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
 
     let page = topic_service
         .list(
-            tenant_id,
+            storage,
             voter.clone(),
             ListTopicsFilter {
                 search: None,
@@ -178,7 +179,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
 
     let replies_page = reply_service
         .list_response_for_topic_with_locale_fallback(
-            tenant_id,
+            storage,
             voter.clone(),
             topic.id,
             ListRepliesFilter {
@@ -206,14 +207,14 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
         .await
         .expect("topic vote should be replaceable");
     let topic_after_flip = topic_service
-        .get(tenant_id, voter.clone(), topic.id, "en")
+        .get(storage, voter.clone(), topic.id, "en")
         .await
         .expect("topic should load after vote flip");
     assert_eq!(topic_after_flip.vote_score, -1);
     assert_eq!(topic_after_flip.current_user_vote, Some(-1));
 
     let topic_for_other_user = topic_service
-        .get(tenant_id, other_viewer, topic.id, "en")
+        .get(storage, other_viewer, topic.id, "en")
         .await
         .expect("topic should load for another viewer");
     assert_eq!(topic_for_other_user.vote_score, -1);
@@ -261,14 +262,14 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
         .expect("foreign-tenant reply clear must not reach this tenant's vote");
 
     let topic_after_clear = topic_service
-        .get(tenant_id, voter.clone(), topic.id, "en")
+        .get(storage, voter.clone(), topic.id, "en")
         .await
         .expect("topic should load after clear");
     assert_eq!(topic_after_clear.vote_score, 0);
     assert_eq!(topic_after_clear.current_user_vote, None);
 
     let reply_after_clear = reply_service
-        .get(tenant_id, voter.clone(), reply.id, "en")
+        .get(storage, voter.clone(), reply.id, "en")
         .await
         .expect("reply should load after clear");
     assert_eq!(reply_after_clear.vote_score, 0);
@@ -367,6 +368,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
 #[tokio::test]
 async fn internal_votes_switch_by_forum_setting_independently_of_reactions_module() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(test_settings_providers(db.clone()));
@@ -382,7 +384,7 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
     let category = create_category(&category_service, tenant_id, admin, false).await;
     let topic = topic_service
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -399,7 +401,7 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
         .expect("topic should be created");
     let reply = reply_service
         .create(
-            tenant_id,
+            storage,
             author,
             topic.id,
             CreateReplyInput {
@@ -595,6 +597,7 @@ async fn vote_summary_preserves_missing_settings_capability_error() {
 #[tokio::test]
 async fn vote_validation_rejects_invalid_values_and_pending_replies() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(test_settings_providers(db.clone()));
@@ -610,7 +613,7 @@ async fn vote_validation_rejects_invalid_values_and_pending_replies() {
     let category = create_category(&category_service, tenant_id, admin, true).await;
     let topic = topic_service
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -627,7 +630,7 @@ async fn vote_validation_rejects_invalid_values_and_pending_replies() {
         .expect("topic should be created");
     let reply = reply_service
         .create(
-            tenant_id,
+            storage,
             author,
             topic.id,
             CreateReplyInput {
@@ -747,7 +750,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(test_settings_providers(db.clone()))
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -765,7 +768,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     let reply = ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(test_settings_providers(db.clone()))
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             topic.id,
             CreateReplyInput {
@@ -1026,12 +1029,13 @@ async fn create_topic_with_approved_reply(
     admin: SecurityContext,
     author: SecurityContext,
 ) -> (Uuid, Uuid) {
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let category =
         create_category(&CategoryService::new(db.clone()), tenant_id, admin, false).await;
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(test_settings_providers(db.clone()))
         .create(
-            tenant_id,
+            storage,
             author.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -1049,7 +1053,7 @@ async fn create_topic_with_approved_reply(
     let reply = ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(test_settings_providers(db.clone()))
         .create(
-            tenant_id,
+            storage,
             author,
             topic.id,
             CreateReplyInput {

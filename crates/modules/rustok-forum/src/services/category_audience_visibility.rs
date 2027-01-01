@@ -1,5 +1,5 @@
 use crate::ports::taxonomy::{AsForumTaxonomyConnection, ForumTaxonomyPort, NoopForumTaxonomyPort};
-use rustok_api::{PortActorKind, PortContext};
+use rustok_api::{PortActorKind, PortContext, StorageScope};
 use rustok_core::{SecurityActorKind, SecurityContext};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use std::sync::Arc;
@@ -129,37 +129,39 @@ impl ForumCategoryAudienceVisibilityService {
         Self::new(db, None)
     }
 
-    pub async fn anonymous_reading_allowed(&self, tenant_id: Uuid) -> ForumResult<bool> {
-        self.settings.anonymous_reading_allowed(tenant_id).await
+    pub async fn anonymous_reading_allowed(&self, storage: StorageScope) -> ForumResult<bool> {
+        self.settings
+            .anonymous_reading_allowed(storage.for_adapter())
+            .await
     }
 
     /// Missing, foreign, base-floor-denied and richer-audience-denied categories
     /// all resolve to `false` without exposing which policy rejected the target.
     pub async fn is_category_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         viewer: &ForumCategoryAudienceViewer,
     ) -> ForumResult<bool> {
-        self.validate_viewer_context(tenant_id, viewer)?;
-        if !viewer.is_authenticated() && !self.settings.anonymous_reading_allowed(tenant_id).await?
+        self.validate_viewer_context(storage, viewer)?;
+        if !viewer.is_authenticated()
+            && !self
+                .settings
+                .anonymous_reading_allowed(storage.for_adapter())
+                .await?
         {
             return Ok(false);
         }
 
         if !ForumCategoryVisibilityPolicyService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .is_category_visible_to_viewer(
-                super::storage_scope(tenant_id)?,
-                category_id,
-                viewer.is_authenticated(),
-            )
+            .is_category_visible_to_viewer(storage, category_id, viewer.is_authenticated())
             .await?
         {
             return Ok(false);
         }
 
-        self.policy_allows(&self.db, tenant_id, category_id, viewer)
+        self.policy_allows(&self.db, storage, category_id, viewer)
             .await
     }
 
@@ -170,24 +172,23 @@ impl ForumCategoryAudienceVisibilityService {
     pub(crate) async fn is_authenticated_category_visible_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         viewer: &ForumCategoryAudienceViewer,
     ) -> ForumResult<bool> {
-        self.validate_viewer_context(tenant_id, viewer)?;
+        self.validate_viewer_context(storage, viewer)?;
         if !viewer.is_authenticated() {
             return Err(ForumError::Validation(
                 "Forum category write visibility requires an authenticated viewer".to_string(),
             ));
         }
-        self.policy_allows(txn, tenant_id, category_id, viewer)
-            .await
+        self.policy_allows(txn, storage, category_id, viewer).await
     }
 
     async fn policy_allows<C: ConnectionTrait + AsForumTaxonomyConnection>(
         &self,
         connection: &C,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         viewer: &ForumCategoryAudienceViewer,
     ) -> ForumResult<bool> {
@@ -195,7 +196,7 @@ impl ForumCategoryAudienceVisibilityService {
             self.taxonomy_port.as_ref(),
             connection,
             connection.as_forum_taxonomy_connection(),
-            tenant_id,
+            storage,
             category_id,
         )
         .await
@@ -207,7 +208,7 @@ impl ForumCategoryAudienceVisibilityService {
 
         for layer in &policy.effective_layers {
             if !self
-                .constraints_allow(tenant_id, &layer.constraints, viewer)
+                .constraints_allow(storage.for_adapter(), &layer.constraints, viewer)
                 .await?
             {
                 return Ok(false);
@@ -218,7 +219,7 @@ impl ForumCategoryAudienceVisibilityService {
 
     fn validate_viewer_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         viewer: &ForumCategoryAudienceViewer,
     ) -> ForumResult<()> {
         let Some(context) = viewer.port_context.as_ref() else {
@@ -229,7 +230,7 @@ impl ForumCategoryAudienceVisibilityService {
                 "Forum category audience facts context tenant is invalid".to_string(),
             )
         })?;
-        if context_tenant_id != tenant_id {
+        if context_tenant_id != storage.for_adapter() {
             return Err(ForumError::Validation(
                 "Forum category audience facts context tenant does not match the request"
                     .to_string(),

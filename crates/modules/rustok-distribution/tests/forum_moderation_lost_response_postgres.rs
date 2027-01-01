@@ -427,7 +427,7 @@ async fn seed_approved_reply(db: &DatabaseConnection) -> TestResult<ForumSeed> {
     let topic = at_stage(
         "Forum topic creation",
         topic_service.create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             CreateTopicInput {
                 locale: "en".into(),
@@ -446,7 +446,7 @@ async fn seed_approved_reply(db: &DatabaseConnection) -> TestResult<ForumSeed> {
     let reply = at_stage(
         "Forum reply creation",
         reply_service.create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             SecurityContext::new(UserRole::Customer, Some(author_id)),
             topic.id,
             CreateReplyInput {

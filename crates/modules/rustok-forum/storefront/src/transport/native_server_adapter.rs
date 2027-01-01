@@ -186,6 +186,8 @@ async fn storefront_forum_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
+        let storage = rustok_api::StorageScope::admitted(&tenant, auth.as_ref(), None)
+            .map_err(ServerFnError::new)?;
         if audience
             .as_ref()
             .is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant))
@@ -296,7 +298,7 @@ async fn storefront_forum_native(
             .map_err(server_error)?;
             category_audience_service
                 .tree_authenticated_owner_visible_with_audience_context(
-                    tenant.id,
+                    storage,
                     security,
                     audience_context,
                     CategoryTreeQuery {
@@ -309,7 +311,7 @@ async fn storefront_forum_native(
         } else {
             category_audience_service
                 .tree_public_storefront_visible_with_locale_fallback(
-                    tenant.id,
+                    storage,
                     effective_locale.as_str(),
                     Some(tenant.default_locale.as_str()),
                 )
@@ -338,7 +340,7 @@ async fn storefront_forum_native(
             Some(topic_id) => {
                 load_audience_visible_topic(
                     &topic_audience_service,
-                    tenant.id,
+                    storage,
                     auth.as_ref(),
                     &request,
                     topic_id,
@@ -358,7 +360,7 @@ async fn storefront_forum_native(
             Some(category_id) => {
                 load_audience_visible_category(
                     &category_audience_service,
-                    tenant.id,
+                    storage,
                     auth.as_ref(),
                     &request,
                     category_id,
@@ -430,7 +432,7 @@ async fn storefront_forum_native(
                 }
                 let page = topic_audience_list_service
                     .list_public_storefront_visible_with_locale_fallback(
-                        tenant.id,
+                        storage,
                         topic_filter,
                         Some(tenant.default_locale.as_str()),
                         channel_slug,
@@ -469,7 +471,7 @@ async fn storefront_forum_native(
         {
             selected_topic = load_audience_visible_topic(
                 &topic_audience_service,
-                tenant.id,
+                storage,
                 auth.as_ref(),
                 &request,
                 topic_id,
@@ -499,7 +501,7 @@ async fn storefront_forum_native(
                 .map_err(server_error)?;
                 reply_audience_service
                     .list_authenticated_storefront_visible_with_audience_context(
-                        tenant.id,
+                        storage,
                         security,
                         audience_context,
                         topic_id,
@@ -516,7 +518,7 @@ async fn storefront_forum_native(
             } else {
                 reply_audience_service
                     .list_public_storefront_visible_with_locale_fallback(
-                        tenant.id,
+                        storage,
                         topic_id,
                         ListRepliesFilter {
                             locale: Some(effective_locale.clone()),
@@ -820,7 +822,7 @@ pub(super) fn parse_optional_uuid(
 #[cfg(feature = "ssr")]
 async fn load_audience_visible_category(
     service: &rustok_forum::ForumCategoryAudienceReadService,
-    tenant_id: uuid::Uuid,
+    storage: rustok_api::StorageScope,
     auth: Option<&rustok_api::AuthContext>,
     request: &rustok_api::RequestContext,
     category_id: uuid::Uuid,
@@ -835,7 +837,7 @@ async fn load_audience_visible_category(
         let context = rustok_forum::category_read_audience_port_context(
             rustok_forum::ForumCategoryReadTransport::NativeServer,
             rustok_forum::ForumCategoryReadOperation::SelectedCategory,
-            tenant_id,
+            storage.for_adapter(),
             auth,
             Some(request),
             locale,
@@ -843,7 +845,7 @@ async fn load_audience_visible_category(
         .map_err(server_error)?;
         match service
             .get_authenticated_storefront_list_visible_with_audience_context(
-                tenant_id,
+                storage,
                 security,
                 context,
                 category_id,
@@ -858,7 +860,7 @@ async fn load_audience_visible_category(
     } else {
         match service
             .get_public_storefront_visible_with_locale_fallback(
-                tenant_id,
+                storage,
                 category_id,
                 locale,
                 Some(fallback_locale),
@@ -875,7 +877,7 @@ async fn load_audience_visible_category(
 #[cfg(feature = "ssr")]
 async fn load_audience_visible_topic(
     service: &rustok_forum::ForumTopicAudienceReadService,
-    tenant_id: uuid::Uuid,
+    storage: rustok_api::StorageScope,
     auth: Option<&rustok_api::AuthContext>,
     request: &rustok_api::RequestContext,
     topic_id: uuid::Uuid,
@@ -890,7 +892,7 @@ async fn load_audience_visible_topic(
         let context = rustok_forum::topic_read_audience_port_context(
             rustok_forum::ForumTopicReadTransport::NativeServer,
             rustok_forum::ForumTopicReadOperation::SelectedTopic,
-            tenant_id,
+            storage.for_adapter(),
             auth,
             Some(request),
             locale,
@@ -898,7 +900,7 @@ async fn load_audience_visible_topic(
         .map_err(server_error)?;
         service
             .get_authenticated_storefront_visible_with_audience_context(
-                tenant_id,
+                storage,
                 security,
                 context,
                 topic_id,
@@ -909,7 +911,7 @@ async fn load_audience_visible_topic(
     } else {
         service
             .get_public_storefront_visible_with_locale_fallback(
-                tenant_id,
+                storage,
                 topic_id,
                 locale,
                 Some(fallback_locale),
@@ -1527,7 +1529,7 @@ async fn storefront_category_route_native(
             .map_err(server_error)?;
             service
                 .get_authenticated_storefront_list_visible_with_audience_context(
-                    storage.for_adapter(),
+                    storage,
                     security,
                     context,
                     resolution.canonical.category_id,
@@ -1537,7 +1539,7 @@ async fn storefront_category_route_native(
         } else {
             service
                 .get_public_storefront_visible_with_locale_fallback(
-                    storage.for_adapter(),
+                    storage,
                     resolution.canonical.category_id,
                     resolution.canonical.locale.as_str(),
                     Some(tenant.default_locale.as_str()),
@@ -1719,7 +1721,7 @@ async fn storefront_topic_route_native(
             .map_err(server_error)?;
             service
                 .get_authenticated_storefront_visible_with_audience_context(
-                    storage.for_adapter(),
+                    storage,
                     security,
                     context,
                     canonical.topic_id,
@@ -1730,7 +1732,7 @@ async fn storefront_topic_route_native(
         } else {
             service
                 .get_public_storefront_visible_with_locale_fallback(
-                    storage.for_adapter(),
+                    storage,
                     canonical.topic_id,
                     canonical.locale.as_str(),
                     Some(tenant.default_locale.as_str()),
@@ -1895,6 +1897,8 @@ async fn storefront_topic_current_revision_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
+        let storage = rustok_api::StorageScope::admitted(&tenant, auth.as_ref(), None)
+            .map_err(ServerFnError::new)?;
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
@@ -1928,7 +1932,7 @@ async fn storefront_topic_current_revision_native(
         ));
         let topic = load_audience_visible_topic(
             &topic_audience_service,
-            tenant.id,
+            storage,
             auth.as_ref(),
             &request,
             topic_id,
@@ -1981,6 +1985,8 @@ async fn storefront_reply_current_revision_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
+        let storage = rustok_api::StorageScope::admitted(&tenant, auth.as_ref(), None)
+            .map_err(ServerFnError::new)?;
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
@@ -2026,7 +2032,7 @@ async fn storefront_reply_current_revision_native(
             .map_err(server_error)?;
             reply_audience_service
                 .get_authenticated_storefront_visible_with_audience_context(
-                    tenant.id,
+                    storage,
                     security,
                     context,
                     reply_id,
@@ -2038,7 +2044,7 @@ async fn storefront_reply_current_revision_native(
         } else {
             reply_audience_service
                 .get_public_storefront_visible_with_locale_fallback(
-                    tenant.id,
+                    storage,
                     reply_id,
                     effective_locale.as_str(),
                     Some(tenant.default_locale.as_str()),
@@ -2089,6 +2095,8 @@ async fn storefront_reply_quote_revision_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
+        let storage = rustok_api::StorageScope::admitted(&tenant, auth.as_ref(), None)
+            .map_err(ServerFnError::new)?;
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
@@ -2142,7 +2150,7 @@ async fn storefront_reply_quote_revision_native(
             .map_err(server_error)?;
             reply_audience_service
                 .get_authenticated_storefront_visible_with_audience_context(
-                    tenant.id,
+                    storage,
                     security,
                     context,
                     reply_id,
@@ -2154,7 +2162,7 @@ async fn storefront_reply_quote_revision_native(
         } else {
             reply_audience_service
                 .get_public_storefront_visible_with_locale_fallback(
-                    tenant.id,
+                    storage,
                     reply_id,
                     effective_locale.as_str(),
                     Some(tenant.default_locale.as_str()),

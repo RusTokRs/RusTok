@@ -154,7 +154,7 @@ async fn exercise_delete_admission(db: DatabaseConnection, events: Transactional
             let topic = make_topic(&topics, tenant, &author, category, "delete-policy").await;
             let reply = replies
                 .create(
-                    tenant,
+                    rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
                     author.clone(),
                     topic,
                     reply_input("accepted body", None),
@@ -194,12 +194,20 @@ async fn exercise_delete_admission(db: DatabaseConnection, events: Transactional
             let result = if is_reply {
                 ReplyService::new(db.clone(), events.clone())
                     .with_settings_providers(providers)
-                    .delete(tenant, reply.id, security)
+                    .delete(
+                        rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                        reply.id,
+                        security,
+                    )
                     .await
             } else {
                 TopicService::new(db.clone(), events.clone())
                     .with_settings_providers(providers)
-                    .delete(tenant, topic, security)
+                    .delete(
+                        rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+                        topic,
+                        security,
+                    )
                     .await
             };
             assert_eq!(

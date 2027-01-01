@@ -87,12 +87,17 @@ read state, unread summaries, reading facts, tag assignments, accepted solutions
 journal access, notification delivery, search projection revisions and Forum
 topic move, merge, split, fork, reply-range move and slug rename commands.
 Topic route reads use the same binding for aliases, merge edges and deletion
-disclosure generations. Category route reads bind Taxonomy lookup and Forum
-lifecycle admission to the same storage scope. Category create and update
+disclosure generations. Topic and reply delete/restore use the binding in REST,
+GraphQL and owner transactions, including recovery and route disclosure snapshots.
+Moderation uses the same scoped reply-removal operation. Category route reads
+bind Taxonomy lookup and Forum lifecycle admission to the same storage scope.
+Category create and update
 use the binding for Forum writes, Taxonomy aliases and the saved response.
 Category membership, placement, lifecycle and topic policy use the binding
 across reads and writes. The public Forum GraphQL schema derives the binding
-from host admission. Topic, Reply and richer audience owners still carry
+from host admission. Topic and Reply detail reads, lists, creates and updates
+use that binding in native transports and owner persistence. Richer audience
+policy management, portable envelopes and projection adapters still carry
 explicit scope internally.
 The inventory below records the earlier snapshot after Newsletter.
 

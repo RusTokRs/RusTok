@@ -75,7 +75,7 @@ impl ForumCategoryTreeQuery {
         let tree = runtime
             .category_audience_read_service(db.clone())
             .tree_authenticated_owner_visible_with_audience_context(
-                tenant_id,
+                storage,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
                     &auth.permissions,

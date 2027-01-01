@@ -75,7 +75,7 @@ async fn seo_category_is_publicly_visible(
         .with_taxonomy_port(seo_taxonomy_port(runtime))
         .with_settings_providers(settings)
         .is_category_visible(
-            tenant_id,
+            crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?,
             category_id,
             &ForumCategoryAudienceViewer::public(),
         )
@@ -331,6 +331,8 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetLoadRequest<'_>,
     ) -> AnyResult<Option<SeoLoadedTargetRecord>> {
+        let storage =
+            crate::services::storage_scope(request.tenant_id).map_err(SeoTargetError::provider)?;
         let topic = match request.scope {
             // Public SEO metadata follows the storefront audience contract: base visibility
             // plus every inherited category layer and the topic-local layer.
@@ -340,7 +342,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
                     .with_taxonomy_port(seo_taxonomy_port(runtime))
                     .with_settings_providers(seo_settings_providers(runtime))
                     .get_public_storefront_visible_with_locale_fallback(
-                        request.tenant_id,
+                        storage,
                         request.target_id,
                         request.locale,
                         Some(request.default_locale),
@@ -356,7 +358,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
                 optional_topic(
                     service
                         .get_with_locale_fallback(
-                            request.tenant_id,
+                            storage,
                             SecurityContext::system(),
                             request.target_id,
                             request.locale,
@@ -416,6 +418,8 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetBulkPageRequest<'_>,
     ) -> AnyResult<SeoBulkSummaryPage> {
+        let storage =
+            crate::services::storage_scope(request.tenant_id).map_err(SeoTargetError::provider)?;
         let service = TopicService::new(runtime.db.clone(), runtime.event_bus.clone())
             .with_flex_runtime(crate::seo_targets::seo_flex_runtime(runtime))
             .with_taxonomy_port(seo_taxonomy_port(runtime));
@@ -423,7 +427,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         // categories, as the storefront does. The system context would list held topics.
         let page = service
             .list_with_locale_fallback(
-                request.tenant_id,
+                storage,
                 SecurityContext::public_read(),
                 ListTopicsFilter {
                     search: None,
@@ -445,7 +449,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         for item in page.items {
             if let Some(summary) = load_topic_summary(
                 &service,
-                request.tenant_id,
+                storage,
                 request.locale,
                 request.default_locale,
                 item,
@@ -466,6 +470,8 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
+        let storage =
+            crate::services::storage_scope(request.tenant_id).map_err(SeoTargetError::provider)?;
         let service = TopicService::new(runtime.db.clone(), runtime.event_bus.clone())
             .with_flex_runtime(crate::seo_targets::seo_flex_runtime(runtime))
             .with_taxonomy_port(seo_taxonomy_port(runtime));
@@ -482,7 +488,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         loop {
             let page = audience_list
                 .list_public_storefront_visible_with_locale_fallback(
-                    request.tenant_id,
+                    storage,
                     ListTopicsFilter {
                         search: None,
                         order: Default::default(),
@@ -501,13 +507,9 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
                 .map_err(SeoTargetError::provider)?;
 
             for item in page.items {
-                if let Some(candidate) = load_topic_sitemap_candidate(
-                    &service,
-                    request.tenant_id,
-                    request.default_locale,
-                    item,
-                )
-                .await?
+                if let Some(candidate) =
+                    load_topic_sitemap_candidate(&service, storage, request.default_locale, item)
+                        .await?
                 {
                     candidates.push(candidate);
                 }
@@ -603,7 +605,7 @@ async fn load_category_sitemap_candidate(
 
 async fn load_topic_summary(
     service: &TopicService,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     locale: &str,
     default_locale: &str,
     item: TopicListItem,
@@ -611,7 +613,7 @@ async fn load_topic_summary(
     let topic = optional_topic(
         service
             .get_with_locale_fallback(
-                tenant_id,
+                storage,
                 SecurityContext::system(),
                 item.id,
                 locale,
@@ -634,14 +636,14 @@ async fn load_topic_summary(
 
 async fn load_topic_sitemap_candidate(
     service: &TopicService,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     default_locale: &str,
     item: TopicListItem,
 ) -> AnyResult<Option<SeoSitemapCandidateRecord>> {
     let topic = optional_topic(
         service
             .get_with_locale_fallback(
-                tenant_id,
+                storage,
                 SecurityContext::system(),
                 item.id,
                 default_locale,

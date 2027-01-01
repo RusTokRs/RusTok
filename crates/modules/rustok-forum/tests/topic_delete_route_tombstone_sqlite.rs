@@ -103,7 +103,7 @@ async fn delete_records_gone_route_before_soft_delete() -> TestResult<()> {
     let topic_id = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -127,14 +127,14 @@ async fn delete_records_gone_route_before_soft_delete() -> TestResult<()> {
 
     TopicService::new(db.clone(), event_bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
-        .delete(tenant_id, topic_id, admin)
+        .delete(storage, topic_id, admin)
         .await?;
 
     let txn = db.begin().await?;
     assert!(matches!(
         TopicService::read_flex_attached_values_on(
             &txn, flex::in_process_attached_values_transaction_port(flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")]).expect("static fixture donor declarations")).as_ref(),
-            tenant_id, topic_id, "en", "en",
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), topic_id, "en", "en",
         ).await,
         Err(rustok_core::field_schema::FlexError::NotFound(id)) if id == topic_id
     ));
@@ -144,14 +144,14 @@ async fn delete_records_gone_route_before_soft_delete() -> TestResult<()> {
     let txn = db.begin().await?;
     assert!(matches!(
         TopicService::update_flex_attached_values_in_tx(
-            &txn, flex::in_process_attached_values_transaction_port(flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")]).expect("static fixture donor declarations")).as_ref(), tenant_id, topic_id, "en", Some(serde_json::json!({})),
+            &txn, flex::in_process_attached_values_transaction_port(flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")]).expect("static fixture donor declarations")).as_ref(), rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), topic_id, "en", Some(serde_json::json!({})),
         ).await,
         Err(rustok_core::field_schema::FlexError::NotFound(id)) if id == topic_id
     ));
     txn.rollback().await?;
     let txn = db.begin().await?;
     assert!(matches!(
-        TopicService::delete_flex_attached_values_in_tx(&txn, flex::in_process_attached_values_transaction_port(flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")]).expect("static fixture donor declarations")).as_ref(), tenant_id, topic_id).await,
+        TopicService::delete_flex_attached_values_in_tx(&txn, flex::in_process_attached_values_transaction_port(flex_ports::FlexDonorRegistry::owner_values([("forum", "topic")]).expect("static fixture donor declarations")).as_ref(), rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"), topic_id).await,
         Err(rustok_core::field_schema::FlexError::NotFound(id)) if id == topic_id
     ));
     txn.rollback().await?;
@@ -200,7 +200,7 @@ async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() 
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -216,7 +216,7 @@ async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() 
         .await?
         .id;
     let visibility = ForumTopicRouteTombstoneVisibilityService::new(db.clone());
-    topics.delete(tenant_id, topic, admin.clone()).await?;
+    topics.delete(storage, topic, admin.clone()).await?;
     assert!(
         visibility
             .can_disclose_public_gone(storage, topic, None)
@@ -228,7 +228,7 @@ async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() 
             .can_disclose_public_gone(other_storage, topic, None)
             .await?
     );
-    topics.restore(tenant_id, topic, admin.clone()).await?;
+    topics.restore(storage, topic, admin.clone()).await?;
     assert!(
         !visibility
             .can_disclose_public_gone(storage, topic, None)
@@ -248,14 +248,14 @@ async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() 
             },
         )
         .await?;
-    topics.delete(tenant_id, topic, admin.clone()).await?;
+    topics.delete(storage, topic, admin.clone()).await?;
     assert!(
         !visibility
             .can_disclose_public_gone(storage, topic, None)
             .await?
     );
 
-    topics.restore(tenant_id, topic, admin.clone()).await?;
+    topics.restore(storage, topic, admin.clone()).await?;
     ForumTopicAudiencePolicyService::new(db.clone())
         .set(
             tenant_id,
@@ -266,7 +266,7 @@ async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() 
             },
         )
         .await?;
-    topics.delete(tenant_id, topic, admin).await?;
+    topics.delete(storage, topic, admin).await?;
     assert!(
         visibility
             .can_disclose_public_gone(storage, topic, None)

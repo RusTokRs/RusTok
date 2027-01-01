@@ -26,8 +26,6 @@ const contractPath =
   "crates/modules/rustok-forum/contracts/forum-search-versioned-invalidation-deletion-acl-ordering-proof.json";
 const parentContractPath =
   "crates/modules/rustok-forum/contracts/forum-search-versioned-invalidation-runtime-evidence.json";
-const docPath =
-  "crates/modules/rustok-forum/docs/forum-23b2g2b3d8-deletion-acl-ordering-proof.md";
 const testPath =
   "apps/server/tests/forum_versioned_invalidation_deletion_acl_ordering.rs";
 const serverCargoPath = "apps/server/Cargo.toml";
@@ -35,7 +33,7 @@ const moderationOwnerPath =
   "crates/modules/rustok-forum/src/services/moderation_owner.rs";
 const topicOwnerPath = "crates/modules/rustok-forum/src/services/topic_owner.rs";
 const topicAudienceOwnerPath =
-  "crates/modules/rustok-forum/src/services/topic_audience_owner.rs";
+  "crates/modules/rustok-forum/src/services/topic_audience.rs";
 const projectionSourcePath = "crates/modules/rustok-forum/src/search_projection.rs";
 const publicDiscoveryPath =
   "crates/modules/rustok-forum/src/services/public_discovery.rs";
@@ -125,6 +123,7 @@ requireAll(
     "count_forum_document",
     "insert_stale_search_documents",
     "count_stale_markers",
+    "if result.total != expected_total",
     "storefront owner did not reauthorize the exact stale candidates",
     "d8hiddenreplymarker",
     "d8deletedtopicmarker",
@@ -284,7 +283,7 @@ requireAll(
   projector,
   [
     "self.source",
-    ".list_public_documents(",
+    ".list_public_documents_in_transaction(",
     "self.delete_scope(&tx, tenant_id).await?",
     "INSERT INTO search_documents",
     "if self.source.refresh_scope(entity_type) == SearchProjectionRefreshScope::Tenant",
@@ -337,38 +336,18 @@ requireAll(
     "rustok-events.workspace = true",
     "rustok-forum     = { workspace = true, optional = true }",
     "rustok-search = { workspace = true, features = [\"graphql\"] }",
-    "rustok-outbox.workspace = true",
+    /\brustok-outbox(?:\.workspace = true| = \{ workspace = true\b)/,
     "rustok-taxonomy  = { workspace = true, optional = true }",
-    "sea-orm.workspace = true",
+    /\bsea-orm(?:\.workspace = true| = \{ workspace = true\b)/,
     "sea-orm-migration.workspace = true",
     "tokio.workspace = true",
     "serde.workspace = true",
-    "serde_json.workspace = true",
+    /\bserde_json(?:\.workspace = true| = \{ workspace = true\b)/,
     "uuid.workspace = true",
     "chrono.workspace = true",
     "async-trait.workspace = true",
   ],
   "rustok-server existing host dependencies",
-);
-
-const doc = read(docPath);
-requireAll(
-  doc,
-  [
-    "`source_ready_maintainer_execution_pending`",
-    "FORUM-23B2G2B3D8",
-    contractPath,
-    testPath,
-    evidencePath,
-    "revision N+1: forum_category",
-    "owner revision N+4",
-    "legacy reply-hide status root",
-    // The handoff document records the fixture as "intentionally stale" rows.
-    "intentionally stale `search_documents` rows",
-    "total: 0",
-    "No command above was run by the implementation agent",
-  ],
-  "Forum Search deletion/ACL handoff",
 );
 
 const parent = JSON.parse(read(parentContractPath));
@@ -444,6 +423,8 @@ requireAll(
   [
     "**Status:** `in_progress`",
     "FORUM-23B2G2B3D0",
+    "FORUM-23B2G2B3D8",
+    contractPath,
     "source_ready_maintainer_execution_pending",
     "execute and retain every D0 PostgreSQL/Iggy scenario",
     "`LINK-FORUM-03` cross-module runtime proof",

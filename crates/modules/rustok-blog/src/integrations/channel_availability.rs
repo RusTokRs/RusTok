@@ -100,6 +100,30 @@ impl BlogChannelAvailability {
         }
     }
 
+    pub(crate) async fn by_publication(
+        &self,
+        storage: rustok_api::StorageScope,
+        scope: &rustok_api::ChannelPublicationScope,
+    ) -> Result<bool, PortError> {
+        if !storage.matches(scope.tenant_id) {
+            return Ok(false);
+        }
+        match self
+            .read(
+                storage,
+                ChannelSelection::IdAndSlug {
+                    id: scope.channel_id,
+                    slug: scope.slug.clone(),
+                },
+                None,
+            )
+            .await
+        {
+            Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
+            result => result,
+        }
+    }
+
     async fn read(
         &self,
         storage: rustok_api::StorageScope,

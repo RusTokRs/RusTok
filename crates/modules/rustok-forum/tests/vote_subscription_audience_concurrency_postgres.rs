@@ -133,7 +133,7 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.db.clone())));
     let topic = TopicService::new(database.db.clone(), event_bus.clone())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -302,7 +302,7 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
         .await?;
     let topic = TopicService::new(db.clone(), bus.clone())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -318,7 +318,7 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
         .await?;
     let reply = ReplyService::new(db.clone(), bus.clone())
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             admin,
             topic.id,
             CreateReplyInput {
@@ -571,7 +571,7 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
         .await?;
     let topic = TopicService::new(db.clone(), bus)
         .create(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             admin,
             CreateTopicInput {
                 locale: "en".into(),

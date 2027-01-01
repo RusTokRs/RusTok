@@ -62,7 +62,7 @@ impl ForumContentMutation {
         let topic = runtime
             .topic_service(db.clone(), event_bus.clone())
             .create_with_audience_context(
-                tenant_id,
+                storage,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
                     &auth.permissions,
@@ -126,7 +126,7 @@ impl ForumContentMutation {
             .with_quote_audience_context(audience_context);
         let topic = service
             .update_command(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -167,13 +167,11 @@ impl ForumContentMutation {
         )?;
 
         let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
-
-        let tenant_id = storage.for_adapter();
         let service =
             super::forum_graphql_runtime(ctx).topic_service(db.clone(), event_bus.clone());
         service
             .delete(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -196,12 +194,10 @@ impl ForumContentMutation {
         )?;
 
         let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
-
-        let tenant_id = storage.for_adapter();
         super::forum_graphql_runtime(ctx)
             .topic_service(db.clone(), event_bus.clone())
             .restore(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -366,12 +362,10 @@ impl ForumContentMutation {
         )?;
 
         let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
-
-        let tenant_id = storage.for_adapter();
         super::forum_graphql_runtime(ctx)
             .reply_service(db.clone(), event_bus.clone())
             .delete(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -394,12 +388,10 @@ impl ForumContentMutation {
         )?;
 
         let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
-
-        let tenant_id = storage.for_adapter();
         super::forum_graphql_runtime(ctx)
             .reply_service(db.clone(), event_bus.clone())
             .restore(
-                tenant_id,
+                storage,
                 id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
@@ -528,7 +520,7 @@ impl ForumContentMutation {
         let mut category = super::forum_graphql_runtime(ctx)
             .category_audience_read_service(db.clone())
             .get_authenticated_owner_visible_with_audience_context(
-                storage.for_adapter(),
+                storage,
                 security.clone(),
                 context.clone(),
                 category_id,
@@ -576,7 +568,7 @@ impl ForumContentMutation {
         let mut category = super::forum_graphql_runtime(ctx)
             .category_audience_read_service(db.clone())
             .get_authenticated_owner_visible_with_audience_context(
-                storage.for_adapter(),
+                storage,
                 security.clone(),
                 context.clone(),
                 category_id,
@@ -611,7 +603,7 @@ impl ForumContentMutation {
             ctx,
             db,
             event_bus,
-            storage.for_adapter(),
+            storage,
             topic_id,
             resolved_locale.as_str(),
             default_locale,
@@ -704,7 +696,7 @@ impl ForumContentMutation {
         let reply = runtime
             .reply_service(db.clone(), event_bus.clone())
             .create_with_audience_context(
-                tenant_id,
+                storage,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
                     &auth.permissions,
@@ -1189,7 +1181,7 @@ async fn subscription_topic_response(
     ctx: &Context<'_>,
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     topic_id: Uuid,
     locale: &str,
     tenant_default_locale: &str,
@@ -1198,7 +1190,7 @@ async fn subscription_topic_response(
     let context = topic_read_audience_port_context(
         ForumTopicReadTransport::Graphql,
         ForumTopicReadOperation::SelectedTopic,
-        tenant_id,
+        storage.for_adapter(),
         auth,
         ctx.data_opt::<RequestContext>(),
         locale,
@@ -1206,7 +1198,7 @@ async fn subscription_topic_response(
     let topic = super::forum_graphql_runtime(ctx)
         .topic_audience_read_service(db.clone(), event_bus.clone())
         .get_authenticated_owner_visible_with_audience_context(
-            tenant_id,
+            storage,
             rustok_core::SecurityContext::from_permission_snapshot(
                 Some(auth.user_id),
                 &auth.permissions,
@@ -1218,7 +1210,7 @@ async fn subscription_topic_response(
         .await?;
     let author_profile = load_mutation_author_profile(
         ctx,
-        tenant_id,
+        storage.for_adapter(),
         topic.author_id,
         topic.effective_locale.as_str(),
     )

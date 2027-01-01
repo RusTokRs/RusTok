@@ -100,6 +100,7 @@ async fn topic_edit_reads_policy_after_claim_on_postgres() -> support::TestResul
 
 async fn exercise(db: DatabaseConnection, events: TransactionalEventBus, readers: (bool, bool)) {
     let tenant = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let providers = posting_cooldown::zero_cooldown_providers();
@@ -117,7 +118,7 @@ async fn exercise(db: DatabaseConnection, events: TransactionalEventBus, readers
     let reply = rustok_forum::ReplyService::new(db.clone(), events.clone())
         .with_settings_providers(providers)
         .create(
-            tenant,
+            storage,
             author.clone(),
             topic,
             reply_input("preserved reply", None),
@@ -154,7 +155,7 @@ async fn exercise(db: DatabaseConnection, events: TransactionalEventBus, readers
     let before = checkpoint(&db, tenant, topic, reply.id).await;
     let result = topics
         .update(
-            tenant,
+            storage,
             topic,
             author,
             UpdateTopicInput {

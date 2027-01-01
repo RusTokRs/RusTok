@@ -5,7 +5,7 @@ use crate::model::{ReplyDraft, ReplyListItem};
 #[cfg(feature = "ssr")]
 use super::native_server_support::{
     forum_settings_providers, parse_uuid, require_expected_session, require_forum_module_enabled,
-    require_permission, require_tenant_scope, runtime,
+    require_permission, runtime,
 };
 
 #[server(prefix = "/api/fn", endpoint = "forum/reply-create")]
@@ -27,7 +27,8 @@ pub(super) async fn create_reply_native(
             .await
             .map_err(ServerFnError::new)?;
 
-        require_tenant_scope(&auth, &tenant)?;
+        let storage = rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+            .map_err(ServerFnError::new)?;
         require_expected_session(&auth, expected_session_id.as_deref())?;
         let (host, event_bus) = runtime()?;
         require_forum_module_enabled(&host, tenant.id).await?;
@@ -67,7 +68,7 @@ pub(super) async fn create_reply_native(
             .with_settings_providers(settings)
             .with_mention_reader(host.shared_get::<rustok_forum::SharedForumMentionReader>())
             .create_with_audience_context(
-                tenant.id,
+                storage,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
                     &auth.permissions,

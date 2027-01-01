@@ -87,17 +87,11 @@ fn forum_security(auth: &AuthContext) -> rustok_core::SecurityContext {
 )]
 pub async fn list_topics(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
-    tenant: TenantContext,
     auth: AuthContext,
+    binding: rustok_api::bound_table::RequestStorage,
     request_context: RequestContext,
     Query(query): Query<ListTopicsQuery>,
 ) -> HttpResult<Json<TopicListItemPage>> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     if let Some(category_id) = query.category_id
         && category_id.is_nil()
     {
@@ -107,7 +101,6 @@ pub async fn list_topics(
         ));
     }
     tracing::debug!(
-        tenant_id = %tenant.id,
         user_id = %auth.user_id,
         category_id = ?query.category_id,
         locale = ?query.locale,
@@ -125,7 +118,7 @@ pub async fn list_topics(
         Some(value) => clamp_per_page(value),
         None => runtime
             .settings_providers
-            .default_topics_per_page(tenant.id)
+            .default_topics_per_page(binding.scope.for_adapter())
             .await
             .map_err(crate::controllers::map_forum_error)?,
     };
@@ -133,7 +126,7 @@ pub async fn list_topics(
         Some(order) => order,
         None => runtime
             .settings_providers
-            .default_topic_order(tenant.id)
+            .default_topic_order(binding.scope.for_adapter())
             .await
             .map_err(crate::controllers::map_forum_error)?,
     };
@@ -151,23 +144,23 @@ pub async fn list_topics(
     let audience_context = topic_read_audience_port_context(
         ForumTopicReadTransport::Rest,
         ForumTopicReadOperation::TopicList,
-        tenant.id,
+        binding.scope.for_adapter(),
         &auth,
         Some(&request_context),
         filter
             .locale
             .as_deref()
-            .unwrap_or(tenant.default_locale.as_str()),
+            .unwrap_or(binding.default_locale.as_str()),
     )
     .map_err(crate::controllers::map_forum_error)?;
     let list_started_at = Instant::now();
     let page = topic_audience_list_service(&runtime)
         .list_authenticated_owner_visible_with_audience_context(
-            tenant.id,
+            binding.scope,
             forum_security(&auth),
             audience_context,
             filter,
-            Some(tenant.default_locale.as_str()),
+            Some(binding.default_locale.as_str()),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
@@ -277,25 +270,19 @@ mod tests {
 )]
 pub async fn get_topic(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
-    tenant: TenantContext,
     auth: AuthContext,
+    binding: rustok_api::bound_table::RequestStorage,
     request_context: RequestContext,
     Path(id): Path<Uuid>,
     Query(filter): Query<ListTopicsFilter>,
 ) -> HttpResult<Json<TopicResponse>> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     if id.is_nil() {
         return Err(HttpError::bad_request(
             "invalid_topic_id",
             "Topic ID must not be nil",
         ));
     }
-    tracing::debug!(tenant_id = %tenant.id, topic_id = %id, user_id = %auth.user_id, "get_topic");
+    tracing::debug!(topic_id = %id, user_id = %auth.user_id, "get_topic");
 
     ensure_forum_permission(
         &auth,
@@ -309,7 +296,7 @@ pub async fn get_topic(
     let audience_context = topic_read_audience_port_context(
         ForumTopicReadTransport::Rest,
         ForumTopicReadOperation::SelectedTopic,
-        tenant.id,
+        binding.scope.for_adapter(),
         &auth,
         Some(&request_context),
         locale.as_str(),
@@ -317,11 +304,11 @@ pub async fn get_topic(
     .map_err(crate::controllers::map_forum_error)?;
     let topic = topic_audience_read_service(&runtime)
         .get_authenticated_owner_visible_with_audience_context(
-            tenant.id,
+            binding.scope,
             forum_security(&auth),
             audience_context,
             id,
-            Some(tenant.default_locale.as_str()),
+            Some(binding.default_locale.as_str()),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
@@ -342,23 +329,17 @@ pub async fn get_topic(
 )]
 pub async fn delete_topic(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
-    tenant: TenantContext,
     auth: AuthContext,
+    binding: rustok_api::bound_table::RequestStorage,
     Path(id): Path<Uuid>,
 ) -> HttpResult<StatusCode> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     if id.is_nil() {
         return Err(HttpError::bad_request(
             "invalid_topic_id",
             "Topic ID must not be nil",
         ));
     }
-    tracing::debug!(tenant_id = %tenant.id, topic_id = %id, user_id = %auth.user_id, "delete_topic");
+    tracing::debug!(topic_id = %id, user_id = %auth.user_id, "delete_topic");
 
     ensure_forum_permission(
         &auth,
@@ -368,7 +349,7 @@ pub async fn delete_topic(
 
     runtime
         .topic_service()
-        .delete(tenant.id, id, forum_security(&auth))
+        .delete(binding.scope, id, forum_security(&auth))
         .await
         .map_err(crate::controllers::map_forum_error)?;
     Ok(StatusCode::NO_CONTENT)
@@ -390,27 +371,21 @@ pub async fn delete_topic(
 )]
 pub async fn restore_topic(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
-    tenant: TenantContext,
     auth: AuthContext,
+    binding: rustok_api::bound_table::RequestStorage,
     Path(id): Path<Uuid>,
 ) -> HttpResult<StatusCode> {
-    if tenant.id.is_nil() {
-        return Err(HttpError::bad_request(
-            "invalid_tenant_id",
-            "Tenant ID must not be nil",
-        ));
-    }
     if id.is_nil() {
         return Err(HttpError::bad_request(
             "invalid_topic_id",
             "Topic ID must not be nil",
         ));
     }
-    tracing::debug!(tenant_id = %tenant.id, topic_id = %id, user_id = %auth.user_id, "restore_topic");
+    tracing::debug!(topic_id = %id, user_id = %auth.user_id, "restore_topic");
 
     runtime
         .topic_service()
-        .restore(tenant.id, id, forum_security(&auth))
+        .restore(binding.scope, id, forum_security(&auth))
         .await
         .map_err(crate::controllers::map_forum_error)?;
     Ok(StatusCode::NO_CONTENT)
@@ -576,14 +551,10 @@ pub async fn subscribe_topic(
         request_context.locale.as_str(),
     )
     .map_err(crate::controllers::map_forum_error)?;
+    let storage = super::engagement_storage(&tenant, &auth)?;
     runtime
         .subscription_service()
-        .set_topic_subscription(
-            super::engagement_storage(&tenant, &auth)?,
-            topic_id,
-            forum_security(&auth),
-            write_context,
-        )
+        .set_topic_subscription(storage, topic_id, forum_security(&auth), write_context)
         .await
         .map_err(crate::controllers::map_forum_error)?;
 
@@ -598,7 +569,7 @@ pub async fn subscribe_topic(
     .map_err(crate::controllers::map_forum_error)?;
     let topic = topic_audience_read_service(&runtime)
         .get_authenticated_owner_visible_with_audience_context(
-            tenant.id,
+            storage,
             forum_security(&auth),
             read_context,
             topic_id,

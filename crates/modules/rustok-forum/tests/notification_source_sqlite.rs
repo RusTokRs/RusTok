@@ -40,6 +40,7 @@ use uuid::Uuid;
 async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author_id = Uuid::new_v4();
     // Stable ordering makes the suppressed category row the first scanned row.
     let first_recipient = Uuid::from_u128(0x00000000000040008000000000000002);
@@ -60,7 +61,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
 
     let category = CategoryService::new(db.clone())
         .create(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            storage,
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -96,7 +97,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     let topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -226,7 +227,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     let reply = ReplyService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            storage,
             SecurityContext::new(UserRole::Customer, Some(second_recipient)),
             topic.id,
             CreateReplyInput {
@@ -432,7 +433,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     let deleted_topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -454,7 +455,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     };
     TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
-        .delete(tenant_id, deleted_topic.id, admin.clone())
+        .delete(storage, deleted_topic.id, admin.clone())
         .await
         .expect("owner soft-delete should atomically archive the topic");
     let deleted_authorization = provider
@@ -473,7 +474,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     let restricted_topic = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),

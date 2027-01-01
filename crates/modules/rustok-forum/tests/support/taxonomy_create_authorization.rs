@@ -265,16 +265,16 @@ async fn create_commands_with_and_without_context_retain_selected_transaction_be
         parent_reply_id: None,
     };
     assert!(
-        matches!(topics.create(port.tenant, security.clone(), topic_input()).await, Err(ForumError::Forbidden(message)) if message == "Forum topic creation is unavailable for the current audience")
+        matches!(topics.create(rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"), security.clone(), topic_input()).await, Err(ForumError::Forbidden(message)) if message == "Forum topic creation is unavailable for the current audience")
     );
     assert!(
-        matches!(topics.create_with_audience_context(port.tenant, security.clone(), context.clone(), topic_input()).await, Err(ForumError::Forbidden(message)) if message == "Forum topic creation is unavailable for the current audience")
+        matches!(topics.create_with_audience_context(rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"), security.clone(), context.clone(), topic_input()).await, Err(ForumError::Forbidden(message)) if message == "Forum topic creation is unavailable for the current audience")
     );
     assert!(
-        matches!(replies.create(port.tenant, security.clone(), topic, reply_input()).await, Err(ForumError::Forbidden(message)) if message == "Forum reply creation is unavailable for the current audience")
+        matches!(replies.create(rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"), security.clone(), topic, reply_input()).await, Err(ForumError::Forbidden(message)) if message == "Forum reply creation is unavailable for the current audience")
     );
     assert!(
-        matches!(replies.create_with_audience_context(port.tenant, security, topic, context, reply_input()).await, Err(ForumError::Forbidden(message)) if message == "Forum reply creation is unavailable for the current audience")
+        matches!(replies.create_with_audience_context(rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"), security, topic, context, reply_input()).await, Err(ForumError::Forbidden(message)) if message == "Forum reply creation is unavailable for the current audience")
     );
     assert_eq!(forum_topic::Entity::find().count(&db).await.unwrap(), 1);
     assert_eq!(forum_reply::Entity::find().count(&db).await.unwrap(), 0);

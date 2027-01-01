@@ -164,7 +164,7 @@ async fn create_topic(
     TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: "en".into(),
@@ -283,12 +283,13 @@ async fn fixture() -> Fixture {
 #[tokio::test]
 async fn owner_selected_topic_read_denies_restricted_topic_as_not_found() {
     let fixture = fixture().await;
+    let storage = rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage");
     let restricted_topic_id = {
         let admin = SecurityContext::new(UserRole::Admin, None);
         let service = TopicService::new(fixture.db.clone(), fixture.event_bus.clone())
             .with_settings_providers(posting_cooldown::zero_cooldown_providers());
         service
-            .list(fixture.tenant_id, admin, list_filter(50, None))
+            .list(storage, admin, list_filter(50, None))
             .await
             .expect("admin list should resolve")
             .items
@@ -315,7 +316,7 @@ async fn owner_selected_topic_read_denies_restricted_topic_as_not_found() {
     let low_security = SecurityContext::new(UserRole::Customer, Some(fixture.low_trust_user_id));
     let denied = service
         .get_authenticated_owner_visible_with_audience_context(
-            fixture.tenant_id,
+            storage,
             low_security.clone(),
             read_context(
                 fixture.tenant_id,
@@ -385,7 +386,7 @@ async fn owner_selected_topic_read_denies_restricted_topic_as_not_found() {
     let trusted_security = SecurityContext::new(UserRole::Customer, Some(fixture.trusted_user_id));
     let allowed = service
         .get_authenticated_owner_visible_with_audience_context(
-            fixture.tenant_id,
+            storage,
             trusted_security,
             read_context(
                 fixture.tenant_id,
@@ -404,6 +405,7 @@ async fn owner_selected_topic_read_denies_restricted_topic_as_not_found() {
 #[tokio::test]
 async fn owner_topic_list_applies_audience_before_pagination() {
     let fixture = fixture().await;
+    let storage = rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage");
     let service = ForumTopicAudienceListService::with_audience_facts(
         fixture.db.clone(),
         fixture.event_bus.clone(),
@@ -415,7 +417,7 @@ async fn owner_topic_list_applies_audience_before_pagination() {
     let low_security = SecurityContext::new(UserRole::Customer, Some(fixture.low_trust_user_id));
     let low_page = service
         .list_authenticated_owner_visible_with_audience_context(
-            fixture.tenant_id,
+            storage,
             low_security,
             read_context(
                 fixture.tenant_id,
@@ -447,7 +449,7 @@ async fn owner_topic_list_applies_audience_before_pagination() {
     let trusted_security = SecurityContext::new(UserRole::Customer, Some(fixture.trusted_user_id));
     let first = service
         .list_authenticated_owner_visible_with_audience_context(
-            fixture.tenant_id,
+            storage,
             trusted_security.clone(),
             read_context(
                 fixture.tenant_id,
@@ -467,7 +469,7 @@ async fn owner_topic_list_applies_audience_before_pagination() {
 
     let second = service
         .list_authenticated_owner_visible_with_audience_context(
-            fixture.tenant_id,
+            storage,
             trusted_security,
             read_context(
                 fixture.tenant_id,
@@ -509,7 +511,7 @@ async fn public_storefront_topic_list_excludes_audience_restricted_topics() {
 
     let page = service
         .list_public_storefront_visible_with_locale_fallback(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
             list_filter(10, None),
             Some("en"),
             Some("web"),
@@ -538,6 +540,7 @@ async fn category_global_topic_counter_is_not_the_viewers_page_size_or_cursor() 
     };
 
     let fixture = fixture().await;
+    let storage = rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(fixture.trusted_user_id));
     let members_topic = create_topic(
         &fixture.db,
@@ -566,7 +569,7 @@ async fn category_global_topic_counter_is_not_the_viewers_page_size_or_cursor() 
     let category = ForumCategoryAudienceReadService::new(fixture.db.clone())
         .with_settings_providers(default_public_settings())
         .get_public_storefront_visible_with_locale_fallback(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
             fixture.public_category,
             "en",
             None,
@@ -586,7 +589,7 @@ async fn category_global_topic_counter_is_not_the_viewers_page_size_or_cursor() 
     };
     let public = list
         .list_public_storefront_visible_with_locale_fallback(
-            fixture.tenant_id,
+            storage,
             filter.clone(),
             None,
             Some("web"),
@@ -598,7 +601,7 @@ async fn category_global_topic_counter_is_not_the_viewers_page_size_or_cursor() 
     assert!(public.items.iter().all(|item| item.id != members_topic));
     let customer = list
         .list_authenticated_storefront_visible_with_audience_context(
-            fixture.tenant_id,
+            storage,
             SecurityContext::new(UserRole::Customer, Some(fixture.trusted_user_id)),
             read_context(fixture.tenant_id, fixture.trusted_user_id, "mixed-counts"),
             filter,
@@ -630,7 +633,7 @@ async fn selected_owner_page(
         }),
     )
     .list_authenticated_owner_visible_with_audience_context(
-        fixture.tenant_id,
+        rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
         SecurityContext::new(UserRole::Customer, Some(fixture.low_trust_user_id)),
         context,
         filter,
@@ -783,7 +786,7 @@ async fn solved_selection_pages_the_canonical_solution_relation_not_a_loaded_sub
         let reply = rustok_forum::ReplyService::new(fixture.db.clone(), fixture.event_bus.clone())
             .with_settings_providers(posting_cooldown::zero_cooldown_providers())
             .create(
-                fixture.tenant_id,
+                rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
                 admin.clone(),
                 topic.id,
                 rustok_forum::CreateReplyInput {
@@ -1153,7 +1156,7 @@ async fn contextless_category_cursor_and_exact_unread_summary_respect_audience()
     }
     let raw = TopicService::new(fixture.db.clone(), fixture.event_bus.clone())
         .list(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).expect("fixture storage"),
             SecurityContext::system(),
             list_filter(10, None),
         )

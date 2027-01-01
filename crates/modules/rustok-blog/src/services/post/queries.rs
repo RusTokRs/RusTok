@@ -192,6 +192,19 @@ impl PostService {
         let Some(channel_slug) = normalize_public_channel_slug(channel_slug) else {
             return Ok(true);
         };
+        if let Some(policy) = self.publication_locales.as_ref() {
+            let Some(scope) = policy
+                .channel_scope()
+                .filter(|scope| scope.slug == channel_slug)
+            else {
+                return Ok(false);
+            };
+            return self
+                .channel_availability
+                .by_publication(storage, scope)
+                .await
+                .map_err(BlogError::from);
+        }
         self.channel_availability
             .by_slug(storage, channel_slug)
             .await
@@ -487,6 +500,18 @@ impl PostService {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> BlogResult<PostResponse> {
+        let resolved = match &self.publication_locales {
+            Some(policy) => {
+                let (translation, effective_locale) = policy
+                    .select_exact(locale, &translations, |item| item.locale.as_str())
+                    .ok_or(BlogError::PostNotFound(post.id))?;
+                ResolvedTranslationRecord {
+                    translation: Some(translation),
+                    effective_locale,
+                }
+            }
+            None => resolve_translation_record(&translations, locale, fallback_locale),
+        };
         let tags_map = load_post_tags_map(
             &*self.taxonomy_port,
             &self.db,
@@ -510,7 +535,6 @@ impl PostService {
                 post.id
             )));
         }
-        let resolved = resolve_translation_record(&translations, locale, fallback_locale);
         let translation = resolved.translation.ok_or_else(|| {
             BlogError::invariant(format!(
                 "Blog post {} locale resolver returned no translation from a non-empty set",
@@ -527,7 +551,14 @@ impl PostService {
             requested_locale: locale.to_string(),
             locale: locale.to_string(),
             effective_locale: resolved.effective_locale,
-            available_locales: available_locales_from(&translations, |item| item.locale.as_str()),
+            available_locales: available_locales_from(&translations, |item| item.locale.as_str())
+                .into_iter()
+                .filter(|tag| {
+                    self.publication_locales
+                        .as_ref()
+                        .is_none_or(|policy| policy.admits(tag))
+                })
+                .collect(),
             content,
             content_plain_text,
             excerpt: translation.excerpt.clone(),

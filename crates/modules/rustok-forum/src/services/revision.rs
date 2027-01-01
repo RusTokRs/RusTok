@@ -8,7 +8,7 @@ use sea_orm::{
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::Resource;
+use rustok_api::{Resource, StorageScope};
 use rustok_core::SecurityContext;
 
 use crate::dto::{ForumSavedQuoteReference, ReplyRevisionResponse, TopicRevisionResponse};
@@ -50,7 +50,7 @@ pub(super) async fn begin_localized_quote_read(
 /// proof or an authorization grant. The exact quote resolver checks both.
 pub(super) async fn localized_quote_revision_ids_in(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     kind: ForumContentTargetKind,
     target_ids: &[Uuid],
 ) -> ForumResult<LocalizedQuoteRevisionIds> {
@@ -61,7 +61,8 @@ pub(super) async fn localized_quote_revision_ids_in(
         ForumContentTargetKind::Topic => "topic",
         ForumContentTargetKind::Reply => "reply",
     };
-    let rows = forum_relation_revision::Entity::find()
+    let rows = storage
+        .rows::<forum_relation_revision::Entity>()
         .select_only()
         .column(forum_relation_revision::Column::TargetId)
         .column(forum_relation_revision::Column::Locale)
@@ -69,7 +70,6 @@ pub(super) async fn localized_quote_revision_ids_in(
             forum_relation_revision::Column::RevisionId.max(),
             "quote_revision_id",
         )
-        .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
         .filter(forum_relation_revision::Column::TargetKind.eq(kind))
         .filter(forum_relation_revision::Column::TargetId.is_in(target_ids.to_vec()))
         .group_by(forum_relation_revision::Column::TargetId)
@@ -91,7 +91,7 @@ pub(super) type SavedQuoteReferences = HashMap<i64, Vec<ForumSavedQuoteReference
 /// relation revision. This projection never reads the target body.
 pub(super) async fn saved_quote_references_in(
     txn: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     kind: ForumContentTargetKind,
     source_revisions: &LocalizedQuoteRevisionIds,
 ) -> ForumResult<SavedQuoteReferences> {
@@ -109,7 +109,8 @@ pub(super) async fn saved_quote_references_in(
 
     // Keep bind counts and intermediate results bounded on both backends.
     for batch in revision_ids.chunks(100) {
-        let rows = forum_quote::Entity::find()
+        let rows = storage
+            .rows::<forum_quote::Entity>()
             .select_only()
             .column(forum_quote::Column::SourceRevisionId)
             .column(forum_quote::Column::SourceId)
@@ -117,7 +118,6 @@ pub(super) async fn saved_quote_references_in(
             .column(forum_quote::Column::QuotedKind)
             .column(forum_quote::Column::QuotedId)
             .column(forum_quote::Column::QuotedRevisionId)
-            .filter(forum_quote::Column::TenantId.eq(tenant_id))
             .filter(forum_quote::Column::SourceKind.eq(source_kind))
             .filter(forum_quote::Column::SourceRevisionId.is_in(batch.to_vec()))
             .order_by_asc(forum_quote::Column::SourceRevisionId)
@@ -136,13 +136,13 @@ pub(super) async fn saved_quote_references_in(
         target_ids.dedup();
         let mut targets = HashMap::new();
         for ids in target_ids.chunks(100) {
-            let revisions = forum_relation_revision::Entity::find()
+            let revisions = storage
+                .rows::<forum_relation_revision::Entity>()
                 .select_only()
                 .column(forum_relation_revision::Column::RevisionId)
                 .column(forum_relation_revision::Column::TargetKind)
                 .column(forum_relation_revision::Column::TargetId)
                 .column(forum_relation_revision::Column::Locale)
-                .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
                 .filter(forum_relation_revision::Column::RevisionId.is_in(ids.to_vec()))
                 .into_tuple::<(i64, String, Uuid, String)>()
                 .all(txn)
@@ -425,7 +425,7 @@ mod tests {
         let txn = begin_localized_quote_read(&db).await.unwrap();
         let captured = localized_quote_revision_ids_in(
             &txn,
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             ForumContentTargetKind::Reply,
             &[first, second],
         )
@@ -450,10 +450,14 @@ mod tests {
         .await
         .unwrap();
         let txn = begin_localized_quote_read(&db).await.unwrap();
-        let refreshed =
-            localized_quote_revision_ids_in(&txn, tenant, ForumContentTargetKind::Reply, &[first])
-                .await
-                .unwrap();
+        let refreshed = localized_quote_revision_ids_in(
+            &txn,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            ForumContentTargetKind::Reply,
+            &[first],
+        )
+        .await
+        .unwrap();
         txn.commit().await.unwrap();
         assert_eq!(refreshed.get(&(first, "en".into())), Some(&9));
         assert_eq!(captured.get(&(first, "en".into())), Some(&3));
@@ -525,13 +529,22 @@ mod tests {
             .unwrap();
         }
         let txn = begin_localized_quote_read(&db).await.unwrap();
-        let ids =
-            localized_quote_revision_ids_in(&txn, tenant, ForumContentTargetKind::Reply, &[source])
-                .await
-                .unwrap();
-        let refs = saved_quote_references_in(&txn, tenant, ForumContentTargetKind::Reply, &ids)
-            .await
-            .unwrap();
+        let ids = localized_quote_revision_ids_in(
+            &txn,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            ForumContentTargetKind::Reply,
+            &[source],
+        )
+        .await
+        .unwrap();
+        let refs = saved_quote_references_in(
+            &txn,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
+            ForumContentTargetKind::Reply,
+            &ids,
+        )
+        .await
+        .unwrap();
         txn.commit().await.unwrap();
         assert_eq!(refs.len(), 2);
         assert!(!refs.contains_key(&1));
@@ -550,9 +563,14 @@ mod tests {
         .unwrap();
         let txn = begin_localized_quote_read(&db).await.unwrap();
         assert!(
-            saved_quote_references_in(&txn, tenant, ForumContentTargetKind::Reply, &ids)
-                .await
-                .is_err(),
+            saved_quote_references_in(
+                &txn,
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                ForumContentTargetKind::Reply,
+                &ids
+            )
+            .await
+            .is_err(),
             "foreign target revision must fail closed"
         );
         txn.rollback().await.unwrap();

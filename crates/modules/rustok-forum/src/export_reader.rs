@@ -125,6 +125,8 @@ impl ForumOwnerExportReader {
         let targets = validate_read_batch(security, batch)?;
         require_requested_manage_scopes(security, &targets)?;
 
+        let storage = crate::services::storage_scope(batch.tenant_id)?;
+
         let mut owner_views = ForumExportOwnerViewBatch {
             tenant_id: batch.tenant_id,
             categories: Vec::new(),
@@ -137,7 +139,7 @@ impl ForumOwnerExportReader {
                 ForumExportReadTargetKind::Category => {
                     let response = categories
                         .get_with_locale_fallback(
-                            crate::services::storage_scope(batch.tenant_id)?,
+                            storage,
                             security.clone(),
                             target.id,
                             &target.locale,
@@ -156,7 +158,7 @@ impl ForumOwnerExportReader {
                 ForumExportReadTargetKind::Topic => {
                     let response = topics
                         .get_with_locale_fallback(
-                            batch.tenant_id,
+                            storage,
                             security.clone(),
                             target.id,
                             &target.locale,
@@ -175,7 +177,7 @@ impl ForumOwnerExportReader {
                 ForumExportReadTargetKind::Reply => {
                     let response = replies
                         .get_with_locale_fallback(
-                            batch.tenant_id,
+                            storage,
                             security.clone(),
                             target.id,
                             &target.locale,

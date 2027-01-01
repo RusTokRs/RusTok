@@ -92,14 +92,12 @@ impl ForumExportTargetPlanner {
         validate_plan_request(security, request)?;
         require_requested_manage_scopes(security, request)?;
 
+        let storage = crate::services::storage_scope(request.tenant_id)?;
+
         let mut targets = Vec::new();
         if !request.category_ids.is_empty() {
             let facts = categories
-                .available_locales_for_categories(
-                    crate::services::storage_scope(request.tenant_id)?,
-                    security.clone(),
-                    &request.category_ids,
-                )
+                .available_locales_for_categories(storage, security.clone(), &request.category_ids)
                 .await?;
             append_locale_facts(
                 ForumExportReadTargetKind::Category,
@@ -110,11 +108,7 @@ impl ForumExportTargetPlanner {
         }
         if !request.topic_ids.is_empty() {
             let facts = topics
-                .available_locales_for_topics(
-                    request.tenant_id,
-                    security.clone(),
-                    &request.topic_ids,
-                )
+                .available_locales_for_topics(storage, security.clone(), &request.topic_ids)
                 .await?;
             append_locale_facts(
                 ForumExportReadTargetKind::Topic,
@@ -125,11 +119,7 @@ impl ForumExportTargetPlanner {
         }
         if !request.reply_ids.is_empty() {
             let facts = replies
-                .available_locales_for_replies(
-                    request.tenant_id,
-                    security.clone(),
-                    &request.reply_ids,
-                )
+                .available_locales_for_replies(storage, security.clone(), &request.reply_ids)
                 .await?;
             append_locale_facts(
                 ForumExportReadTargetKind::Reply,

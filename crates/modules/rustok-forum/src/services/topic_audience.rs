@@ -195,7 +195,7 @@ pub(super) async fn load_policy_for_topic_with_port<C: ConnectionTrait>(
             port,
             db,
             taxonomy_connection,
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             topic.category_id,
         )
         .await?
@@ -426,7 +426,7 @@ impl ForumTopicAudiencePolicyOwnerService {
             self.inner.taxonomy_port.as_ref(),
             &txn,
             (&txn).into(),
-            tenant_id,
+            crate::services::storage_scope(tenant_id)?,
             topic.category_id,
         )
         .await?;

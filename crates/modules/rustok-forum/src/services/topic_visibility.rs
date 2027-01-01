@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
+use rustok_api::StorageScope;
+
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, Select,
+    ColumnTrait, Condition, DatabaseConnection, QueryFilter, Select,
     sea_query::{Query, SelectStatement},
 };
 use uuid::Uuid;
@@ -78,21 +80,21 @@ impl ForumTopicVisibilityService {
 
     pub(crate) async fn hidden_category_ids_for_viewer(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         is_authenticated: bool,
     ) -> ForumResult<Vec<Uuid>> {
         ForumCategoryVisibilityPolicyService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .hidden_category_ids_for_viewer(super::storage_scope(tenant_id)?, is_authenticated)
+            .hidden_category_ids_for_viewer(storage, is_authenticated)
             .await
     }
 
     pub(crate) async fn hidden_category_ids_for_scope(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         scope: &ForumTopicVisibilityScope,
     ) -> ForumResult<Vec<Uuid>> {
-        self.hidden_category_ids_for_viewer(tenant_id, scope.is_authenticated())
+        self.hidden_category_ids_for_viewer(storage, scope.is_authenticated())
             .await
     }
 
@@ -103,15 +105,15 @@ impl ForumTopicVisibilityService {
     /// all resolve to `false` so topic and reply owner reads can fail as absent.
     pub(crate) async fn is_topic_category_visible_to_viewer(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         is_authenticated: bool,
     ) -> ForumResult<bool> {
         let hidden_category_ids = self
-            .hidden_category_ids_for_viewer(tenant_id, is_authenticated)
+            .hidden_category_ids_for_viewer(storage, is_authenticated)
             .await?;
-        let mut select = forum_topic::Entity::find()
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        let mut select = storage
+            .rows::<forum_topic::Entity>()
             .filter(forum_topic::Column::Id.eq(topic_id));
         if !hidden_category_ids.is_empty() {
             select = select.filter(forum_topic::Column::CategoryId.is_not_in(hidden_category_ids));
@@ -121,16 +123,16 @@ impl ForumTopicVisibilityService {
 
     pub async fn is_topic_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         scope: &ForumTopicVisibilityScope,
     ) -> ForumResult<bool> {
-        let hidden_category_ids = self.hidden_category_ids_for_scope(tenant_id, scope).await?;
+        let hidden_category_ids = self.hidden_category_ids_for_scope(storage, scope).await?;
         Ok(apply_storefront_visibility(
-            forum_topic::Entity::find()
-                .filter(forum_topic::Column::TenantId.eq(tenant_id))
+            storage
+                .rows::<forum_topic::Entity>()
                 .filter(forum_topic::Column::Id.eq(topic_id)),
-            tenant_id,
+            storage,
             scope,
             &hidden_category_ids,
         )
@@ -144,7 +146,7 @@ impl ForumTopicVisibilityService {
     /// first occurrence order from the caller.
     pub async fn filter_visible_topic_ids(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_ids: &[Uuid],
         scope: &ForumTopicVisibilityScope,
     ) -> ForumResult<Vec<Uuid>> {
@@ -165,12 +167,12 @@ impl ForumTopicVisibilityService {
             }
         }
 
-        let hidden_category_ids = self.hidden_category_ids_for_scope(tenant_id, scope).await?;
+        let hidden_category_ids = self.hidden_category_ids_for_scope(storage, scope).await?;
         let visible = apply_storefront_visibility(
-            forum_topic::Entity::find()
-                .filter(forum_topic::Column::TenantId.eq(tenant_id))
+            storage
+                .rows::<forum_topic::Entity>()
                 .filter(forum_topic::Column::Id.is_in(unique_ids.clone())),
-            tenant_id,
+            storage,
             scope,
             &hidden_category_ids,
         )
@@ -189,27 +191,15 @@ impl ForumTopicVisibilityService {
 
 pub(crate) fn apply_storefront_visibility(
     select: Select<forum_topic::Entity>,
-    tenant_id: Uuid,
+    storage: StorageScope,
     scope: &ForumTopicVisibilityScope,
     hidden_category_ids: &[Uuid],
 ) -> Select<forum_topic::Entity> {
-    let unrestricted =
-        forum_topic::Column::Id.not_in_subquery(all_topic_channel_access_subquery(tenant_id));
-    let channel_condition =
-        match scope.channel_slug() {
-            Some(channel_slug) => {
-                Condition::any()
-                    .add(unrestricted)
-                    .add(forum_topic::Column::Id.in_subquery(
-                        matching_topic_channel_access_subquery(tenant_id, channel_slug),
-                    ))
-            }
-            None => Condition::all().add(unrestricted),
-        };
-
-    let mut select = select
-        .filter(forum_topic::Column::Status.eq(TopicStatus::Open))
-        .filter(channel_condition);
+    let mut select = apply_storefront_channel_filter(
+        select.filter(forum_topic::Column::Status.eq(TopicStatus::Open)),
+        storage,
+        scope.channel_slug(),
+    );
     if !hidden_category_ids.is_empty() {
         select =
             select.filter(forum_topic::Column::CategoryId.is_not_in(hidden_category_ids.to_vec()));
@@ -217,19 +207,44 @@ pub(crate) fn apply_storefront_visibility(
     select
 }
 
-fn all_topic_channel_access_subquery(tenant_id: Uuid) -> SelectStatement {
+pub(super) fn apply_storefront_channel_filter(
+    select: Select<forum_topic::Entity>,
+    storage: StorageScope,
+    channel_slug: Option<&str>,
+) -> Select<forum_topic::Entity> {
+    let unrestricted =
+        forum_topic::Column::Id.not_in_subquery(all_topic_channel_access_subquery(storage));
+    let channel_condition =
+        match channel_slug {
+            Some(channel_slug) => {
+                Condition::any()
+                    .add(unrestricted)
+                    .add(forum_topic::Column::Id.in_subquery(
+                        matching_topic_channel_access_subquery(storage, channel_slug),
+                    ))
+            }
+            None => Condition::all().add(unrestricted),
+        };
+
+    select.filter(channel_condition)
+}
+
+fn all_topic_channel_access_subquery(storage: StorageScope) -> SelectStatement {
     Query::select()
         .column(forum_topic_channel_access::Column::TopicId)
         .from(forum_topic_channel_access::Entity)
-        .and_where(forum_topic_channel_access::Column::TenantId.eq(tenant_id))
+        .and_where(storage.predicate::<forum_topic_channel_access::Entity>())
         .to_owned()
 }
 
-fn matching_topic_channel_access_subquery(tenant_id: Uuid, channel_slug: &str) -> SelectStatement {
+fn matching_topic_channel_access_subquery(
+    storage: StorageScope,
+    channel_slug: &str,
+) -> SelectStatement {
     Query::select()
         .column(forum_topic_channel_access::Column::TopicId)
         .from(forum_topic_channel_access::Entity)
-        .and_where(forum_topic_channel_access::Column::TenantId.eq(tenant_id))
+        .and_where(storage.predicate::<forum_topic_channel_access::Entity>())
         .and_where(forum_topic_channel_access::Column::ChannelSlug.eq(channel_slug))
         .to_owned()
 }

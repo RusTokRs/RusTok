@@ -100,7 +100,7 @@ async fn create_topic(
     TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: "en".into(),
@@ -202,7 +202,7 @@ async fn exact_visibility_scope_is_bounded_ordered_and_non_oracular() {
     let public_scope = ForumTopicVisibilityScope::storefront(None).expect("public scope");
     let public_ids = service
         .filter_visible_topic_ids(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             &[
                 mobile_topic,
                 public_topic,
@@ -222,7 +222,7 @@ async fn exact_visibility_scope_is_bounded_ordered_and_non_oracular() {
         ForumTopicVisibilityScope::storefront(Some("  MOBILE  ")).expect("mobile scope");
     let mobile_ids = service
         .filter_visible_topic_ids(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             &[mobile_topic, public_topic, web_topic, closed_topic],
             &mobile_scope,
         )
@@ -231,14 +231,22 @@ async fn exact_visibility_scope_is_bounded_ordered_and_non_oracular() {
     assert_eq!(mobile_ids, vec![mobile_topic, public_topic]);
     assert!(
         service
-            .is_topic_visible(tenant_id, mobile_topic, &mobile_scope)
+            .is_topic_visible(
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                mobile_topic,
+                &mobile_scope
+            )
             .await
             .expect("mobile visibility should resolve")
     );
     for unavailable in [web_topic, closed_topic, foreign_topic, missing_topic] {
         assert!(
             !service
-                .is_topic_visible(tenant_id, unavailable, &mobile_scope)
+                .is_topic_visible(
+                    rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+                    unavailable,
+                    &mobile_scope
+                )
                 .await
                 .expect("unavailable target should resolve as absent")
         );
@@ -246,7 +254,11 @@ async fn exact_visibility_scope_is_bounded_ordered_and_non_oracular() {
 
     let oversized = vec![public_topic; 101];
     let error = service
-        .filter_visible_topic_ids(tenant_id, &oversized, &public_scope)
+        .filter_visible_topic_ids(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            &oversized,
+            &public_scope,
+        )
         .await
         .expect_err("raw candidate input above the owner bound should fail");
     assert!(error.to_string().contains("must not exceed 100"));
@@ -260,6 +272,7 @@ async fn exact_visibility_scope_is_bounded_ordered_and_non_oracular() {
 async fn storefront_topic_facade_is_guarded_by_the_exact_owner_scope() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let reader = SecurityContext::public_read();
     let category_id = create_category(&db, tenant_id, admin.clone(), "facade-visibility").await;
@@ -288,7 +301,7 @@ async fn storefront_topic_facade_is_guarded_by_the_exact_owner_scope() {
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let page = topic_service
         .list_storefront_visible_with_locale_fallback(
-            tenant_id,
+            storage,
             reader.clone(),
             topic_filter(category_id),
             Some("en"),
@@ -304,7 +317,7 @@ async fn storefront_topic_facade_is_guarded_by_the_exact_owner_scope() {
 
     let page = topic_service
         .list_storefront_visible_with_locale_fallback(
-            tenant_id,
+            storage,
             reader.clone(),
             topic_filter(category_id),
             Some("en"),
@@ -324,7 +337,7 @@ async fn storefront_topic_facade_is_guarded_by_the_exact_owner_scope() {
     assert!(
         topic_service
             .get_storefront_visible_with_locale_fallback(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 reader.clone(),
                 mobile_topic,
                 "en",
@@ -338,7 +351,7 @@ async fn storefront_topic_facade_is_guarded_by_the_exact_owner_scope() {
     assert!(
         topic_service
             .get_storefront_visible_with_locale_fallback(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 reader,
                 mobile_topic,
                 "en",

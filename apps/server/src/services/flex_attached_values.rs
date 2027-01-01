@@ -237,7 +237,8 @@ impl FlexAttachedValuesService {
                 rustok_forum::services::TopicService::update_flex_attached_values_in_tx(
                     &txn,
                     selected_donor_port(donor_values)?,
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id)
+                        .map_err(|error| Error::BadRequest(error.message))?,
                     entity_id,
                     locale,
                     payload,
@@ -361,10 +362,12 @@ impl FlexAttachedValuesService {
                 rustok_forum::services::TopicService::read_flex_attached_values_on(
                     db,
                     selected_donor_port(donor_values)?,
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id)
+                        .map_err(|error| Error::BadRequest(error.message))?,
                     entity_id,
                     preferred_locale,
-                    tenant_default_locale,
+                    rustok_api::StorageScope::try_from(tenant_default_locale)
+                        .expect("fixture storage"),
                 )
                 .await
                 .map_err(map_flex_host_error)
@@ -445,7 +448,8 @@ impl FlexAttachedValuesService {
                 rustok_forum::services::TopicService::delete_flex_attached_values_in_tx(
                     &txn,
                     selected_donor_port(donor_values)?,
-                    tenant_id,
+                    rustok_api::StorageScope::try_from(tenant_id)
+                        .map_err(|error| Error::BadRequest(error.message))?,
                     entity_id,
                 )
                 .await

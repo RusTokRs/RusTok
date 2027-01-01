@@ -290,7 +290,7 @@ for (const [source, label] of [
     [
       "resolve_inline_update_quotes",
       ".prepare(",
-      "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
+      "let txn = begin_storage_write(&self.db).await?;",
       "lock_source_and_assert_latest_in_tx",
       ".persist_in_tx",
       "txn.commit().await?",

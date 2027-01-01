@@ -94,7 +94,7 @@ async fn inherited_base_floor_hides_descendant_topic_across_read_and_discovery_o
         ForumTopicVisibilityService::new(db.clone()).with_taxonomy_port(Arc::new(port.clone()));
     assert!(
         base.filter_visible_topic_ids(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             &[topic, topic],
             &ForumTopicVisibilityScope::storefront(None).unwrap()
         )
@@ -143,7 +143,13 @@ async fn inherited_base_floor_hides_descendant_topic_across_read_and_discovery_o
         .with_settings_providers(public_read_settings());
     assert!(
         discovery
-            .get_public_topic_with_locale_fallback(port.tenant, topic, "en", None, None)
+            .get_public_topic_with_locale_fallback(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                topic,
+                "en",
+                None,
+                None
+            )
             .await
             .unwrap()
             .is_none()
@@ -182,7 +188,14 @@ async fn inherited_base_floor_hides_descendant_topic_across_read_and_discovery_o
     .unwrap();
     assert!(
         discovery
-            .get_public_reply_with_locale_fallback(port.tenant, reply, "en", None, None, None)
+            .get_public_reply_with_locale_fallback(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                reply,
+                "en",
+                None,
+                None,
+                None
+            )
             .await
             .unwrap()
             .is_none()
@@ -323,7 +336,7 @@ async fn topic_provider_failure_is_not_a_successful_absence_or_public_list() {
         .with_settings_providers(public_read_settings());
     assert!(matches!(
         list.list_public_storefront_visible_with_locale_fallback(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             Default::default(),
             None,
             None

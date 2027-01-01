@@ -206,7 +206,7 @@ impl ForumTopicAudienceVisibilityService {
         )?;
         if !ForumTopicVisibilityService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .is_topic_visible(tenant_id, topic_id, &scope)
+            .is_topic_visible(super::storage_scope(tenant_id)?, topic_id, &scope)
             .await?
         {
             return Ok(false);
@@ -230,7 +230,11 @@ impl ForumTopicAudienceVisibilityService {
         self.validate_viewer_context(tenant_id, viewer)?;
         if !ForumTopicVisibilityService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .is_topic_category_visible_to_viewer(tenant_id, topic_id, viewer.is_authenticated())
+            .is_topic_category_visible_to_viewer(
+                super::storage_scope(tenant_id)?,
+                topic_id,
+                viewer.is_authenticated(),
+            )
             .await?
         {
             return Ok(false);
@@ -325,7 +329,12 @@ impl ForumTopicAudienceVisibilityService {
             Err(ForumError::TopicNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
-        if super::topic::TopicService::is_topic_deleted(&self.db, tenant_id, topic_id).await?
+        if super::topic::TopicService::is_topic_deleted(
+            &self.db,
+            crate::services::storage_scope(tenant_id)?,
+            topic_id,
+        )
+        .await?
             != Some(false)
         {
             return Ok(None);
@@ -337,7 +346,7 @@ impl ForumTopicAudienceVisibilityService {
                 return Ok(None);
             }
             visibility
-                .is_topic_visible(tenant_id, topic_id, scope)
+                .is_topic_visible(super::storage_scope(tenant_id)?, topic_id, scope)
                 .await?
         } else {
             if !matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
@@ -346,7 +355,11 @@ impl ForumTopicAudienceVisibilityService {
                 return Ok(None);
             }
             visibility
-                .is_topic_category_visible_to_viewer(tenant_id, topic_id, viewer.is_authenticated())
+                .is_topic_category_visible_to_viewer(
+                    super::storage_scope(tenant_id)?,
+                    topic_id,
+                    viewer.is_authenticated(),
+                )
                 .await?
         };
         if !visible {

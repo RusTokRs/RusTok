@@ -103,7 +103,7 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
 
     let topic = topic_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -206,7 +206,7 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
 
     reply_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             participant.clone(),
             topic.id,
             CreateReplyInput {
@@ -232,7 +232,7 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
 
     reply_service
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             topic.id,
             CreateReplyInput {
@@ -351,6 +351,7 @@ fn write_context(tenant_id: Uuid, security: &SecurityContext) -> PortContext {
 #[tokio::test]
 async fn blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore() {
     let (db, event_bus, tenant_id) = setup().await;
+    let storage = rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage");
     let author_id = Uuid::new_v4();
     let other_id = Uuid::new_v4();
     for user_id in [author_id, other_id] {
@@ -365,7 +366,7 @@ async fn blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore() 
     let admin = SecurityContext::new(UserRole::Admin, Some(author_id));
     let category = CategoryService::new(db.clone())
         .create(
-            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            storage,
             admin.clone(),
             CreateCategoryInput {
                 locale: "en".into(),
@@ -385,7 +386,7 @@ async fn blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore() 
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let topic = topics
         .create(
-            tenant_id,
+            storage,
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -414,7 +415,7 @@ async fn blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore() 
         .expect("initial subscription");
     assert_eq!(before.level, ForumSubscriptionLevel::Watching);
     topics
-        .delete(tenant_id, topic.id, admin.clone())
+        .delete(storage, topic.id, admin.clone())
         .await
         .expect("delete topic");
 
@@ -456,7 +457,7 @@ async fn blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore() 
         .await
         .expect("existing archived subscription must clear without reading the topic");
     topics
-        .restore(tenant_id, topic.id, admin.clone())
+        .restore(storage, topic.id, admin.clone())
         .await
         .expect("restore topic");
 

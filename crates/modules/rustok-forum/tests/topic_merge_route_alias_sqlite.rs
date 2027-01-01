@@ -101,7 +101,7 @@ async fn create_topic(
     Ok(TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: locale.to_string(),
@@ -157,11 +157,7 @@ async fn merge_persists_one_redirect_alias_and_replay_does_not_duplicate_it() ->
         source_topic_id,
         reason: reason.to_string(),
     };
-    let merge_service = ForumTopicMergeService::new(
-        db.clone(),
-        event_bus.clone(),
-        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
-    );
+    let merge_service = ForumTopicMergeService::new(db.clone(), event_bus.clone(), storage);
     let first = merge_service
         .merge_topic(target_topic_id, admin.clone(), input.clone())
         .await?;
@@ -208,7 +204,7 @@ async fn merge_persists_one_redirect_alias_and_replay_does_not_duplicate_it() ->
 
     TopicService::new(db.clone(), event_bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
-        .delete(tenant_id, source_topic_id, admin)
+        .delete(storage, source_topic_id, admin)
         .await?;
 
     let resolved = ForumTopicRouteService::new(db)
@@ -271,11 +267,7 @@ async fn historical_merge_alias_resolves_terminal_topic_with_different_locale() 
         "terminal-route",
     )
     .await?;
-    let merges = ForumTopicMergeService::new(
-        db.clone(),
-        event_bus.clone(),
-        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
-    );
+    let merges = ForumTopicMergeService::new(db.clone(), event_bus.clone(), storage);
     merges
         .merge_topic(
             intermediate,
@@ -370,14 +362,14 @@ async fn restored_topic_can_rename_and_merge_without_rewriting_delete_history() 
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let routes = ForumTopicRouteService::new(db.clone());
     let short = ForumTopicRouteService::short_identity(source);
-    topics.delete(tenant_id, source, admin.clone()).await?;
+    topics.delete(storage, source, admin.clone()).await?;
     let deleted = routes
         .resolve(storage, "ru", &short, "restored-source")
         .await?;
     assert_eq!(deleted.disposition, ForumTopicRouteDisposition::Gone);
     let alias_id = deleted.alias_id.expect("immutable deletion alias");
 
-    topics.restore(tenant_id, source, admin.clone()).await?;
+    topics.restore(storage, source, admin.clone()).await?;
     let restored = routes
         .resolve(storage, "ru", &short, "restored-source")
         .await?;
@@ -405,25 +397,21 @@ async fn restored_topic_can_rename_and_merge_without_rewriting_delete_history() 
             },
         )
         .await?;
-    ForumTopicMergeService::new(
-        db.clone(),
-        event_bus,
-        rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
-    )
-    .merge_topic(
-        target,
-        admin.clone(),
-        MergeForumTopicInput {
-            operation_id: Uuid::new_v4(),
-            source_topic_id: source,
-            reason: "Merge restored source".to_string(),
-        },
-    )
-    .await?;
+    ForumTopicMergeService::new(db.clone(), event_bus, storage)
+        .merge_topic(
+            target,
+            admin.clone(),
+            MergeForumTopicInput {
+                operation_id: Uuid::new_v4(),
+                source_topic_id: source,
+                reason: "Merge restored source".to_string(),
+            },
+        )
+        .await?;
 
     // Cleanup of the archived source removes its live route. Both historical
     // aliases must still follow the canonical merge edge.
-    topics.delete(tenant_id, source, admin).await?;
+    topics.delete(storage, source, admin).await?;
     for slug in ["restored-source", "renamed-source"] {
         let resolved = routes.resolve(storage, "ru", &short, slug).await?;
         assert_eq!(resolved.disposition, ForumTopicRouteDisposition::Redirect);

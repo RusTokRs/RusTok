@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use std::collections::HashMap;
 
 use sea_orm::DatabaseConnection;
@@ -121,13 +122,13 @@ impl ForumTopicAudienceListService {
 
     pub async fn list_public_storefront_visible_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
     ) -> ForumResult<ForumTopicAudiencePage> {
         self.list_visible(
-            tenant_id,
+            storage,
             SecurityContext::public_read(),
             ForumTopicAudienceViewer::public(),
             filter,
@@ -139,7 +140,7 @@ impl ForumTopicAudienceListService {
 
     pub async fn list_authenticated_storefront_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         filter: ListTopicsFilter,
@@ -147,7 +148,7 @@ impl ForumTopicAudienceListService {
     ) -> ForumResult<ForumTopicAudiencePage> {
         Ok(self
             .list_authenticated_storefront_admitted(
-                tenant_id,
+                storage,
                 security,
                 context,
                 filter,
@@ -159,7 +160,7 @@ impl ForumTopicAudienceListService {
 
     pub(super) async fn list_authenticated_storefront_admitted(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         mut filter: ListTopicsFilter,
@@ -176,7 +177,7 @@ impl ForumTopicAudienceListService {
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         filter.locale = Some(locale);
         self.list_visible_admitted(
-            tenant_id,
+            storage,
             security,
             viewer,
             filter,
@@ -192,7 +193,7 @@ impl ForumTopicAudienceListService {
     /// storefront audience using only local facts; missing owner facts deny.
     pub(super) async fn list_contextless_storefront_admitted(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
@@ -200,7 +201,7 @@ impl ForumTopicAudienceListService {
     ) -> ForumResult<AdmittedTopicAudiencePage> {
         let viewer = ForumTopicAudienceViewer::for_owner_command(security.clone(), None)?;
         self.list_visible_admitted(
-            tenant_id,
+            storage,
             security,
             viewer,
             filter,
@@ -215,7 +216,7 @@ impl ForumTopicAudienceListService {
     /// audience facts always describe the same request.
     pub async fn list_authenticated_owner_visible_with_audience_context(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         mut filter: ListTopicsFilter,
@@ -231,7 +232,7 @@ impl ForumTopicAudienceListService {
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         filter.locale = Some(locale);
         self.list_visible(
-            tenant_id,
+            storage,
             security,
             viewer,
             filter,
@@ -289,7 +290,7 @@ impl ForumTopicAudienceListService {
         if !query.unread_only {
             let AdmittedTopicAudiencePage { page, admissions } = self
                 .list_visible_admitted(
-                    storage.for_adapter(),
+                    storage,
                     security.clone(),
                     viewer.clone(),
                     filter,
@@ -311,7 +312,7 @@ impl ForumTopicAudienceListService {
                 )
                 .await?;
             self.recheck_read_models(&topics, &admissions)?;
-            self.recheck_admissions(storage.for_adapter(), &viewer, None, &admissions)
+            self.recheck_admissions(storage, &viewer, None, &admissions)
                 .await?;
             return Ok(TopicUnreadCursorPage {
                 items: combine_unread_topic_models(topics, summaries)?,
@@ -333,7 +334,7 @@ impl ForumTopicAudienceListService {
             candidate_filter.after = candidate_after.clone();
             let AdmittedTopicAudiencePage { page, admissions } = self
                 .list_visible_admitted(
-                    storage.for_adapter(),
+                    storage,
                     security.clone(),
                     viewer.clone(),
                     candidate_filter,
@@ -410,7 +411,7 @@ impl ForumTopicAudienceListService {
             .await?;
 
         self.recheck_read_models(&topics, &selected_admissions)?;
-        self.recheck_admissions(storage.for_adapter(), &viewer, None, &selected_admissions)
+        self.recheck_admissions(storage, &viewer, None, &selected_admissions)
             .await?;
         Ok(TopicUnreadCursorPage {
             items: combine_unread_topic_models(topics, summaries)?,
@@ -437,7 +438,7 @@ impl ForumTopicAudienceListService {
 
     pub(super) async fn recheck_admissions(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         viewer: &ForumTopicAudienceViewer,
         scope: Option<&ForumTopicVisibilityScope>,
         admissions: &[TopicReadAdmission],
@@ -445,7 +446,7 @@ impl ForumTopicAudienceListService {
         for admission in admissions {
             if !self
                 .visibility
-                .exact_read_still_current(tenant_id, admission, scope, viewer)
+                .exact_read_still_current(storage.for_adapter(), admission, scope, viewer)
                 .await?
             {
                 return Err(topic_list_changed());
@@ -456,7 +457,7 @@ impl ForumTopicAudienceListService {
 
     async fn list_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         viewer: ForumTopicAudienceViewer,
         filter: ListTopicsFilter,
@@ -464,21 +465,14 @@ impl ForumTopicAudienceListService {
         audience: TopicListAudience<'_>,
     ) -> ForumResult<ForumTopicAudiencePage> {
         Ok(self
-            .list_visible_admitted(
-                tenant_id,
-                security,
-                viewer,
-                filter,
-                fallback_locale,
-                audience,
-            )
+            .list_visible_admitted(storage, security, viewer, filter, fallback_locale, audience)
             .await?
             .page)
     }
 
     async fn list_visible_admitted(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         viewer: ForumTopicAudienceViewer,
         filter: ListTopicsFilter,
@@ -487,7 +481,7 @@ impl ForumTopicAudienceListService {
     ) -> ForumResult<AdmittedTopicAudiencePage> {
         enforce_scope(&security, Resource::ForumTopics, Action::List)?;
         self.visibility
-            .validate_viewer_context(tenant_id, &viewer)?;
+            .validate_viewer_context(storage.for_adapter(), &viewer)?;
         if !(1..=MAX_FORUM_READ_LIMIT).contains(&filter.per_page) {
             return Err(ForumError::Validation(format!(
                 "Forum topic audience page size must be between 1 and {MAX_FORUM_READ_LIMIT}"
@@ -496,7 +490,10 @@ impl ForumTopicAudienceListService {
         let per_page = filter.per_page as usize;
         if matches!(audience, TopicListAudience::Storefront { .. })
             && !viewer.is_authenticated()
-            && !self.visibility.anonymous_reading_allowed(tenant_id).await?
+            && !self
+                .visibility
+                .anonymous_reading_allowed(storage.for_adapter())
+                .await?
         {
             return Ok(AdmittedTopicAudiencePage {
                 page: ForumTopicAudiencePage {
@@ -532,7 +529,7 @@ impl ForumTopicAudienceListService {
                 TopicListAudience::Storefront { channel_slug } => {
                     self.topic_service
                         .list_storefront_visible_with_locale_fallback(
-                            tenant_id,
+                            storage,
                             security.clone(),
                             candidate_filter,
                             fallback_locale,
@@ -543,7 +540,7 @@ impl ForumTopicAudienceListService {
                 TopicListAudience::Owner => {
                     self.topic_service
                         .list_with_locale_fallback(
-                            tenant_id,
+                            storage,
                             security.clone(),
                             candidate_filter,
                             fallback_locale,
@@ -559,7 +556,7 @@ impl ForumTopicAudienceListService {
             for topic in candidates.items {
                 let Some(admission) = self
                     .visibility
-                    .admit_exact_read(tenant_id, topic.id, scope.as_ref(), &viewer)
+                    .admit_exact_read(storage.for_adapter(), topic.id, scope.as_ref(), &viewer)
                     .await?
                 else {
                     continue;
@@ -592,7 +589,7 @@ impl ForumTopicAudienceListService {
             None
         };
 
-        self.recheck_admissions(tenant_id, &viewer, scope.as_ref(), &admissions)
+        self.recheck_admissions(storage, &viewer, scope.as_ref(), &admissions)
             .await?;
         Ok(AdmittedTopicAudiencePage {
             page: ForumTopicAudiencePage { items, next_cursor },

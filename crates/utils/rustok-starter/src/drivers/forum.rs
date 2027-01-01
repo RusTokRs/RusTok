@@ -101,6 +101,8 @@ pub async fn import_forum_topics(
     taxonomy_port: Arc<dyn ForumTaxonomyPort>,
     flex_runtime: Option<rustok_forum::ForumTopicFlexRuntime>,
 ) -> StarterResult<(usize, usize, usize)> {
+    let storage = StorageScope::try_from(tenant_id)
+        .map_err(|error| StarterError::Validation(error.to_string()))?;
     let topic_service = TopicService::new(db.clone(), event_bus.clone())
         .with_flex_runtime(flex_runtime)
         .with_taxonomy_port(taxonomy_port.clone());
@@ -123,7 +125,7 @@ pub async fn import_forum_topics(
         // Idempotency: check if topic with this title already exists in category
         let existing_topics = topic_service
             .list(
-                tenant_id,
+                storage,
                 security.clone(),
                 ListTopicsFilter {
                     category_id: Some(category_id),
@@ -146,7 +148,7 @@ pub async fn import_forum_topics(
 
         let created_topic = topic_service
             .create(
-                tenant_id,
+                storage,
                 security.clone(),
                 CreateTopicInput {
                     locale: locale.to_string(),
@@ -172,7 +174,7 @@ pub async fn import_forum_topics(
         for reply in &topic.replies {
             let created_reply = reply_service
                 .create(
-                    tenant_id,
+                    storage,
                     security.clone(),
                     created_topic.id,
                     CreateReplyInput {

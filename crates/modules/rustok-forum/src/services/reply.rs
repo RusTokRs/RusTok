@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -11,7 +11,9 @@ use uuid::Uuid;
 use rustok_api::locale::{
     available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback,
 };
-use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
+use rustok_api::{
+    Action, PLATFORM_FALLBACK_LOCALE, Resource, StorageScope, bound_table::begin_storage_write,
+};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
@@ -89,19 +91,19 @@ impl ReplyService {
     #[instrument(skip(self, security))]
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         reply_id: Uuid,
         locale: &str,
     ) -> ForumResult<ReplyResponse> {
-        self.get_with_locale_fallback(tenant_id, security, reply_id, locale, None)
+        self.get_with_locale_fallback(storage, security, reply_id, locale, None)
             .await
     }
 
     #[instrument(skip(self, security))]
     pub async fn get_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         reply_id: Uuid,
         locale: &str,
@@ -110,31 +112,31 @@ impl ReplyService {
         enforce_scope(&security, Resource::ForumReplies, Action::Read)?;
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
-        let reply = self.find_reply(tenant_id, reply_id).await?;
+        let reply = self.find_reply(storage, reply_id).await?;
         ensure_reply_readable(&reply, &security)?;
         let txn = super::revision::begin_localized_quote_read(&self.db).await?;
-        let bodies = self.load_bodies(&txn, tenant_id, reply_id).await?;
+        let bodies = self.load_bodies(&txn, storage, reply_id).await?;
         let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
             &txn,
-            tenant_id,
+            storage,
             crate::mentions::ForumContentTargetKind::Reply,
             &[reply_id],
         )
         .await?;
         let saved_quote_references = super::revision::saved_quote_references_in(
             &txn,
-            tenant_id,
+            storage,
             crate::mentions::ForumContentTargetKind::Reply,
             &quote_revision_ids,
         )
         .await?;
         txn.commit().await?;
         let solution_reply_id = self
-            .load_solution_reply_id_for_topic(tenant_id, reply.topic_id)
+            .load_solution_reply_id_for_topic(storage, reply.topic_id)
             .await?;
         let vote_summary = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
-            .reply_vote_summary(super::storage_scope(tenant_id)?, reply_id, security.user_id)
+            .reply_vote_summary(storage, reply_id, security.user_id)
             .await?;
         to_reply_response(
             reply,
@@ -152,7 +154,7 @@ impl ReplyService {
     #[instrument(skip(self, security))]
     pub async fn list_for_topic_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         filter: ListRepliesFilter,
@@ -170,20 +172,16 @@ impl ReplyService {
             items: replies,
             next_cursor,
         } = self
-            .fetch_reply_page(tenant_id, topic_id, &filter, None, &security)
+            .fetch_reply_page(storage, topic_id, &filter, None, &security)
             .await?;
         let solution_reply_id = self
-            .load_solution_reply_id_for_topic(tenant_id, topic_id)
+            .load_solution_reply_id_for_topic(storage, topic_id)
             .await?;
         let reply_ids: Vec<Uuid> = replies.iter().map(|reply| reply.id).collect();
-        let bodies_map = self.load_bodies_map(tenant_id, &reply_ids).await?;
+        let bodies_map = self.load_bodies_map(storage, &reply_ids).await?;
         let vote_summaries = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
-            .reply_vote_summaries(
-                super::storage_scope(tenant_id)?,
-                &reply_ids,
-                security.user_id,
-            )
+            .reply_vote_summaries(storage, &reply_ids, security.user_id)
             .await?;
 
         let items = replies
@@ -230,7 +228,7 @@ impl ReplyService {
     #[instrument(skip(self, security))]
     pub async fn list_response_for_topic_by_statuses_with_locale_fallback(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         topic_id: Uuid,
         filter: ListRepliesFilter,
@@ -248,24 +246,24 @@ impl ReplyService {
             items: replies,
             next_cursor,
         } = self
-            .fetch_reply_page(tenant_id, topic_id, &filter, statuses, &security)
+            .fetch_reply_page(storage, topic_id, &filter, statuses, &security)
             .await?;
         let solution_reply_id = self
-            .load_solution_reply_id_for_topic(tenant_id, topic_id)
+            .load_solution_reply_id_for_topic(storage, topic_id)
             .await?;
         let reply_ids: Vec<Uuid> = replies.iter().map(|reply| reply.id).collect();
         let txn = super::revision::begin_localized_quote_read(&self.db).await?;
-        let bodies_map = Self::load_bodies_map_in(&txn, tenant_id, &reply_ids).await?;
+        let bodies_map = Self::load_bodies_map_in(&txn, storage, &reply_ids).await?;
         let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
             &txn,
-            tenant_id,
+            storage,
             crate::mentions::ForumContentTargetKind::Reply,
             &reply_ids,
         )
         .await?;
         let saved_quote_references = super::revision::saved_quote_references_in(
             &txn,
-            tenant_id,
+            storage,
             crate::mentions::ForumContentTargetKind::Reply,
             &quote_revision_ids,
         )
@@ -273,11 +271,7 @@ impl ReplyService {
         txn.commit().await?;
         let vote_summaries = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
-            .reply_vote_summaries(
-                super::storage_scope(tenant_id)?,
-                &reply_ids,
-                security.user_id,
-            )
+            .reply_vote_summaries(storage, &reply_ids, security.user_id)
             .await?;
 
         let items = replies
@@ -303,27 +297,27 @@ impl ReplyService {
 
     pub(crate) async fn find_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<forum_reply::Model> {
-        Self::find_reply_in_conn(&self.db, tenant_id, reply_id).await
+        Self::find_reply_in_conn(&self.db, storage, reply_id).await
     }
 
     pub(crate) async fn find_reply_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<forum_reply::Model> {
-        Self::find_reply_in_conn(txn, tenant_id, reply_id).await
+        Self::find_reply_in_conn(txn, storage, reply_id).await
     }
 
     pub(crate) async fn find_reply_for_update_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<forum_reply::Model> {
         let query = forum_reply::Entity::find_by_id(reply_id)
-            .filter(forum_reply::Column::TenantId.eq(tenant_id));
+            .filter(storage.predicate::<forum_reply::Entity>());
         let reply = match txn.get_database_backend() {
             DatabaseBackend::Postgres => query.lock_exclusive().one(txn).await?,
             DatabaseBackend::Sqlite => query.one(txn).await?,
@@ -338,11 +332,11 @@ impl ReplyService {
 
     async fn find_reply_in_conn(
         conn: &impl sea_orm::ConnectionTrait,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<forum_reply::Model> {
         forum_reply::Entity::find_by_id(reply_id)
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+            .filter(storage.predicate::<forum_reply::Entity>())
             .one(conn)
             .await?
             .ok_or(ForumError::ReplyNotFound(reply_id))
@@ -351,26 +345,30 @@ impl ReplyService {
     #[instrument(skip_all)]
     pub(crate) async fn set_status_in_tx(
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         status: ReplyStatus,
     ) -> ForumResult<forum_reply::Model> {
-        let reply = Self::find_reply_in_tx(txn, tenant_id, reply_id).await?;
+        let reply = Self::find_reply_in_tx(txn, storage, reply_id).await?;
         let mut active: forum_reply::ActiveModel = reply.clone().into();
         active.status = Set(status);
         active.updated_at = Set(Utc::now().into());
-        active.update(txn).await?;
+        forum_reply::Entity::update(active)
+            .validate()?
+            .filter(storage.predicate::<forum_reply::Entity>())
+            .exec_without_returning(txn)
+            .await?;
         Ok(reply)
     }
 
     async fn load_bodies(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ForumResult<Vec<forum_reply_body::Model>> {
-        Ok(forum_reply_body::Entity::find()
-            .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
+        Ok(storage
+            .rows::<forum_reply_body::Entity>()
             .filter(forum_reply_body::Column::ReplyId.eq(reply_id))
             .all(txn)
             .await?)
@@ -378,10 +376,10 @@ impl ReplyService {
 
     async fn load_solution_reply_id_for_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ForumResult<Option<Uuid>> {
-        Ok(crate::services::storage_scope(tenant_id)?
+        Ok(storage
             .rows::<forum_solution::Entity>()
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .one(&self.db)
@@ -396,7 +394,7 @@ impl ReplyService {
     /// including callers that request explicit statuses.
     async fn fetch_reply_page(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
         filter: &ListRepliesFilter,
         statuses: Option<&[ReplyStatus]>,
@@ -405,8 +403,8 @@ impl ReplyService {
         // The 100-item cap must hold at the owner boundary, not only at DTO
         // deserialization: Rust callers can construct the filter directly.
         let per_page = filter.per_page.clamp(1, MAX_FORUM_READ_LIMIT);
-        let mut query = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        let mut query = storage
+            .rows::<forum_reply::Entity>()
             .filter(forum_reply::Column::TopicId.eq(topic_id))
             .filter(reply_owner_read_condition(security));
 
@@ -464,22 +462,22 @@ impl ReplyService {
 
     async fn load_bodies_map(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_ids: &[Uuid],
     ) -> ForumResult<HashMap<Uuid, Vec<forum_reply_body::Model>>> {
-        Self::load_bodies_map_in(&self.db, tenant_id, reply_ids).await
+        Self::load_bodies_map_in(&self.db, storage, reply_ids).await
     }
 
     async fn load_bodies_map_in(
         conn: &impl ConnectionTrait,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_ids: &[Uuid],
     ) -> ForumResult<HashMap<Uuid, Vec<forum_reply_body::Model>>> {
         if reply_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows = forum_reply_body::Entity::find()
-            .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
+        let rows = storage
+            .rows::<forum_reply_body::Entity>()
             .filter(forum_reply_body::Column::ReplyId.is_in(reply_ids.to_vec()))
             .all(conn)
             .await?;
@@ -493,13 +491,13 @@ impl ReplyService {
     async fn upsert_body_in_tx(
         &self,
         txn: &DatabaseTransaction,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         locale: &str,
         body: String,
     ) -> ForumResult<()> {
-        let existing = forum_reply_body::Entity::find()
-            .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
+        let existing = storage
+            .rows::<forum_reply_body::Entity>()
             .filter(forum_reply_body::Column::ReplyId.eq(reply_id))
             .filter(forum_reply_body::Column::Locale.eq(locale))
             .one(txn)
@@ -511,20 +509,27 @@ impl ReplyService {
                 let mut active: forum_reply_body::ActiveModel = existing.into();
                 active.body = Set(body);
                 active.updated_at = Set(now.into());
-                active.update(txn).await?;
+                forum_reply_body::Entity::update(active)
+                    .validate()?
+                    .filter(storage.predicate::<forum_reply_body::Entity>())
+                    .exec_without_returning(txn)
+                    .await?;
             }
             None => {
-                forum_reply_body::ActiveModel {
-                    id: Set(Uuid::new_v4()),
-                    reply_id: Set(reply_id),
-                    tenant_id: Set(tenant_id),
-                    locale: Set(locale.to_string()),
-                    body: Set(body),
-                    created_at: Set(now.into()),
-                    updated_at: Set(now.into()),
-                }
-                .insert(txn)
-                .await?;
+                storage
+                    .insert_legacy_on::<forum_reply_body::Entity>(
+                        txn,
+                        forum_reply_body::ActiveModel {
+                            id: Set(Uuid::new_v4()),
+                            reply_id: Set(reply_id),
+                            locale: Set(locale.to_string()),
+                            body: Set(body),
+                            created_at: Set(now.into()),
+                            updated_at: Set(now.into()),
+                            ..Default::default()
+                        },
+                    )
+                    .await?;
             }
         }
 
@@ -618,17 +623,12 @@ impl ReplyService {
 
     pub(crate) async fn available_locales_for_replies(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         reply_ids: &[Uuid],
     ) -> ForumResult<Vec<(Uuid, Vec<String>)>> {
         enforce_scope(&security, Resource::ForumReplies, Action::Manage)?;
 
-        if tenant_id.is_nil() {
-            return Err(ForumError::Validation(
-                "Forum reply locale enumeration requires a non-nil tenant id".to_string(),
-            ));
-        }
         if reply_ids.len() > Self::MAX_FORUM_REPLY_LOCALE_ENUMERATION_IDS {
             return Err(ForumError::Validation(format!(
                 "Forum reply locale enumeration exceeds {} reply ids: {}",
@@ -654,8 +654,8 @@ impl ReplyService {
             }
         }
 
-        let existing = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        let existing = storage
+            .rows::<forum_reply::Entity>()
             .filter(forum_reply::Column::Id.is_in(reply_ids.to_vec()))
             .all(&self.db)
             .await?;
@@ -669,7 +669,7 @@ impl ReplyService {
             }
         }
 
-        let mut bodies_by_reply = self.load_bodies_map(tenant_id, reply_ids).await?;
+        let mut bodies_by_reply = self.load_bodies_map(storage, reply_ids).await?;
         let mut result = Vec::with_capacity(reply_ids.len());
         for reply_id in reply_ids {
             let bodies = bodies_by_reply.remove(reply_id).unwrap_or_default();
@@ -688,7 +688,7 @@ impl ReplyService {
     #[instrument(skip_all)]
     pub(crate) async fn update_with_inline_relations(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
         security: SecurityContext,
         input: UpdateReplyCommandInput,
@@ -700,14 +700,14 @@ impl ReplyService {
             )
             .with_taxonomy_port(self.taxonomy_port.clone());
         let author_viewer = visibility.author_edit_viewer(
-            tenant_id,
+            storage.for_adapter(),
             &security,
             Resource::ForumReplies,
             self.quote_context.clone(),
         )?;
         let (input, quote_inputs) = input.into_parts();
         let locale = normalize_locale(&input.locale)?;
-        let existing = self.find_reply(tenant_id, reply_id).await?;
+        let existing = self.find_reply(storage, reply_id).await?;
         // Optimistic-concurrency fence: the in-transaction re-read below
         // must still carry this `updated_at`, otherwise a concurrent edit
         // (or status transition) committed in between would be silently
@@ -728,7 +728,7 @@ impl ReplyService {
 
         let max_edit_window_minutes = self
             .settings
-            .module_settings(tenant_id)
+            .module_settings(storage.for_adapter())
             .await?
             .max_edit_window_minutes;
         enforce_author_edit_window(
@@ -746,14 +746,14 @@ impl ReplyService {
             let admission = if let Some(viewer) = &author_viewer {
                 Some(
                     visibility
-                        .admit_exact_read(tenant_id, existing.topic_id, None, viewer)
+                        .admit_exact_read(storage.for_adapter(), existing.topic_id, None, viewer)
                         .await?
                         .ok_or(ForumError::ReplyNotFound(reply_id))?,
                 )
             } else {
                 None
             };
-            let response = self.get(tenant_id, security, reply_id, &locale).await?;
+            let response = self.get(storage, security, reply_id, &locale).await?;
             if let (Some(viewer), Some(admission)) = (&author_viewer, &admission)
                 && (response.id != existing.id
                     || response.topic_id != existing.topic_id
@@ -761,7 +761,7 @@ impl ReplyService {
                     || response.status != existing.status.to_string()
                     || response.is_deleted
                     || !visibility
-                        .exact_read_still_current(tenant_id, admission, None, viewer)
+                        .exact_read_still_current(storage.for_adapter(), admission, None, viewer)
                         .await?)
             {
                 return Err(ForumError::ReplyNotFound(reply_id));
@@ -771,7 +771,7 @@ impl ReplyService {
 
         let (document, stored_body) = if let Some(content) = input.content {
             let document = crate::richtext::normalize_discussion(content)?;
-            ForumContentLimits::resolve(&self.settings, tenant_id)
+            ForumContentLimits::resolve(&self.settings, storage.for_adapter())
                 .await?
                 .validate_body(
                     &crate::richtext::project_discussion(document.clone())?.plain_text,
@@ -779,8 +779,8 @@ impl ReplyService {
             let stored_body = crate::richtext::serialize_discussion(document.clone())?;
             (document, Some(stored_body))
         } else {
-            let body = forum_reply_body::Entity::find()
-                .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
+            let body = storage
+                .rows::<forum_reply_body::Entity>()
                 .filter(forum_reply_body::Column::ReplyId.eq(reply_id))
                 .filter(forum_reply_body::Column::Locale.eq(&locale))
                 .one(&self.db)
@@ -795,7 +795,7 @@ impl ReplyService {
         };
         let resolved = super::relation_quote_input::resolve_inline_update_quotes(
             &self.db,
-            tenant_id,
+            storage.for_adapter(),
             crate::mentions::ForumContentTarget::reply(reply_id),
             &locale,
             quote_inputs,
@@ -809,7 +809,7 @@ impl ReplyService {
         .with_mention_reader(self.mention_reader.clone());
         let prepared_relations = relation_service
             .prepare(
-                tenant_id,
+                storage.for_adapter(),
                 crate::mentions::ForumContentTarget::reply(reply_id),
                 &locale,
                 &document,
@@ -824,11 +824,11 @@ impl ReplyService {
             );
 
         let initial_topic_id = existing.topic_id;
-        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
-        super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
+        let txn = begin_storage_write(&self.db).await?;
+        super::category_audience::lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         let locked_topic = super::topic_facade::TopicService::find_topic_for_update_in_tx(
             &txn,
-            super::storage_scope(tenant_id)?,
+            storage,
             initial_topic_id,
         )
         .await?;
@@ -840,19 +840,19 @@ impl ReplyService {
         )?;
         super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             &[initial_topic_id],
         )
         .await?;
         super::relation_quote_input::lock_source_and_assert_latest_in_tx(
             &txn,
-            tenant_id,
+            storage.for_adapter(),
             crate::mentions::ForumContentTarget::reply(reply_id),
             &locale,
             quote_expectation,
         )
         .await?;
-        let existing = Self::find_reply_for_update_in_tx(&txn, tenant_id, reply_id).await?;
+        let existing = Self::find_reply_for_update_in_tx(&txn, storage, reply_id).await?;
         if existing.topic_id != initial_topic_id {
             return Err(ForumError::TopicUpdateConflict(initial_topic_id));
         }
@@ -874,20 +874,25 @@ impl ReplyService {
             existing.author_id,
             existing.created_at,
             self.settings
-                .module_settings_in_tx(&txn, tenant_id)
+                .module_settings_in_tx(&txn, storage.for_adapter())
                 .await?
                 .max_edit_window_minutes,
             Utc::now(),
         )?;
         if let Some(viewer) = &author_viewer
             && !visibility
-                .is_topic_owner_visible_in_tx(&txn, tenant_id, existing.topic_id, viewer)
+                .is_topic_owner_visible_in_tx(
+                    &txn,
+                    storage.for_adapter(),
+                    existing.topic_id,
+                    viewer,
+                )
                 .await?
         {
             return Err(ForumError::ReplyNotFound(reply_id));
         }
         if has_content_change {
-            ForumContentLimits::resolve_in_tx(&self.settings, &txn, tenant_id)
+            ForumContentLimits::resolve_in_tx(&self.settings, &txn, storage.for_adapter())
                 .await?
                 .validate_body(
                     &crate::richtext::project_discussion(document.clone())?.plain_text,
@@ -895,8 +900,8 @@ impl ReplyService {
         }
         let topic_id = existing.topic_id;
 
-        let existing_body_row = forum_reply_body::Entity::find()
-            .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
+        let existing_body_row = storage
+            .rows::<forum_reply_body::Entity>()
             .filter(forum_reply_body::Column::ReplyId.eq(reply_id))
             .filter(forum_reply_body::Column::Locale.eq(&locale))
             .one(&txn)
@@ -925,13 +930,13 @@ impl ReplyService {
             // unreviewed content that stays `Approved`.
             let category = super::category::CategoryService::find_category_for_update_in_tx(
                 &txn,
-                super::storage_scope(tenant_id)?,
+                storage,
                 locked_topic.category_id,
             )
             .await?;
             let pre_moderation_enabled = self
                 .settings
-                .module_settings_in_tx(&txn, tenant_id)
+                .module_settings_in_tx(&txn, storage.for_adapter())
                 .await?
                 .pre_moderation_enabled;
             repended_for_moderation = category.moderated || pre_moderation_enabled;
@@ -941,15 +946,19 @@ impl ReplyService {
         // and relation observers must never see an unreviewed edit as Approved.
         // The source lock and enclosing transaction also roll this transition
         // back if body persistence or relation admission fails.
-        let mut active: forum_reply::ActiveModel = existing.into();
+        let mut active: forum_reply::ActiveModel = existing.clone().into();
         active.updated_at = Set(Utc::now().into());
         if repended_for_moderation {
             active.status = Set(ReplyStatus::Pending);
         }
-        let updated = active.update(&txn).await?;
+        forum_reply::Entity::update(active)
+            .validate()?
+            .filter(storage.predicate::<forum_reply::Entity>())
+            .exec_without_returning(&txn)
+            .await?;
 
         if body_changed && let Some(stored_body) = stored_body {
-            self.upsert_body_in_tx(&txn, tenant_id, reply_id, &locale, stored_body)
+            self.upsert_body_in_tx(&txn, storage, reply_id, &locale, stored_body)
                 .await?;
         }
         relation_service
@@ -959,7 +968,7 @@ impl ReplyService {
             // Counter guards query canonical rows: persist Pending before applying
             // the same public-state effects as an explicit moderation transition.
             let category_id = super::reply_publication::apply_publication_change_in_tx(
-                &txn, tenant_id, &updated, false,
+                &txn, storage, &existing, false,
             )
             .await?;
             // Publish the actual transition alongside the content, journal,
@@ -967,7 +976,7 @@ impl ReplyService {
             self.event_bus
                 .publish_in_tx(
                     &txn,
-                    tenant_id,
+                    storage.for_adapter(),
                     security.user_id,
                     DomainEvent::ForumReplyStatusChanged {
                         reply_id,
@@ -981,7 +990,7 @@ impl ReplyService {
             super::projection_invalidation::publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security.user_id,
                 category_id,
             )
@@ -990,13 +999,13 @@ impl ReplyService {
         super::projection_invalidation::publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             security.user_id,
             topic_id,
         )
         .await?;
         txn.commit().await?;
-        self.get(tenant_id, security, reply_id, &locale).await
+        self.get(storage, security, reply_id, &locale).await
     }
 }
 

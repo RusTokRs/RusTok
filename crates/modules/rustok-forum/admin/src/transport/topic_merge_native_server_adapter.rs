@@ -6,8 +6,7 @@ use crate::topic_merge_model::{
 
 #[cfg(feature = "ssr")]
 use super::native_server_support::{
-    parse_uuid, require_expected_session, require_forum_module_enabled, require_permission,
-    require_tenant_scope, runtime,
+    parse_uuid, require_expected_session, require_forum_module_enabled, require_permission, runtime,
 };
 #[cfg(feature = "ssr")]
 use super::topic_candidates::{FORUM_ADMIN_CURSOR_PAGE_SIZE, ForumCursorPageCollector};
@@ -44,7 +43,8 @@ pub(super) async fn fetch_topic_merge_candidates_native(
             .await
             .map_err(ServerFnError::new)?;
 
-        require_tenant_scope(&auth, &tenant)?;
+        let storage = rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+            .map_err(ServerFnError::new)?;
         require_expected_session(&auth, expected_session_id.as_deref())?;
         let (host, event_bus) = runtime()?;
         require_forum_module_enabled(&host, tenant.id).await?;
@@ -62,7 +62,7 @@ pub(super) async fn fetch_topic_merge_candidates_native(
         loop {
             let page = service
                 .list_with_locale_fallback(
-                    tenant.id,
+                    storage,
                     rustok_core::SecurityContext::from_permission_snapshot(
                         Some(auth.user_id),
                         &auth.permissions,

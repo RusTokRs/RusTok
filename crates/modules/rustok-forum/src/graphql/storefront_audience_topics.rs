@@ -109,7 +109,7 @@ impl ForumStorefrontAudienceTopicsQuery {
             )?;
             service
                 .list_authenticated_storefront_visible_with_audience_context(
-                    tenant_id,
+                    storage,
                     SecurityContext::from_permission_snapshot(
                         Some(auth.user_id),
                         &auth.permissions,
@@ -122,7 +122,7 @@ impl ForumStorefrontAudienceTopicsQuery {
         } else {
             service
                 .list_public_storefront_visible_with_locale_fallback(
-                    tenant_id,
+                    storage,
                     filter,
                     Some(default_locale),
                     request.and_then(|request| request.channel_slug.as_deref()),

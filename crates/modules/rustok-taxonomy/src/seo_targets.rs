@@ -7,10 +7,10 @@ use rustok_seo_targets::{
     ProductCategorySeoCopy, ProductCategorySeoCopyReader, ProductCategorySeoImageReader,
     SeoBulkSummaryPage, SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
     SeoSitemapCandidateRecord, SeoTargetAlternateRoute, SeoTargetBulkPageRequest,
-    SeoTargetCapabilities, SeoTargetError, SeoTargetLoadRequest, SeoTargetOpenGraphRecord,
-    SeoTargetProvider, SeoTargetResult as AnyResult, SeoTargetRouteResolveRequest,
-    SeoTargetRuntimeContext, SeoTargetSitemapRequest, SeoTargetSlug, SeoTemplateFieldMap,
-    builtin_slug, populate_image_template_fields, schema,
+    SeoTargetCapabilities, SeoTargetError, SeoTargetLoadRequest, SeoTargetLoadScope,
+    SeoTargetOpenGraphRecord, SeoTargetProvider, SeoTargetResult as AnyResult,
+    SeoTargetRouteResolveRequest, SeoTargetRuntimeContext, SeoTargetSitemapRequest, SeoTargetSlug,
+    SeoTemplateFieldMap, builtin_slug, populate_image_template_fields, schema,
 };
 
 use crate::TaxonomyScopeType;
@@ -48,6 +48,16 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetLoadRequest<'_>,
     ) -> AnyResult<Option<SeoLoadedTargetRecord>> {
+        let publication = if matches!(request.scope, SeoTargetLoadScope::PublicRoute) {
+            match runtime.route_publication(request.tenant_id, request.channel_slug, request.locale)
+            {
+                rustok_seo_targets::SeoRoutePublication::Independent => None,
+                rustok_seo_targets::SeoRoutePublication::Selected(policy) => Some(policy),
+                rustok_seo_targets::SeoRoutePublication::Unavailable => return Ok(None),
+            }
+        } else {
+            None
+        };
         let terms = taxonomy_term::Entity::find()
             .filter(taxonomy_term::Column::TenantId.eq(request.tenant_id))
             .filter(taxonomy_term::Column::Id.eq(request.target_id))
@@ -60,7 +70,7 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
             return Ok(None);
         };
 
-        let categories = TaxonomyOwnerCategoryReader::load_scoped_categories_in(
+        let categories = TaxonomyOwnerCategoryReader::load_scoped_categories_in_with_publication(
             &runtime.db,
             request.tenant_id,
             term.scope_type,
@@ -68,6 +78,7 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
             Some(&[request.target_id]),
             request.locale,
             Some(request.default_locale),
+            publication,
         )
         .await
         .map_err(SeoTargetError::provider)?;
@@ -111,6 +122,9 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         let alternates = if !all_translations.is_empty() {
             all_translations
                 .into_iter()
+                .filter(|translation| {
+                    publication.is_none_or(|policy| policy.admits(&translation.locale))
+                })
                 .map(|translation| SeoTargetAlternateRoute {
                     locale: translation.locale,
                     route: format!("/categories/{}", translation.slug),
@@ -204,12 +218,22 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         let Some(slug) = category_route_slug(request.route) else {
             return Ok(None);
         };
+        let publication = match runtime.route_publication(
+            request.tenant_id,
+            request.channel_slug,
+            request.locale,
+        ) {
+            rustok_seo_targets::SeoRoutePublication::Independent => None,
+            rustok_seo_targets::SeoRoutePublication::Selected(policy) => Some(policy),
+            rustok_seo_targets::SeoRoutePublication::Unavailable => return Ok(None),
+        };
         let matched = resolve_category_seo_route(
             &runtime.db,
             request.tenant_id,
             request.locale,
             request.default_locale,
             slug,
+            publication,
         )
         .await?;
         Ok(matched.map(|target_id| SeoRouteMatchRecord {
@@ -400,12 +424,17 @@ async fn resolve_category_seo_route(
     locale: &str,
     default_locale: &str,
     slug: &str,
+    publication: Option<&rustok_api::SiteLocaleAdmission>,
 ) -> AnyResult<Option<Uuid>> {
     let locale = normalize_term_locale(locale)
         .ok_or_else(|| SeoTargetError::provider("invalid Category SEO route locale"))?;
     let default_locale = normalize_term_locale(default_locale)
         .ok_or_else(|| SeoTargetError::provider("invalid Category SEO default locale"))?;
-    for candidate in resolve_locale_candidates(&locale, Some(&default_locale)) {
+    let candidates = match publication {
+        Some(policy) => policy.exact_candidates(&locale),
+        None => resolve_locale_candidates(&locale, Some(&default_locale)),
+    };
+    for candidate in candidates {
         let rows = taxonomy_term_route_key::Entity::find()
             .filter(taxonomy_term_route_key::Column::TenantId.eq(tenant_id))
             .filter(taxonomy_term_route_key::Column::Kind.eq(TaxonomyTermKind::Category))
@@ -500,29 +529,68 @@ mod category_route_tests {
         }
         txn.commit().await.expect("commit");
         assert_eq!(
-            resolve_category_seo_route(&db, tenant, "fr", "en", "shoes")
+            resolve_category_seo_route(&db, tenant, "fr", "en", "shoes", None)
                 .await
                 .unwrap(),
             Some(fr)
         );
         assert_eq!(
-            resolve_category_seo_route(&db, tenant, "de", "en", "shoes")
+            resolve_category_seo_route(&db, tenant, "de", "en", "shoes", None)
                 .await
                 .unwrap(),
             Some(en)
         );
         assert_eq!(
-            resolve_category_seo_route(&db, tenant, "en", "en", "old-shoes")
+            resolve_category_seo_route(&db, tenant, "en", "en", "old-shoes", None)
                 .await
                 .unwrap(),
             Some(en)
         );
         assert_eq!(
-            resolve_category_seo_route(&db, Uuid::new_v4(), "en", "en", "shoes")
+            resolve_category_seo_route(&db, Uuid::new_v4(), "en", "en", "shoes", None)
                 .await
                 .unwrap(),
             None
         );
+
+        let scope = rustok_api::ChannelPublicationScope {
+            tenant_id: tenant,
+            channel_id: Uuid::new_v4(),
+            slug: "web".into(),
+            revision: 1,
+        };
+        let tag = |s| rustok_api::RuntimeLocale::new(s).unwrap();
+        let policy = rustok_api::SiteLocaleAdmission::new(["fr-CA", "fr", "ru"], "ru".into())
+            .with_channel_policy(scope, [(tag("fr-CA"), tag("fr"))].into_iter().collect())
+            .unwrap();
+        assert_eq!(
+            resolve_category_seo_route(&db, tenant, "fr-CA", "en", "shoes", Some(&policy))
+                .await
+                .unwrap(),
+            Some(fr)
+        );
+        assert_eq!(
+            resolve_category_seo_route(&db, tenant, "fr-CA", "en", "old-shoes", Some(&policy))
+                .await
+                .unwrap(),
+            None
+        );
+        let selected = TaxonomyOwnerCategoryReader::load_scoped_categories_in_with_publication(
+            &db,
+            tenant,
+            TaxonomyScopeType::Module,
+            Some("product"),
+            Some(&[en, fr]),
+            "fr-CA",
+            Some("en"),
+            Some(&policy),
+        )
+        .await
+        .unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].id, fr);
+        assert_eq!(selected[0].effective_locale, "fr");
+        assert_eq!(selected[0].available_locales, ["fr"]);
 
         let txn = db.begin().await.expect("transaction");
         crate::sync_module_category_in_tx(
@@ -547,13 +615,13 @@ mod category_route_tests {
         .expect("second scope category");
         txn.commit().await.expect("commit");
         assert_eq!(
-            resolve_category_seo_route(&db, tenant, "en", "fr", "shoes")
+            resolve_category_seo_route(&db, tenant, "en", "fr", "shoes", None)
                 .await
                 .unwrap(),
             None
         );
         assert_eq!(
-            resolve_category_seo_route(&db, tenant, "fr", "en", "shoes")
+            resolve_category_seo_route(&db, tenant, "fr", "en", "shoes", None)
                 .await
                 .unwrap(),
             Some(fr)

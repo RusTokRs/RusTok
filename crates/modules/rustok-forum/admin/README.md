@@ -34,9 +34,9 @@ Leptos admin UI package for the `rustok-forum` module.
 - `admin/src/transport.rs` is the only UI-facing transport facade, selects exactly one topic-merge or reply-create transport per compile profile, and exposes slug rename, split, fork and reply-range GraphQL adapters without fallback.
 - `admin/src/transport/native_server_support.rs` owns the shared trusted auth, tenant, module, permission and runtime extraction used by native Forum admin operations.
 - `admin/src/transport/topic_merge_native_server_adapter.rs` calls `TopicService` plus `ForumTopicMergeService` directly after the shared native checks.
-- `admin/src/transport/reply_create_native_server_adapter.rs` calls `ReplyService` directly with request-derived tenant and actor scope.
+- `admin/src/transport/reply_create_native_server_adapter.rs` calls `ReplyService` with the admitted `StorageScope` and the caller’s permissions.
 - `admin/src/transport/topic_merge_graphql_adapter.rs` preserves CSR/headless parity through `mergeForumTopic` and `mergeForumTopicResolvingSolution`.
-- `admin/src/transport/graphql_adapter.rs` preserves reply-create CSR/headless parity through `createForumReply`; tenant scope is resolved from the trusted GraphQL request context unless an exact matching tenant UUID is supplied by a headless client.
+- `admin/src/transport/graphql_adapter.rs` preserves reply-create CSR/headless parity through `createForumReply`; the host admits the request and binds it to storage.
 - `admin/src/transport/topic_slug_rename_graphql_adapter.rs` loads bounded localized topic candidates and sends `renameForumTopicSlug(topicId, input)` with the authenticated request.
 - Category create and update send `createForumCategory(input)` and `updateForumCategory(id, input)` through the authenticated GraphQL transport. The backend binds storage and returns the saved category projection.
 - Category archive, restore and delete send the category ID through the same authenticated transport. The backend binds storage and applies the action to the complete subtree.

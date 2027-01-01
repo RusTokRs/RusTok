@@ -287,23 +287,20 @@ fn publication_for_route(
     channel_slug: Option<&str>,
     locale: &str,
 ) -> AnyResult<RoutePublication> {
-    match (channel_slug, runtime.publication.as_ref()) {
-        (None, None) => Ok(RoutePublication::Independent),
-        (Some(slug), Some(admission)) => {
-            if !admission
+    match runtime.route_publication(tenant_id, channel_slug, locale) {
+        rustok_seo_targets::SeoRoutePublication::Independent => Ok(RoutePublication::Independent),
+        rustok_seo_targets::SeoRoutePublication::Selected(admission) => {
+            let slug = admission
                 .channel_scope()
-                .is_some_and(|scope| scope.tenant_id == tenant_id && scope.slug == slug)
-                || !admission.admits(locale)
-            {
-                return Ok(RoutePublication::Unavailable);
-            }
+                .map(|scope| scope.slug.as_str())
+                .ok_or_else(|| SeoTargetError::provider("missing selected publication scope"))?;
             crate::PagePublicationLocales::from_delivery_admission(
                 tenant_id, slug, admission, locale,
             )
             .map(RoutePublication::Selected)
             .map_err(SeoTargetError::provider)
         }
-        _ => Ok(RoutePublication::Unavailable),
+        rustok_seo_targets::SeoRoutePublication::Unavailable => Ok(RoutePublication::Unavailable),
     }
 }
 

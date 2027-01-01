@@ -152,7 +152,7 @@ impl SubscriptionService {
             self.audience_facts.clone(),
         )
         .with_taxonomy_port(self.taxonomy_port.clone())
-        .is_authenticated_category_visible_in_tx(&txn, storage.for_adapter(), category_id, &viewer)
+        .is_authenticated_category_visible_in_tx(&txn, storage, category_id, &viewer)
         .await?
         {
             return Err(ForumError::CategoryNotFound(category_id));
@@ -298,7 +298,7 @@ impl SubscriptionService {
             self.audience_facts.clone(),
         )
         .with_taxonomy_port(self.taxonomy_port.clone())
-        .is_category_visible(storage.for_adapter(), category_id, &viewer)
+        .is_category_visible(storage, category_id, &viewer)
         .await?
         {
             return Err(ForumError::CategoryNotFound(category_id));

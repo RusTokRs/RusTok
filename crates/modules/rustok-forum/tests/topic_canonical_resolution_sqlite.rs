@@ -99,7 +99,7 @@ async fn create_topic(
     Ok(TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
             CreateTopicInput {
                 locale: "en".to_string(),
@@ -236,7 +236,7 @@ async fn merged_topic_ids_resolve_to_one_visible_canonical_target() -> TestResul
 
     let (selected_resolution, selected) = service
         .get_with_canonical_resolution_and_locale_fallback(
-            tenant_id,
+            storage,
             admin.clone(),
             topic_a,
             "en",
@@ -249,7 +249,7 @@ async fn merged_topic_ids_resolve_to_one_visible_canonical_target() -> TestResul
 
     let storefront = service
         .get_storefront_visible_with_locale_fallback(
-            tenant_id,
+            storage,
             admin.clone(),
             topic_a,
             "en",

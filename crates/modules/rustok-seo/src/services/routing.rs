@@ -1344,7 +1344,7 @@ mod tests {
 
         let topic = TopicService::new(db.clone(), event_bus.clone())
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security,
                 CreateTopicInput {
                     locale: "en".to_string(),
@@ -1505,7 +1505,7 @@ mod tests {
 
         let topic = TopicService::new(db.clone(), event_bus.clone())
             .create(
-                tenant_id,
+                rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
                 security,
                 CreateTopicInput {
                     locale: "en".to_string(),

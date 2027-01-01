@@ -173,7 +173,7 @@ async fn forum_reindex_atomically_replaces_legacy_routes_with_owner_canonical_ro
         .id;
     let topic_id = TopicService::new(test.db.clone(), bus.clone())
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
             CreateTopicInput {
                 locale: "en".into(),
@@ -192,7 +192,7 @@ async fn forum_reindex_atomically_replaces_legacy_routes_with_owner_canonical_ro
         .id;
     let reply_id = ReplyService::new(test.db.clone(), bus)
         .create(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin,
             topic_id,
             CreateReplyInput {

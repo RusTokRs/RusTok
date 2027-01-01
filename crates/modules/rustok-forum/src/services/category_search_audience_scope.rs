@@ -58,7 +58,11 @@ impl ForumSearchCategoryAudienceScopeService {
     ) -> ForumResult<ForumSearchCategoryScope> {
         let tree = self
             .category_reads
-            .tree_public_storefront_visible_with_locale_fallback(tenant_id, locale, fallback_locale)
+            .tree_public_storefront_visible_with_locale_fallback(
+                super::storage_scope(tenant_id)?,
+                locale,
+                fallback_locale,
+            )
             .await?;
         expand_search_category_scope_from_visible_tree(&tree.roots, category_ids)
     }
@@ -77,7 +81,7 @@ impl ForumSearchCategoryAudienceScopeService {
         let tree = self
             .category_reads
             .tree_authenticated_owner_visible_with_audience_context(
-                tenant_id,
+                super::storage_scope(tenant_id)?,
                 security,
                 context,
                 CategoryTreeQuery {
