@@ -18,7 +18,7 @@ import {
   parseSettingsObject
 } from './module-settings-json';
 import type { BeginWorkspaceWrite } from './workspace-command';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 
 import { Badge } from '@/shared/ui/shadcn/badge';

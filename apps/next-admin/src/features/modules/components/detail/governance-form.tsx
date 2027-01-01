@@ -7,7 +7,7 @@ import {
   useRef,
   useState
 } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { IconShield } from '@tabler/icons-react';
 

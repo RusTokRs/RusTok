@@ -12,7 +12,7 @@ import {
 } from '@/shared/ui/shadcn/dialog';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Button } from '@/shared/ui/shadcn/button';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { roleMutationFailureDetail } from '../api/mutation-error';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import {

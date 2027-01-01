@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { useTranslations } from '@rustok/next-fluent/client';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { requestConfirmedLogout } from '@/shared/api/auth-session';
 
 /** Capture the displayed lineage, not a newly fetched identity. A stale

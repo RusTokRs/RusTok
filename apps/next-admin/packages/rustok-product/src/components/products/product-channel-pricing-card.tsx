@@ -12,7 +12,7 @@ import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import { Loader2, Tags } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import type {
   ActivePriceList,
   PricingAdjustmentPreview,

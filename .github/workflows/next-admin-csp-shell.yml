@@ -7,6 +7,7 @@ on:
       - 'apps/next-admin/src/app/layout.tsx'
       - 'apps/next-admin/src/app/loading.tsx'
       - 'apps/next-admin/src/shared/lib/themes/**'
+      - 'apps/next-admin/src/shared/ui/toast/**'
       - 'apps/next-admin/src/styles/globals.css'
       - 'apps/next-admin/messages/**'
       - 'apps/next-admin/package.json'
@@ -29,7 +30,7 @@ env:
 
 jobs:
   shell:
-    name: Next Admin production shell theme and loading
+    name: Next Admin production shell theme, loading and notifications
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -48,10 +49,12 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Verify Next source CSP gate
         run: node ../../scripts/verify/verify-csp-next-style-boundary.mjs
+      - name: Verify notification state and promise outcomes
+        run: node --experimental-strip-types --test src/shared/ui/toast/store.test.mjs
       - name: Typecheck Next Admin
         run: npm run typecheck
       - name: Lint affected shell
-        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts
+        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts src/shared/ui/toast/store.ts src/shared/ui/toast/toaster.tsx
       - name: Install Chromium
         run: npx --no-install playwright install --with-deps chromium
       - name: Build production host and verify focused browser shell cases

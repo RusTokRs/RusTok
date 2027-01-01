@@ -22,7 +22,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { UserRoleDialog } from './user-role-dialog';
 

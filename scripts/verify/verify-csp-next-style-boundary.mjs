@@ -334,13 +334,24 @@ requireMarkers("apps/next-admin/src/shared/ui/forms/form-textarea.tsx", [
 forbidMarkers("apps/next-admin/src/shared/ui/forms/form-textarea.tsx", [
   "style={{ resize }}",
 ]);
-requireMarkers("apps/next-admin/src/shared/ui/shadcn/sonner.tsx", [
-  "type RusTokToasterProps = Omit<ToasterProps, 'style'>",
-  "[--normal-bg:var(--popover)]",
-  "[--normal-text:var(--popover-foreground)]",
-  "[--normal-border:var(--border)]",
+requireMarkers("apps/next-admin/src/shared/ui/toast/toaster.tsx", [
+  "useSyncExternalStore",
+  "toastStore.getSnapshot",
+  "data-admin-toast={entry.kind}",
+  "bg-popover text-popover-foreground",
+  "toastStore.dismiss(entry.id)",
 ]);
-forbidMarkers("apps/next-admin/src/shared/ui/shadcn/sonner.tsx", ["style="]);
+forbidMarkers("apps/next-admin/src/shared/ui/toast/toaster.tsx", ["style="]);
+forbidMarkers("apps/next-admin/package.json", ['"sonner"']);
+forbidMarkers("apps/next-admin/packages/email/package.json", ['"sonner"']);
+forbidMarkers("apps/next-admin/packages/forum/package.json", ['"sonner"']);
+forbidMarkers("apps/next-admin/package-lock.json", ['"sonner"', '"node_modules/sonner"']);
+if (exists("apps/next-admin/src/shared/ui/shadcn/sonner.tsx")) {
+  failures.push("Legacy Next Admin notification adapter still exists");
+}
+for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/"))) {
+  forbidMarkers(file, ["from 'sonner'", 'from "sonner"', "@/shared/ui/shadcn/sonner"]);
+}
 requireMarkers("apps/next-admin/src/shared/ui/shadcn/progress.tsx", [
   "const progressValue = Math.min(100, Math.max(0, numericValue))",
   "viewBox='0 0 100 2'",

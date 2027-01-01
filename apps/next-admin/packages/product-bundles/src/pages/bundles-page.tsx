@@ -14,7 +14,7 @@ import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-s
 import { useLocale } from '@rustok/next-fluent/client';
 import { createBundle, deleteBundle, fetchBundles } from '../api/bundles';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { Boxes, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BundlesTable } from '../components/bundles/bundles-table';

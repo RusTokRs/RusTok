@@ -11,7 +11,7 @@ import {
 } from '@/shared/ui/shadcn/dialog';
 import { Button } from '@/shared/ui/shadcn/button';
 import { IconAlertTriangle, IconLock } from '@tabler/icons-react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { roleMutationFailureDetail } from '../api/mutation-error';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { deleteRole, type RoleInfo } from '../api/roles';

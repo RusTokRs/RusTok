@@ -11,7 +11,7 @@
 'use client';
 
 import * as React from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { DataTableStatic } from '@/widgets/data-table/data-table-static';
 import type { DataTableStaticColumn } from '@/widgets/data-table/data-table-static';
 import { Badge } from '@/shared/ui/shadcn/badge';

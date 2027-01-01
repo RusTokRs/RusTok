@@ -22,7 +22,7 @@ import {
 } from '@/shared/hooks/use-dashboard-session-scope';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import { SessionsCard, type ProfileGraphqlRequest } from './sessions-card';
 
 const UPDATE_PROFILE_MUTATION = `

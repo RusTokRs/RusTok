@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useLocale } from '@rustok/next-fluent/client';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
-import { toast } from 'sonner';
+import { toast } from '@/shared/ui/toast/store';
 import {
   forkForumTopicReplyBranch,
   listForumTopicReplies,

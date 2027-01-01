@@ -55,6 +55,12 @@ or dynamically injected theme stylesheet remains. Next App Router loading
 streams a native localized indeterminate progress control instead of
 intercepting links with NProgress. Run the focused production-host browser
 contract via `npx playwright test --config=playwright.csp-shell.config.ts`.
+The same shell owns a single bounded ephemeral notification store at
+`src/shared/ui/toast/store.ts`; module packages emit success, error or warning
+messages through it, and upload operations use the promise API. The root
+Toaster uses normal CSS flow, localized dismissal and accessible messages;
+timer lifetime pauses on hover, focus and document visibility.
+No runtime toast stylesheet or dynamic positioning is used.
 This is not full admin CSP enforcement: framework and next-themes nonce
 integration and authenticated interaction/deployment validation remain open.
 
