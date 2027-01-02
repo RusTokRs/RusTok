@@ -16,6 +16,12 @@ on:
       - "**/bun.lock"
       - "**/bun.lockb"
       - ".github/workflows/**"
+  # Exercise changes to this workflow itself using the unprivileged PR event.
+  # This is a distinct, non-authoritative rehearsal; the base-owned gate stays intact.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - ".github/workflows/api-compatibility.yml"
   workflow_dispatch:
     inputs:
       base_ref:
@@ -41,7 +47,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -51,16 +57,16 @@ env:
   PLAYWRIGHT_SKIP_DRIVER_DOWNLOAD: "1"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   CARGO_TARGET_DIR: ${{ github.workspace }}/target/api-compatibility
-  BASE_REPOSITORY: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.repo.full_name || github.repository }}
-  HEAD_REPOSITORY: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name || github.repository }}
-  BASE_REF: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || inputs.base_ref }}
-  HEAD_REF: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || inputs.head_ref }}
+  BASE_REPOSITORY: ${{ github.event_name != 'workflow_dispatch' && github.event.pull_request.base.repo.full_name || github.repository }}
+  HEAD_REPOSITORY: ${{ github.event_name != 'workflow_dispatch' && github.event.pull_request.head.repo.full_name || github.repository }}
+  BASE_REF: ${{ github.event_name != 'workflow_dispatch' && github.event.pull_request.base.sha || inputs.base_ref }}
+  HEAD_REF: ${{ github.event_name != 'workflow_dispatch' && github.event.pull_request.head.sha || inputs.head_ref }}
 
 jobs:
   compatibility:
-    name: OpenAPI and GraphQL Compatibility
+    name: ${{ github.event_name == 'pull_request' && 'API Compatibility Workflow Rehearsal' || 'OpenAPI and GraphQL Compatibility' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - name: Checkout base contract source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -83,6 +89,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
+          targets: wasm32-unknown-unknown
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22
@@ -92,7 +99,7 @@ jobs:
 
       - name: Require approval for compatibility infrastructure changes
         env:
-          PR_LABELS_JSON: ${{ github.event_name == 'pull_request_target' && toJson(github.event.pull_request.labels.*.name) || '[]' }}
+          PR_LABELS_JSON: ${{ github.event_name != 'workflow_dispatch' && toJson(github.event.pull_request.labels.*.name) || '[]' }}
           EXPLICIT_APPROVAL: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_infrastructure_changes || false }}
         run: >-
           node "$GITHUB_WORKSPACE/base/scripts/verify/verify-api-compatibility-infrastructure-approval.mjs"
@@ -103,7 +110,7 @@ jobs:
 
       - name: Require approval for compatibility exception changes
         env:
-          PR_LABELS_JSON: ${{ github.event_name == 'pull_request_target' && toJson(github.event.pull_request.labels.*.name) || '[]' }}
+          PR_LABELS_JSON: ${{ github.event_name != 'workflow_dispatch' && toJson(github.event.pull_request.labels.*.name) || '[]' }}
           EXPLICIT_APPROVAL: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_exception_changes || false }}
         run: >-
           node "$GITHUB_WORKSPACE/base/scripts/verify/verify-api-compatibility-exception-approval.mjs"
@@ -116,6 +123,61 @@ jobs:
         run: >-
           node "$GITHUB_WORKSPACE/base/scripts/verify/verify-api-compatibility-exceptions.mjs"
           --file "$GITHUB_WORKSPACE/head/docs/api/compatibility-exceptions.json"
+
+      - name: Build real Storefront assets for each contract source
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The all-features host links these assets. Build each revision from its
+          # own checkout and lockfile rather than copying assets across revisions.
+          for revision in base head; do
+            (
+              cd "$GITHUB_WORKSPACE/$revision"
+              version=$(node apps/storefront/scripts/build-product-buyer-client.mjs --print-wasm-bindgen-version)
+              [[ "$version" =~ ^0\.[0-9]+\.[0-9]+$ ]]
+              tool_root="$RUNNER_TEMP/api-wasm-bindgen-$version"
+              wasm_bindgen="$tool_root/bin/wasm-bindgen"
+              if [[ ! -x "$wasm_bindgen" ]]; then
+                CARGO_TARGET_DIR="$tool_root/target" cargo install wasm-bindgen-cli \
+                  --version "=$version" --locked --root "$tool_root"
+                rm -rf -- "$tool_root/target"
+              fi
+              [[ "$("$wasm_bindgen" --version)" == "wasm-bindgen $version" ]]
+              export RUSTOK_WASM_BINDGEN_BIN="$wasm_bindgen"
+              # Debug builds suffice for schema generation: no client deployment.
+              export RUSTOK_PRODUCT_BUYER_PROFILE=debug
+              export RUSTOK_COMBINED_ISLANDS_PROFILE=debug
+              export RUSTOK_BLOG_COMMENT_PROFILE=debug
+              export RUSTOK_PAGES_INLINE_EDIT_PROFILE=debug
+              node apps/storefront/scripts/build-product-buyer-client.mjs
+              node apps/storefront/scripts/build-combined-islands-client.mjs
+              node apps/storefront/scripts/build-blog-comment-client.mjs
+              node apps/storefront/scripts/build-pages-inline-edit-client.mjs
+
+              # The Blog and Pages module embed paths resolve under crates/target.
+              # Supply the real generated files there before Cargo executes their
+              # build scripts; a missing or placeholder bundle must fail CI.
+              for island in product-buyer combined-islands blog-comment pages-inline-edit; do
+                node --input-type=module -e '
+                  import { readFileSync } from "node:fs";
+                  const dir = process.argv[1];
+                  const js = readFileSync(dir + "/rustok_storefront.js");
+                  const wasm = readFileSync(dir + "/rustok_storefront_bg.wasm");
+                  if (js.length < 32 || wasm.length <= 8 || !WebAssembly.validate(wasm)) {
+                    throw new Error("Invalid generated Storefront assets: " + dir);
+                  }
+                ' "target/site/assets/$island"
+              done
+              for island in blog-comment pages-inline-edit; do
+                for file in rustok_storefront.js rustok_storefront_bg.wasm; do
+                  install -D "target/site/assets/$island/$file" "crates/target/site/assets/$island/$file"
+                done
+                test -s "target/site/assets/$island-bootstrap.js"
+                install -D "target/site/assets/$island-bootstrap.js" "crates/target/site/assets/$island-bootstrap.js"
+              done
+              echo "Verified real Storefront assets for $revision ($version)"
+            )
+          done
 
       - name: Export base API contracts
         run: >-
