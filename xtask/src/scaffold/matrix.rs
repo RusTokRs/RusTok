@@ -32,6 +32,9 @@ pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
+const FBA_AUTHORING_FAILURE: &str =
+    "generated FBA independent authoring must not require Channel locale admission";
+const FBA_AUTHORING_MARKER: &str = "let permission = operation.permission()?;";
 const GENERATED_FBA_POSTGRES_TEST: &str = "postgres_generated_fba_admin_graphql_receipts";
 const GENERATED_FBA_API_FIXTURE: &[&str] = &[
     "scaffold_matrix_fba_api",
@@ -181,6 +184,7 @@ fn generated_fba_api_preview(offline: bool, postgres: bool) -> serde_json::Value
         "database": if postgres { "disposable in-memory SQLite and exclusively created PostgreSQL database" } else { "disposable in-memory SQLite" },
         "providers": ["owner migrations", "actual registered embedded RecordAdminPort", "fixture AdminDelegationAuthority", "fixture static module settings", "durable owner receipts and transactional Outbox"],
         "actor_fixture": "explicit tenant and actor; two independent tenants",
+        "owner_authoring": "explicit independent translation locale; fixture Channel display policy does not grant or restrict owner inventory writes",
         "external_services": if postgres {
             vec![format!("explicit disposable PostgreSQL with CREATE DATABASE via {GENERATED_POSTGRES_URL}")]
         } else { Vec::new() },
@@ -194,6 +198,11 @@ fn generated_fba_api_preview(offline: bool, postgres: bool) -> serde_json::Value
             "mutation": "replace generated GraphQL response title mapping in disposable source",
             "command": positive,
             "expected_failure": "generated FBA create response title"
+        },
+        "authoring_negative": {
+            "mutation": "incorrectly bind independent owner write locale to Channel display locale",
+            "command": positive,
+            "expected_failure": FBA_AUTHORING_FAILURE
         }
     })
 }
@@ -225,6 +234,7 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         "providers": ["owner migrations", "native module settings", "transactional Outbox writer",
             "fixture active Channel selection", "fixture effective module policy"],
         "actor_fixture": "explicit tenant and actor; two independent tenants",
+        "owner_authoring": "explicit independent translation locale; fixture Channel display policy does not grant or restrict owner inventory writes",
         "external_services": if postgres {
             vec![format!("explicit disposable PostgreSQL with CREATE DATABASE via {GENERATED_POSTGRES_URL}")]
         } else {
@@ -1223,7 +1233,44 @@ impl Matrix {
             GENERATED_FBA_API_TEST,
             &args,
             "generated FBA create response title",
-        )
+        )?;
+
+        let path = self
+            .source
+            .join("crates/modules")
+            .join(GENERATED_FBA_API_OWNER)
+            .join("src/services/record/admin_gateway.rs");
+        let original = fs::read_to_string(&path)?;
+        ensure!(
+            original.matches(FBA_AUTHORING_MARKER).count() == 1,
+            "Expected unique generated admin gateway permission marker"
+        );
+        let mistaken = concat!(
+            "if request.channel_id.is_some() && locale != request.locale { ",
+            r#"return Err(PortError::forbidden("record.wrong_channel_locale", "Wrong Channel locale")); }"#,
+            "\n        ",
+            "let permission = operation.permission()?;"
+        );
+        fs::write(&path, original.replace(FBA_AUTHORING_MARKER, mistaken))?;
+        let result = self.cargo_process("test").args(&args).output();
+        fs::write(path, original)?;
+        let result = result?;
+        let log = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        ensure!(
+            !result.status.success()
+                && log.contains(&format!("test {GENERATED_FBA_API_TEST} ... FAILED"))
+                && log.contains("test result: FAILED. 0 passed; 1 failed")
+                && log.contains(FBA_AUTHORING_FAILURE),
+            "Expected independent owner authoring assertion:\n{log}"
+        );
+        println!(
+            "Disposable FBA Channel-authoring coupling rejected at the independent owner assertion."
+        );
+        Ok(())
     }
 
     fn public_index(&self) -> Result<()> {
@@ -1864,6 +1911,13 @@ mod generated_api_tests {
     fn generated_fba_api_preview_selects_named_embedded_graphql_cases() {
         let plan = generated_fba_api_preview(false, true);
         assert_eq!(plan["positive"], plan["negative"]["command"]);
+        assert_eq!(plan["positive"], plan["authoring_negative"]["command"]);
+        assert_eq!(
+            plan["authoring_negative"]["expected_failure"],
+            FBA_AUTHORING_FAILURE
+        );
+        assert!(include_str!("fba/admin_gateway.rs.in").contains(FBA_AUTHORING_MARKER));
+        assert!(include_str!("fba/admin_api_tests.rs.in").contains(FBA_AUTHORING_FAILURE));
         assert_eq!(
             plan["feature_graph"],
             serde_json::json!(preview_cargo(false, "tree", FBA_API_FEATURE_ARGS))

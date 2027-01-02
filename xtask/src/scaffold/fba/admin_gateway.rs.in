@@ -125,6 +125,10 @@ impl AdminGateway {
             }
         }
         let deadline = authority.0.authorize(auth, "__SLUG__", permission).await?;
+        // The generated owner manages tenant-wide translation inventory and
+        // publication state, not Channel-specific publication grants. Keep
+        // the explicit operation locale; never substitute the host display
+        // locale or forward a Channel publication projection as write authority.
         let mut context = PortContext::new(
             tenant.id.to_string(),
             PortActor::user(auth.user_id.to_string()),

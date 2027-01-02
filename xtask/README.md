@@ -345,8 +345,12 @@ against the same read-only owner endpoint. The storefront search form uses
 numbered Search pages. Browse uses Index cursors.
 
 The standalone publication owner provides an administrative list with
-tenant-wide `List` permission. It searches live drafts and published records
-through the shared table predicate. A trusted gateway can use the separate
+tenant-wide `List` permission. Independent owner translation writes accept
+an explicit neutral runtime locale, even when a selected Channel's display
+policy excludes it; owner-wide publication is not a Channel grant. The
+generated admin GraphQL verification checks that boundary and FBA exact
+receipt replay across policy changes. The administrative list searches live
+drafts and published records through the shared table predicate. A trusted gateway can use the separate
 `RecordAdminPort` and its `ExecuteAdmin` RPC for list, detail, create, edit
 and publication. Configure `KNOWLEDGE_BASE_ADMIN_TOKEN` on the owner only
 when such a gateway is deployed. Use an independent secret for administration,
