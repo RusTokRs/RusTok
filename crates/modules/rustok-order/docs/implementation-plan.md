@@ -700,3 +700,23 @@ receipt validator rejects substituted language evidence. Context-free reads
 and lifecycle projections use the saved snapshot; explicit contextual reads
 are unchanged. No native provider reconstruction or Tenant language edge.
 Verification status recorded in the unified plan.
+
+### PostgreSQL live authoring transaction acceptance
+
+Use the exact `channel_authoring_postgres` integration case
+`postgres_order_channel_authoring_pins_policy_until_commit_and_rolls_back`
+with an exclusively disposable `RUSTOK_ORDER_TEST_POSTGRES_URL`. Compose
+the actual native Channel policy reader/writer and Order service with
+transactional Outbox. The fixture installs real Order migrations and the
+minimal selected Channel row migrations, not the full deployment cutover.
+Pause the real localized line insertion with a fixture-only PostgreSQL
+advisory gate, observe the actual backend lock relationship, and verify
+that a Channel policy CAS waits for Order commit while a different Channel
+in the same tenant can change independently. The committed old language
+must remain exact. Subsequent disabled/invalid/mismatched authoring cannot
+produce Order, line, translation or Outbox rows. Force a late Outbox
+insertion failure and verify atomic rollback and the ability of the
+actual Channel writer to change policy afterward. Re-read historical
+Order language and accept the other Channel's own explicitly admitted
+locale. No mock locale provider, full host graph or general suite.
+Record executable evidence separately.

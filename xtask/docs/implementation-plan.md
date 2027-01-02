@@ -550,6 +550,15 @@ main remained `1619bcdd`. No general suite or production Channel-scoped
 write/borrowed transaction participant acceptance is claimed. This evidence
 record is documentation only.
 
+**Actual Channel-scoped authoring boundary.** Unlike the generated
+independent record API, a fresh Channel-scoped Order uses its selected
+transaction-aware Channel policy. The
+[Order PostgreSQL live authoring transaction case](../../crates/modules/rustok-order/docs/implementation-plan.md#postgresql-live-authoring-transaction-acceptance)
+verifies real concurrent policy CAS ordering and rollback with actual
+Order and Outbox effects, separate from the generic scaffold's independent
+translation/replay proofs. This is a selected owner-contract follow-up, not
+a new generated Channel write surface or production host middleware claim.
+
 **Generated mounted native HTTP increment.** The generated Leptos admin
 SSR tests use the registered server function handler, real owner migrations,
 explicit injected fixture tenant and actor, and the shared bounded Axum
