@@ -125,7 +125,13 @@ test('mobile information sheet retains right-side modal and focus behavior under
   await checkPolicy();
 });
 
-async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'shell' | 'account' | 'palette-modal' | 'palette-search' | 'palette-navigation' | 'mobile-sidebar' | 'mobile-infobar') {
+test('collapsed sidebar labels escape the viewport and preserve keyboard and hover under strict CSP', async ({ page }) => {
+  const verify = await observeStrictPolicy(page);
+  await runWithFixture(page, 'sidebar-tooltip');
+  await verify();
+});
+
+async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'shell' | 'account' | 'palette-modal' | 'palette-search' | 'palette-navigation' | 'mobile-sidebar' | 'mobile-infobar' | 'sidebar-tooltip') {
   let loginMode: 'select' | 'fixed' | 'unavailable' = 'select';
   let brandEnabled = true;
   let mcpAllowed = false;
@@ -396,6 +402,60 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
     const dialog = page.getByRole('dialog', { name: 'Command palette' });
     const input = dialog.getByRole('combobox');
     const options = dialog.getByRole('option');
+
+    if (scenario === 'sidebar-tooltip') {
+      const sidebar = page.locator('[data-slot="sidebar"][data-side="left"]');
+      const toggle = page.locator('[data-slot="sidebar-trigger"]');
+      const platform = sidebar.getByRole('button', { name: 'Platform', exact: true });
+      const tips = page.locator('[data-slot="sidebar-tooltip"]:popover-open');
+      if (await sidebar.getAttribute('data-state') === 'expanded') await toggle.click();
+      await expect(sidebar).toHaveAttribute('data-state', 'collapsed');
+      await expect(tips).toHaveCount(0);
+      await brandLink.hover();
+      await expect(tips).toHaveCount(1);
+      await expect(tips).toHaveText('Brands');
+      await expect(tips).toBeVisible();
+      await expect(tips).not.toHaveAttribute('style', /.+/);
+      await expect(brandLink).not.toHaveAttribute('style', /.+/);
+      const anchor = await brandLink.boundingBox();
+      const label = await tips.boundingBox();
+      const viewport = page.viewportSize();
+      if (!anchor || !label || !viewport) throw new Error('Missing tooltip geometry');
+      expect(label.x).toBeGreaterThanOrEqual(anchor.x + anchor.width);
+      expect(label.x + label.width).toBeLessThanOrEqual(viewport.width);
+      expect(Math.abs(label.y + label.height / 2 - anchor.y - anchor.height / 2)).toBeLessThan(8);
+      // The label must be painted outside the clipped sidebar, not just have a box.
+      expect(await tips.evaluate(node => {
+        const bounds = node.getBoundingClientRect();
+        return document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2) === node;
+      })).toBe(true);
+      await tips.hover();
+      await expect(tips).toBeVisible();
+      await page.mouse.move(viewport.width - 20, viewport.height - 20);
+      await expect(tips).toHaveCount(0);
+
+      // Keyboard focus opens the localized label, Escape dismisses it without
+      // stealing focus or toggling the existing disclosure.
+      await page.keyboard.press('Tab');
+      await platform.focus();
+      await expect(tips).toHaveText('Platform');
+      await expect(platform).toBeFocused();
+      await expect(platform).toHaveAttribute('aria-expanded', 'false');
+      await platform.press('Escape');
+      await expect(tips).toHaveCount(0);
+      await expect(platform).toBeFocused();
+      await expect(platform).toHaveAttribute('aria-expanded', 'false');
+      await brandLink.focus();
+      await expect(tips).toHaveText('Brands');
+      await platform.hover();
+      await expect(tips).toHaveCount(1);
+      await expect(tips).toHaveText('Platform');
+      await toggle.click();
+      await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+      await expect(tips).toHaveCount(0);
+      await expect(page.locator('[data-slot="sidebar-tooltip"]')).toHaveCount(0);
+      return;
+    }
 
     if (scenario === 'mobile-sidebar' || scenario === 'mobile-infobar') {
       const originalViewport = page.viewportSize();

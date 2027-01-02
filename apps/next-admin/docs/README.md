@@ -72,8 +72,12 @@ Local documentation for `apps/next-admin`.
   Escape/backdrop dismissal, original focus return, and native inert background.
   Route and breakpoint transitions clear mobile-open state without altering
   the desktop layout. Expanded and mobile navigation no longer instantiate
-  hidden Radix tooltips. Other collapsed-sidebar tooltips and module overlays
-  still require scoped acceptance.
+  Radix tooltips. Collapsed desktop navigation uses localized native top-layer
+  labels anchored by scoped static CSS, with hover, keyboard focus, Escape
+  dismissal and native title fallback for browsers without anchor support.
+  The navigation label is already the accessible name of its control; the
+  duplicate visual label is hidden from assistive technology. Module overlay
+  interactions still require scoped acceptance.
   Default enforcement, remaining overlay interactions and deployed evidence
   remain open;
 

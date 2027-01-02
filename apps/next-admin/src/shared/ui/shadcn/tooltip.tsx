@@ -1,61 +1,117 @@
 'use client';
 
 import * as React from 'react';
-import * as TooltipPrimitive from '@radix-ui/react-tooltip';
+import { Slot } from '@radix-ui/react-slot';
+import { usePathname } from 'next/navigation';
 
-import { cn } from '@/shared/lib/utils';
+// The scoped CSS anchor and native top layer remove the need for a measured
+// JS positioner. Older browsers retain their native title tooltip.
+function supportsAnchoredPopover() {
+  return typeof HTMLElement.prototype.showPopover === 'function' &&
+    CSS.supports('anchor-scope', '--sidebar-tooltip-anchor') &&
+    CSS.supports('position-area', 'right center');
+}
 
-function TooltipProvider({
-  delayDuration = 0,
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
-  return (
-    <TooltipPrimitive.Provider
-      data-slot='tooltip-provider'
-      delayDuration={delayDuration}
-      {...props}
-    />
+const subscribe = () => () => {};
+const serverSnapshot = () => false;
+
+export function SidebarTooltip({
+  label,
+  children
+}: {
+  label: string;
+  children: React.ReactElement;
+}) {
+  const supported = React.useSyncExternalStore(
+    subscribe, supportsAnchoredPopover, serverSnapshot
   );
-}
+  const pathname = usePathname();
+  const tip = React.useRef<HTMLDivElement>(null);
+  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hovered = React.useRef(false);
+  const focused = React.useRef(false);
 
-function Tooltip({
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Root>) {
+  const clearTimer = React.useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  }, []);
+
+  const dismiss = React.useCallback(() => {
+    clearTimer();
+    if (tip.current?.matches(':popover-open')) tip.current.hidePopover();
+  }, [clearTimer]);
+
+  const show = () => {
+    clearTimer();
+    const element = tip.current;
+    if (element?.isConnected && !element.matches(':popover-open')) {
+      // A focused row and a hovered row must not display competing labels.
+      for (const open of document.querySelectorAll<HTMLElement>(
+        '[data-slot="sidebar-tooltip"]:popover-open'
+      )) open.hidePopover();
+      element.showPopover();
+    }
+  };
+
+  const leave = () => {
+    hovered.current = false;
+    clearTimer();
+    // Permit crossing the small gap into the tooltip without dismissing it.
+    if (!focused.current) timer.current = setTimeout(dismiss, 180);
+  };
+
+  React.useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') dismiss();
+    };
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      hovered.current = false;
+      focused.current = false;
+      dismiss();
+    };
+  }, [dismiss, pathname]);
+
+  if (!supported) return <Slot title={label}>{children}</Slot>;
+
   return (
-    <TooltipProvider>
-      <TooltipPrimitive.Root data-slot='tooltip' {...props} />
-    </TooltipProvider>
-  );
-}
-
-function TooltipTrigger({
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot='tooltip-trigger' {...props} />;
-}
-
-function TooltipContent({
-  className,
-  sideOffset = 0,
-  children,
-  ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Content>) {
-  return (
-    <TooltipPrimitive.Portal>
-      <TooltipPrimitive.Content
-        data-slot='tooltip-content'
-        sideOffset={sideOffset}
-        className={cn(
-          'bg-primary text-primary-foreground animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 w-fit origin-(--radix-tooltip-content-transform-origin) rounded-md px-3 py-1.5 text-xs text-balance',
-          className
-        )}
-        {...props}
+    <>
+      <Slot
+        data-sidebar-tooltip-anchor=''
+        onPointerEnter={(event: React.PointerEvent) => {
+          if (event.pointerType === 'touch') return;
+          hovered.current = true;
+          show();
+        }}
+        onPointerLeave={leave}
+        onFocus={(event: React.FocusEvent) => {
+          if (!event.currentTarget.matches(':focus-visible')) return;
+          focused.current = true;
+          show();
+        }}
+        onBlur={() => {
+          focused.current = false;
+          if (!hovered.current) dismiss();
+        }}
+        onClick={dismiss}
       >
         {children}
-        <TooltipPrimitive.Arrow className='bg-primary fill-primary z-50 size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px]' />
-      </TooltipPrimitive.Content>
-    </TooltipPrimitive.Portal>
+      </Slot>
+      <div
+        ref={tip}
+        popover='manual'
+        data-slot='sidebar-tooltip'
+        aria-hidden='true'
+        onPointerEnter={() => {
+          hovered.current = true;
+          clearTimer();
+        }}
+        onPointerLeave={leave}
+        className='bg-primary text-primary-foreground rounded-md px-3 py-1.5 text-xs shadow-md'
+      >
+        {label}
+      </div>
+    </>
   );
 }
-
-export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider };
