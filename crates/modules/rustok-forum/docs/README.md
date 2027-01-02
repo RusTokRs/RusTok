@@ -186,9 +186,14 @@ translation. Reply body and its exact localized relation revision now use
 the same selected Channel policy and owner snapshot; public and authenticated
 GraphQL, native aggregate and native continuation/revision reads filter exact
 saved candidates before keyset lookahead, and reject stale or foreign Channel
-cursors. No independent authoring translation is deleted. Remaining REST,
-widget preview, historical quote delivery and scoped sitemap are separate
-transitions.
+cursors. No independent authoring translation is deleted. REST and GraphQL
+owner content reads now use independent requested locale and the neutral
+platform display fallback rather than Tenant defaults; explicit translation
+authoring remains independent. Public historical quote REST, GraphQL, and
+native resolution require the selected Channel proof for the exact asserted
+saved revision locale, without substituting a different snapshot. Independent
+owner quote inspection remains authorized separately. Widget preview, member
+card presentation and scoped sitemap remain separate transitions.
 
 Topic richer-audience policy get/set, audience admission and the post-read
 recheck use the same admitted `StorageScope`. The inherited hierarchy and

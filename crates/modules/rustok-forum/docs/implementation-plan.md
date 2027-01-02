@@ -2722,6 +2722,37 @@ historical quote resolution/delivery and persisted scoped sitemap remain
 separate. No live PostgreSQL, actual Channel CAS/cache or deployed acceptance
 is claimed.
 
+### Independent REST/GraphQL owner and historical quote publication (2027-01-02)
+
+Independent owner Category list/detail/tree, Topic list/detail/redirect,
+Reply list/detail, unread and subscription response reads no longer use the
+Tenant storage default as a display language fallback. Matching GraphQL
+owner queries and commands retain the request context and explicit independent
+content locale; missing optional display defaults use the neutral platform
+fallback. Admin/owner authoring and inspection can still address saved
+languages without acquiring a storefront publication grant. No change to
+permissions, actor identity, content DTOs or historical data.
+
+Historical quote delivery is the actual public REST read surface. REST,
+GraphQL and native SSR validate the same request-bound Channel proof for the
+exact requested saved snapshot locale before the common quote owner. The
+selected owner checks scope and admitted locale before persisted reads.
+The historical revision/snapshot binding, publication evidence and current
+topic/reply audience remain mandatory; a disabled locale cannot be replaced
+by a snapshot in another language. Independent owner quote inspection
+remains unaffected.
+
+Verified 409 scoped Rust tests (363 library including real HTTP and GraphQL
+owner read with a contradictory Tenant default, 31 Taxonomy wiring, 12
+publication-history SQLite, two Channel scope and one expanded real SQLite
+selected locale/revision case). Eight source guards, four new negative source
+mutations, native Forum SSR and selected server profile compiled, and locked
+FBA table passed. The exact historical French snapshot disappears when
+disabled, cannot resolve as English, and reappears unchanged on restoration.
+No live PostgreSQL or deployed evidence claimed. Remaining REST widget
+preview, member-card presentation, persisted scoped sitemap and portable
+Forum ports remain open.
+
 ### Selected Search owner and storage scope (2027-01-02)
 
 Search's embedded projection and host request DTOs retain their physical wire
