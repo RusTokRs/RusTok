@@ -29,5 +29,7 @@ translations are unchanged.
 
 ## Testing and delivery
 
+- [Compare REST and GraphQL](testing.md#rest-and-graphql-comparison) — draft commands, accepted differences and the first shared scenario. See [pilot status](implementation-plan.md#rest-and-graphql-pilot).
+
 - [Testing](testing.md) — package-scoped commands, database prerequisites and the boundary each test exercises.
 - [Implementation plan](implementation-plan.md) — remaining acceptance gates, release readiness and evidence.

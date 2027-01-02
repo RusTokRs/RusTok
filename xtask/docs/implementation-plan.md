@@ -131,8 +131,9 @@ not execute them. Resolve two failures before relying on these checks.
   and mounted UI/WASM are still unresolved. The execution path derives
   the same scope before starting commands. The Accounting/Blog focused
   CLI evidence passed in [run 51826930769](https://github.com/RusTokRs/RusTok/actions/runs/51826930769), both exact tests and both dry runs. The formatting-only correction is in `405521f136ff14cd577ece5973b5c400b2b818ce`; [rerun 51827846120](https://github.com/RusTokRs/RusTok/actions/runs/51827846120) passed both exact tests, the Accounting/Blog previews and scoped formatting.
-- [ ] Implement explicit profiles in this order. These names describe intended
-  coverage, with CLI spelling still open.
+- [ ] Extend [the existing profiles](../README.md) beyond their first
+  registered cases. The table gives target coverage. Browser selection
+  currently covers two Core Auth cases. Platform is a preview and CI handoff.
 
 | Profile | Acceptance |
 | --- | --- |
@@ -423,6 +424,77 @@ Platform acceptance remains open.
 
 ### Generated API tests
 
+#### Operation parity in generated modules
+
+This work follows the [Blog pilot](../../crates/modules/rustok-blog/docs/implementation-plan.md#rest-and-graphql-pilot)
+and [reuse checks](../../docs/roadmaps/platform-delivery.md#api-delivery-sequence).
+The module owns each comparison. The generator owns emitted test structure
+and the runner owns selection and result reporting. The
+[operation rules](../../docs/backend/module-backend-verification.md#api-parity-and-cross-transport-tests)
+define the expected evidence.
+
+**Starting point.** The [persisted GraphQL template](../src/scaffold/persistence/tests/graphql.rs.in)
+exercises a real owner schema. The [remote Admin fixture](../src/scaffold/matrix/selected_fba_admin_fixture.rs.in)
+replays an operation across GraphQL and [mounted native JSON](../src/scaffold/matrix/selected_fba_admin_wire.rs.in).
+Neither establishes an equivalent public REST operation. The
+[module command parser](../src/module_commands.rs) has no `--parity` or
+`--cross-transport` option. Use exact Cargo targets for the pilot.
+
+| Generated surface | Required output |
+| --- | --- |
+| Identity only | Keep registration and absence checks. Emit no storage or API placeholders. |
+| Single published interface | Generate its consumer contract cases and the applicable denial paths. No invented peer, endpoint or unused adapter dependency. |
+| Comparable reads | Generate separate wire checks and a common expected projection with deterministic ordering, scope and missing-resource behavior. |
+| Comparable writes | Also generate isolated effects checks, shared-store read-back in each supported direction and owner-authorized replay cases. |
+| Native, remote or client adapter | Name the actual binding and provider. Retain separate evidence per protocol and process placement. |
+
+Implementation order for the scaffold maintainer:
+
+1. [ ] Identify a real emitted operation with two comparable surfaces.
+   Derive the selection from the existing generation plan, owner fixtures
+   and published contracts. If a template has no REST operation, retain
+   the supported pair and report REST as inapplicable. Keep required
+   but unwired adapters visible as missing. Preserve owner edits on reruns.
+2. [ ] Emit the corresponding cases beside the existing consumer tests.
+   Reuse public test utilities through dev dependencies only. Keep
+   domain-specific DTOs, expected outcomes, ports and migrations in the
+   generated package. Compare preview, emitted files and deterministic
+   golden trees. Run a consumer outside the generator's own crate.
+3. [ ] Exercise positive and negative controls in disposable output.
+   Change a response field, admission decision or effect count in one
+   adapter and require the named assertion to fail. A compilation error,
+   empty selection or unrelated failure cannot satisfy this control.
+   Prove a headless and single-interface profile still omit the other
+   transport, unrelated services and UI hosts.
+4. [ ] Extend the existing planner for exact owner integration targets
+   when required. The current Integration path expects a library case.
+   Blog uses Cargo integration targets. Keep execution profile (fixtures
+   and resources) separate from comparison kind (contract, parity or
+   shared-state direction). Select by owner, operation and applicable
+   pair. Accept PostgreSQL only via the reviewed disposable path.
+5. [ ] Make preview and execution use the same resolved selection.
+   Show target, exact cases, features, migration owners, provider choices,
+   services, client/host requirements and reasons for omissions before
+   running. Reject unknown, conflicting or unsupported choices before
+   starting a process. Never silently widen to a module suite or platform.
+6. [ ] Emit a readable summary and JSON from the same case results.
+   Include [revision and scope](../../docs/backend/module-backend-verification.md#evidence-and-scope),
+   per-operation results for each direction, expected and observed safe
+   values, exclusions and totals. Keep a failed comparison distinct from
+   two passing wire contracts. Fail a required selection on missing,
+   unverified or failed cases, including stale names and duplicate matches.
+7. [ ] After local acceptance, specify the affected-case CI selection for
+   owner contract, adapter, test utility and template changes. Run the
+   emitted cases and their controls, retain redacted results and verify
+   omissions. Any CI workflow edits require a separate request.
+
+**Exit condition.** A maintainer can preview one generated comparison,
+execute exactly that case and identify a deliberate disagreement from its
+report without building the platform. Record the generated fixture revision,
+test name and command, actual graph, result and omitted profiles here.
+
+#### Existing generated API evidence
+
 
 Shared fixture handoff: [rustok-test-utils recipe](../../crates/utils/rustok-test-utils/docs/README.md#mounted-consumer-recipe)
 and [exact-head test evidence](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#third-scoped-ci-run-the-shared-and-mounted-recipes-passed)
@@ -430,8 +502,8 @@ are available. On `b2bda88`, Blog and Digital Keys post-migration mounted
 consumers passed the scoped suite. Generate from the actual public helpers
 with explicit owner-supplied fixtures and declared status/media/body
 contracts; do not generate the earlier illustrative fluent wrapper.
-The separate generator implementation and its acceptance runs remain with
-the scaffold owner.
+The scaffold owner records the generator implementation and acceptance
+runs below.
 
 Native admin GraphQL increment: the generated migrated record test adopts
 `GraphqlCheck` with independent, typed response shapes and verifies denied and

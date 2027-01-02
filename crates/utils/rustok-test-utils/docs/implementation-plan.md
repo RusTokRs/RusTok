@@ -73,6 +73,27 @@ checkout and record test results there. The checkboxes below are open.
    Remaining specialized fixtures and unexecuted owner gates are separate
    verification boundaries.
 
+## Reuse across API transports
+
+The [API delivery sequence](../../../../docs/roadmaps/platform-delivery.md#api-delivery-sequence)
+starts in Blog. The public response checks, scoped call recorder and
+database fixtures remain available to each owner.
+
+- [ ] Compare the Blog, Navigation and Commerce implementations after their
+  owner tests pass. Identify repeated technical assertions or setup, and
+  check whether the existing helpers already cover them. Record a decision
+  to keep the code local if the common behavior is too small.
+- [ ] For each justified shared change, test through public imports with
+  independent inputs and an intentionally failing control. Check missing
+  versus null, mismatched results, isolated parallel fixtures and redacted
+  diagnostics as applicable. Repeat the original consumer cases and verify
+  the independent Cargo consumer without stock modules or a platform host.
+  Skip this change step if no common helper is needed.
+- [ ] Hand the smallest proven recipe to the
+  [generator owner](../../../../xtask/docs/implementation-plan.md#operation-parity-in-generated-modules).
+  Preserve the public dependency boundary. A common response parser must
+  never decide which domain outcomes or effects are equivalent.
+
 ## Fixture safeguards
 
 ### Database isolation

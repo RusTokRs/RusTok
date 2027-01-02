@@ -12,7 +12,7 @@
 
 ## 2. Public Surface & Data Structures
 
-### Primary Modules
+### Public modules
 - `db`: Database setup, migration execution, and schema assertions.
   - `setup_test_db() -> DatabaseConnection` and
     `setup_test_db_with_migrations::<M>() -> DatabaseConnection`

@@ -51,18 +51,80 @@ Independent deployment and new features have their own later checks.
 
 #### API tests during contract migration
 
-For every migrated operation, test the public contract through a real
-consumer and each exposed API. Start with the [Blog edit](../../crates/modules/rustok-blog/docs/testing.md#first-test)
-over REST and GraphQL, then verify [Digital Keys invoice replay](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#invoice-api-tests)
-over HTTP. Use a narrow host and explicit identities. Check the response,
-committed state, emitted events and absence of duplicate effects after
-retry. Include denial, tenant isolation and withdrawal where applicable.
+Use the [operation-level verification rules](../backend/module-backend-verification.md#api-parity-and-cross-transport-tests)
+and [acceptance checklist](../verification/platform-api-surfaces-verification-plan.md#operation-acceptance).
+The five steps below sequence API work within public contract migration.
+Track execution at each linked owner. Release acceptance still requires
+the installed checks in [stage 3](#3-install-disable-recover-and-replay).
 
-Build the [shared test helpers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
-from these two cases. Then [generate tests](../../xtask/docs/implementation-plan.md#generated-api-tests)
-for the interfaces a module actually publishes. Repeat critical requests
-against the installed release in stage 3 to verify real login, routing
-and provider selection.
+**Baseline on 2027-01-02 at `98a557919e`.** The
+[shared response tools and their first two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#third-scoped-ci-run-the-shared-and-mounted-recipes-passed)
+already have scoped evidence. Blog exercises REST and GraphQL separately.
+[Digital Keys invoice replay](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#invoice-api-tests)
+is an HTTP example. The [selected remote Admin fixture](../../xtask/src/scaffold/matrix/selected_fba_admin_fixture.rs.in)
+shares command IDs across GraphQL and native HTTP. Public REST comparisons
+still need explicit operation mappings and execution evidence.
+
+##### API delivery sequence
+
+1. **Define the comparison.** The verification guide covers operation scope,
+   transport differences, independent expectations, authority, replay and
+   effects. Before writing a case, name its consumer and owner, identify the
+   supported pair and explain asymmetric behavior. This specification step
+   is documented. Execution remains open for each pair.
+2. **Prove Blog first.** Start with the [Blog pilot](../../crates/modules/rustok-blog/docs/implementation-plan.md#rest-and-graphql-pilot).
+   Use the real router and schema in process. Prove draft create, edit and
+   read-back in both directions, then denials, replay and failure recovery.
+   Keep PostgreSQL concurrency evidence separate. Move on when the cases
+   pass independently and together, a deliberate mismatch fails, and the
+   owner records the remaining host boundary.
+3. **Test reuse.** Apply the Blog approach to the
+   [Navigation channel decisions](../../crates/modules/rustok-navigation/src/controllers.rs#L526)
+   through a routed request and to the
+   [Commerce cart context](../../crates/modules/rustok-commerce/tests/fulfillment_read_port_failure_contract.rs#L6444)
+   with observation after each write. Exercise both read-only and mutable
+   cases. Keep the existing checks until replacement coverage is proven.
+   Move only repeated technical behavior into
+   [test utilities](../../crates/utils/rustok-test-utils/docs/README.md#mounted-consumer-recipe).
+   Exit when the same comparison method works across all three without
+   shared dependencies on their implementations.
+4. **Generate and run cases.** Follow the
+   [scaffold and runner work](../../xtask/docs/implementation-plan.md#operation-parity-in-generated-modules).
+   Prove the emitted cases on an isolated generated consumer, including
+   detection of an intentional defect, selection of an exact case, a
+   machine-readable result and a clean refusal of an unsupported pair.
+   Single-interface modules must keep working without extra dependencies.
+5. **Roll out by operation.** Recompute candidates for each supported
+   composition. Start with Pages repair and Commerce shipping, then group
+   remaining work by owner risk. Retain exact commands, revisions,
+   exceptions and unresolved checks in the corresponding owner plans.
+   Close each group only after every required pair has current evidence
+   for its declared profiles. Rerun changed bindings, contracts and
+   generated consumers on subsequent changes.
+
+##### Rollout inventory
+
+At the baseline, 61 of 71 module manifests were selected in
+[`modules.toml`](../../modules.toml). Twelve declared both
+`provides.http.axum_router` and a GraphQL root. Use this snapshot to
+choose the next case. Refresh it from manifests and actual composition
+before claiming coverage.
+
+| Group | Owners or exposing modules | First comparison to qualify |
+| --- | --- | --- |
+| Reference | Blog, Navigation, Commerce | Draft lifecycle, menu visibility, cart locale and channel. |
+| Existing paired checks | Pages, Commerce | [Repair requests](../../crates/modules/rustok-pages/tests/explicit_artifact_repair_request_contract.rs), [shipping options](../../crates/modules/rustok-fulfillment/docs/shipping-option-read-transport-parity-capture.md) and [fulfillment lifecycle](../../crates/modules/rustok-fulfillment/docs/fulfillment-lifecycle-transport-parity-capture.md). Capture actual responses before closing the two delivery checks. |
+| Sensitive state | Accounting, Workflow, Alloy | Authorized journal reads, execution visibility after a transition, script history and redacted denial. Accounting currently declares GraphQL queries only. |
+| User content | Forum, Forms, Messenger | Per-user read state, submission state and message visibility for members and outsiders. |
+| Public projections | Media, SEO | Metadata and list filters, language, channel visibility and safe lookup failures. |
+
+Review the remaining manifests for **indirect** exposure such as Product or
+Order operations through Commerce. Resolve the actual provider and consumer
+before assigning a test. Automation's webhook does not imply a REST peer
+for its management mutations. Check client documents for each supported
+Leptos and Next.js surface, then verify the critical installed paths with
+real authentication, current grants and routing. Track outstanding deployment
+evidence separately from local operation results.
 
 ### 2. Derive and verify builds
 

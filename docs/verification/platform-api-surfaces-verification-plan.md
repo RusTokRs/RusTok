@@ -104,14 +104,57 @@ API surface verification must not break this separation.
 
 ### 5.1 Local Minimum
 
-- [ ] `cargo check --workspace --all-targets --all-features`
-- [ ] targeted `cargo test` or `xtask module test <slug>` for affected API modules
-- [ ] targeted GraphQL/REST smoke, if routing or schema contract changed
+- [ ] For documentation changes, check links with `npm run verify:docs`
+  and verify examples against the referenced source.
+  For a declaration change, also run `node scripts/verify/verify-api-surface-contract.mjs`.
+- [ ] For implementation changes, select the affected package and exact
+  test. Example for a single existing case:
+
+  ```sh
+  cargo test --locked -p rustok-blog --test post_edit_transport rest_edit_requires_identity_and_replays_exact_patch -- --exact
+  ```
+
+- [ ] Review the selected target and dependency plan before widening scope.
+  A plain `cargo xtask module test <slug>` can include UI checks. Use
+  [named profiles](../../xtask/README.md) only for registered cases.
+- [ ] For mounted routing, login or schema changes, select the smallest
+  matching host profile and include the affected real requests. Keep the
+  reference export in its designated verification job.
+
+### Operation acceptance
+
+Apply this checklist per operation using the
+[backend verification rules](../backend/module-backend-verification.md#api-parity-and-cross-transport-tests).
+Record results in the owning plan. The
+[delivery sequence](../roadmaps/platform-delivery.md#api-delivery-sequence)
+tracks adoption across owners.
+
+- [ ] Identify consumer, owner, audience, actual bindings and shared scope.
+  Record why each excluded dimension or interface does not apply.
+- [ ] Exercise each wire contract independently, including error shape,
+  missing or null values, and permitted partial results.
+- [ ] Compare each outcome and committed effect with an explicit expectation
+  on equivalent independent fixtures. Demonstrate a failing negative control.
+- [ ] For shared state, read after each write in both directions. Verify
+  denied requests, other projects, grant changes and projection freshness.
+- [ ] Where supported, reproduce lost acknowledgement, changed input,
+  rollback and concurrent requests on the appropriate database. Record
+  retry and reconciliation rules.
+- [ ] Record counts by result, exact revision, attempted cases and omissions.
+  Separate owner, installed host, client and remote execution evidence.
+  Neither successful schema comparison nor a successful validator self-test
+  establishes live transport parity.
 
 ## Open Blockers
 
-- [ ] Record runtime-only blockers separately if they cannot be reproduced in the current local environment.
-- [ ] Do not turn this document into a backlog; describe blockers briefly and link to the owning component.
+- [ ] On 2027-01-02 at `98a557919ea5`, the [API surface check](../../scripts/verify/verify-api-surface-contract.mjs)
+  expects one direct `.with_retryable(error.retryable)` in
+  [Commerce shipping](../../crates/modules/rustok-commerce/src/controllers/admin/shipping.rs).
+  In `map_admin_shipping_option_port_error` each arm copies the flag into
+  `AdminShippingOptionHttpPolicy` and the response uses `.with_retryable(retryable)`.
+  Both shipping-specific static checks pass. Runtime behavior remains unverified
+  in this review. Confirm both flag values, check that an inverted mapping
+  fails, then align the guard with the verified mapping and rerun it.
 
 ## Related Documents
 

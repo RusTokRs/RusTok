@@ -42,6 +42,10 @@ cargo xtask list-modules
 cargo xtask i18n-api-inventory
 ```
 
+For a REST and GraphQL comparison, begin with the [Blog test targets](../crates/modules/rustok-blog/docs/testing.md#rest-and-graphql-comparison).
+The [generated comparison plan](docs/implementation-plan.md#operation-parity-in-generated-modules)
+separates the proposed selection and reports from the supported commands above.
+
 The explicit unit profile requires an exact, reviewed, service-free library case
 listed in the owner's Cargo.toml under `package.metadata.rustok.unit-cases`.
 It runs only that owner library case, never UI builds or all library tests.

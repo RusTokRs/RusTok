@@ -38,7 +38,7 @@ RusToK uses a hybrid transport layer:
 | GraphQL | `/api/graphql` | Single point for admin/storefront UI |
 | GraphQL WS | `/api/graphql/ws` | Subscriptions transport |
 | GraphQL SDL | `/api/graphql/schema.graphql` | Machine-readable GraphQL schema export for reference artifacts |
-| REST | `/api/v1/...` | Integrations, webhooks, batch/ops scenarios |
+| Module REST | Owner routes such as `/api/blog/posts` | Integrations, webhooks, batch/ops scenarios |
 | MCP management/runtime | `/api/mcp/...` | Persisted MCP clients/tokens/policies/audit and remote runtime bootstrap |
 | Commerce REST | `/store/...`, `/admin/...` | Compatible ecommerce HTTP flows |
 | OpenAPI | `/api/openapi.json`, `/api/openapi.yaml` | REST contract discovery |
@@ -371,6 +371,16 @@ Rule: when changing GraphQL/REST/`#[server]` contract, the PR must contain
 Verification Evidence for artifact export and a link to the diff.
 
 ## API Compatibility
+
+Version compatibility compares the same published interface across revisions.
+Transport parity compares the shared guarantees of one owner operation across
+interfaces in a given revision. A cross-transport scenario additionally uses
+the same persisted resource through both interfaces. The
+[contract-first decision](../../DECISIONS/2026-12-13-contract-first-fluid-architecture.md#sources-of-truth-and-ownership)
+leaves the semantics with the operation owner. Use the
+[verification rules](../backend/module-backend-verification.md#api-parity-and-cross-transport-tests)
+and the [delivery sequence](../roadmaps/platform-delivery.md#api-tests-during-contract-migration).
+No additional endpoint or permission is implied by a comparison.
 
 - GraphQL, REST, OpenAPI and `#[server]` contracts are considered public for their
   target clients and must not be removed without a documented migration path.
