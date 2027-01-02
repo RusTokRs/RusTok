@@ -30,6 +30,68 @@ channel = ["all"]
 content = ["all"]
 taxonomy = ["all"]
 
+[package.metadata.rustok.database-cases.routed_commands_survive_rollback_and_revision_races]
+test-target = "post_creation_postgres"
+owner-url-env = "RUSTOK_BLOG_TEST_DATABASE_URL"
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox::SysEventsMigration"]
+fixture-providers = ["durable-outbox", "explicit-security-context", "rustok-test-host::apply_module_access_schema"]
+supervisor = "rustok-test-utils::postgres_fixture"
+
+[package.metadata.rustok.database-cases.routed_commands_survive_rollback_and_revision_races.migration-selections]
+auth = [
+    "m20260308_000001_create_oauth_apps",
+    "m20260308_000002_create_oauth_tokens",
+    "m20260308_000003_create_oauth_codes",
+    "m20260308_000004_create_oauth_consents",
+    "m20260713_000001_create_auth_invite_consumptions",
+    "m20260720_000002_enforce_oauth_tenant_integrity",
+]
+blog = ["all"]
+channel = ["all"]
+content = ["all"]
+modules = [
+    "m20250101_000060_create_tenant_modules",
+    "m20261127_000105_static_intent_authority_generation",
+    "m20261225_000354_native_module_grants",
+]
+taxonomy = ["all"]
+
+[package.metadata.rustok.api-tests.create_post]
+target = "post_creation"
+features = ["server"]
+migration-owners = ["identity", "outbox", "auth", "content", "taxonomy", "channel", "blog", "modules"]
+providers = ["transactional-outbox", "fixture-module-policy", "explicit-actor"]
+audience = "admin"
+authority = "authenticated tenant and permission snapshot"
+exclusions = ["No browser, host middleware or broker delivery"]
+write = true
+database = "routed_commands_survive_rollback_and_revision_races"
+
+[package.metadata.rustok.api-tests.create_post.cases]
+rest = "rest_creation_replays_the_original_id_and_refuses_changed_input"
+graphql = "graphql_creation_replays_acknowledgement_and_marks_durable_rejections"
+parity = "create_post_parity"
+rest-to-graphql = "create_post_rest_to_graphql"
+graphql-to-rest = "create_post_graphql_to_rest"
+
+[package.metadata.rustok.api-tests.edit_post]
+target = "post_edit_transport"
+features = ["server"]
+migration-owners = ["identity", "outbox", "auth", "content", "taxonomy", "channel", "blog", "modules"]
+providers = ["transactional-outbox", "fixture-module-policy", "explicit-actor"]
+audience = "admin"
+authority = "authenticated tenant and permission snapshot"
+exclusions = ["No browser, host middleware or broker delivery"]
+write = true
+database = "routed_commands_survive_rollback_and_revision_races"
+
+[package.metadata.rustok.api-tests.edit_post.cases]
+rest = "rest_edit_requires_identity_and_replays_exact_patch"
+graphql = "graphql_edit_replays_and_distinguishes_durable_rejection_from_unconfirmed_errors"
+parity = "edit_post_parity"
+rest-to-graphql = "edit_post_rest_to_graphql"
+graphql-to-rest = "edit_post_graphql_to_rest"
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

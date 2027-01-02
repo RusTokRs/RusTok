@@ -1,7 +1,44 @@
 # RusToK ecommerce implementation plan
 
+## Storefront cart context API comparison
 
+Commerce exposes the [paired cases](../tests/fulfillment_read_port_failure_contract.rs).
+Cart owns the persisted state. The tests use its selected storefront port
+and observe the result through its service. The fixture supplies an active
+saved channel, a selected locale policy, guest request scope and distinct
+page language. Each direction gets a fresh SQLite store.
 
+```sh
+cargo test --locked -p rustok-commerce --test fulfillment_read_port_failure_contract rest_and_graphql_cart
+```
+
+- `rest_and_graphql_cart_reset_use_saved_channel_not_page_language` starts
+  once with REST and once with GraphQL. After every `POST /store/carts/{id}`
+  or `updateStorefrontCartContext`, check the acknowledgement, Cart owner
+  state and opposite read through `storefrontCart` or `GET /store/carts/{id}`.
+  A null locale selects the saved channel default `sr-Latn-RS`. Store context
+  returns that exact tag. The [Cart key](../../rustok-cart/ports/src/context_projection.rs)
+  is `sr-latn-rs` on both wires and in storage. Explicit `en` selects English.
+  Omission preserves the previous value. The page
+  language `ru-RU` cannot override either. Email supports set and clear.
+- `rest_and_graphql_cart_refuse_invalid_scope_without_partial_changes`
+  exercises missing and wrong guest credentials on reads and writes,
+  then an unsupported locale with a valid credential. Verify denial codes,
+  absence of protected data, unchanged email, locale, binding and update
+  time after each rejected write. Retry a valid command as the holder.
+
+On 2027-01-02 at `a8af0e44dc` plus these working-tree changes, both cases
+passed together with
+`cargo --config 'profile.test.package."*".opt-level=0' test -j 1 --offline --locked -p rustok-commerce --test fulfillment_read_port_failure_contract rest_and_graphql_cart`.
+Each passed alone with `--exact` in the same binary. The first run caught
+an incorrect lowercase expectation for the context tag in both tests.
+The corrected checks assert the two representations independently.
+Both write directions preserved the saved channel and EUR currency. All
+six rejected writes left the owner update time and data unchanged.
+
+This comparison covers an empty guest cart. Checkout, payment, physical
+delivery, durable events, command replay and installed browsers remain
+outside these two cases.
 
 ## Commerce native Cart root removed
 

@@ -77,6 +77,20 @@ requires an empty HTTP body and a true GraphQL field. The consuming module
 asserts the shared revision and effects. Keep operation names, request
 construction, policy, migrations and comparisons in that consumer.
 
+| Consumer | Check at the owner boundary |
+| --- | --- |
+| [Navigation](../../../modules/rustok-navigation/docs/implementation-plan.md#public-menu-api-comparison) | Mount a public GET and execute the same GraphQL selection. Compare menu identities and fields. A hidden translation and a rejected channel have different error contracts. |
+| [Commerce](../../../modules/rustok-commerce/docs/implementation-plan.md#storefront-cart-context-api-comparison) | Check the patch response, observe Cart through its owner service and read through the other API before the next patch. Repeat in reverse on a fresh store. |
+| [Blog](../../../modules/rustok-blog/docs/testing.md#case-selection) | Separate a replayed acknowledgement from the current article. Check stored receipts, revisions and events, including confirmed refusals. |
+
+For generated tests, start with a supported operation and a known
+expectation. Use `response::axum::collect` with a body limit for routed HTTP
+and `response::GraphqlCheck` for schema responses. Verify the wire status,
+data shape and errors before checking the projected business values.
+Keep explicit GraphQL field aliases, domain-specific null behavior,
+authority and effects beside the consuming operation. Omit reverse writes
+for a read-only operation and replay for a command without that guarantee.
+
 The [independent HTTP fixture](../tests/external/axum_consumer.rs) executes its
 own router without a listener, verifies typed data, null/absence and exact
 headers, and rejects duplicate headers/content types, wrong status and body

@@ -281,6 +281,7 @@ fn scaffold_in_workspace(
     }
     // There is no safe generic owner schema or UI business contract. Fail
     // before writing anything instead of registering fake storage or routes.
+    options.validate_rest()?;
     if options.with_db && options.entity.is_none() {
         anyhow::bail!(
             "--with-db requires an actual owner schema and migration contract. Supply --entity for the localized record contract"
@@ -393,13 +394,17 @@ fn scaffold_in_workspace(
                 "\n  SCAFFOLDED: Module '{slug}' registered; architecture lint and publish metadata checks passed. Runtime behavior remains unverified."
             );
             println!("  Next steps:");
-            if options.entity.is_some() {
-                let graphql = if options.has_graphql() {
-                    " --features graphql"
+            if options.has_graphql() {
+                let operation = if options.admin_resource.is_some() {
+                    "draft"
                 } else {
-                    ""
+                    "public_record"
                 };
-                println!("    cargo test -p {crate_name}{graphql} --lib --test record");
+                println!("    cargo tree -p {crate_name} --depth 0");
+                println!("    cargo xtask module test {slug} --operation {operation} --dry-run");
+                println!("    cargo xtask module test {slug} --operation {operation}");
+            } else if options.entity.is_some() {
+                println!("    cargo test -p {crate_name} --lib --test record");
                 if options.fba_embedded {
                     println!("    cargo test -p {crate_name} --test embedded_record_port");
                 }
@@ -469,6 +474,7 @@ mod tests {
             flex_resource: None,
             fba_embedded: false,
             admin_resource: None,
+            with_rest: false,
             with_public_cache: false,
             ui: ScaffoldUi::None,
             dry_run: true,

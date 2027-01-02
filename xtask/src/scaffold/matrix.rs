@@ -48,6 +48,14 @@ const GENERATED_FBA_API_FIXTURE: &[&str] = &[
     "--ui",
     "admin",
 ];
+const DRAFT_CHECK: &[&str] = &[
+    "module",
+    "test",
+    "scaffold_matrix_localized",
+    "--operation",
+    "draft",
+    "--json",
+];
 const GENERATED_API_OWNER: &str = "rustok-scaffold-matrix-localized";
 const GENERATED_API_TEST: &str =
     "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands";
@@ -63,15 +71,15 @@ const GENERATED_API_FIXTURE: &[&str] = &[
     "product",
     "--admin-resource",
     "Posts",
-    "--ui",
-    "dual",
+    "--with-rest",
+    "--no-ui",
 ];
 const GENERATED_API_TREE_ARGS: &[&str] = &[
     "-p",
     GENERATED_API_OWNER,
     "--no-default-features",
     "--features",
-    "graphql",
+    "graphql,rest",
     "--edges",
     "normal,build,dev",
     "--prefix",
@@ -85,7 +93,7 @@ const GENERATED_API_TEST_ARGS: &[&str] = &[
     GENERATED_API_OWNER,
     "--no-default-features",
     "--features",
-    "graphql",
+    "graphql,rest",
     "--test",
     "record",
     GENERATED_API_TEST,
@@ -226,6 +234,9 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         "integration_target": "record",
         "case": GENERATED_API_TEST,
         "fixture": GENERATED_API_FIXTURE,
+        "operation": DRAFT_CHECK,
+        "comparison_negative": { "command": [DRAFT_CHECK, &["--parity"]].concat(),
+            "expected_failure": "response field mismatch" },
         "database": if postgres {
             "disposable in-memory SQLite and two exclusively created PostgreSQL databases"
         } else {
@@ -551,11 +562,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         matrix.generated_api_tests(generated_postgres)?;
         if generated_postgres {
             println!(
-                "Generated native admin/public GraphQL contracts passed on SQLite and PostgreSQL; SQLite response regression rejected."
+                "Generated REST, GraphQL, parity and bidirectional draft checks passed on SQLite and PostgreSQL; SQLite response regression rejected."
             );
         } else {
             println!(
-                "Generated native admin/public GraphQL contracts passed (SQLite); response regression rejected. PostgreSQL not selected."
+                "Generated REST, GraphQL, parity and bidirectional draft checks passed (SQLite); response regression rejected. PostgreSQL not selected."
             );
         }
     } else if profile == Some("--generated-fba-api-tests-only") {
@@ -1164,6 +1175,68 @@ impl Matrix {
         Ok(())
     }
 
+    fn draft_report(&self, options: &[&str], success: bool) -> Result<serde_json::Value> {
+        let output = self
+            .xtask_process(&[DRAFT_CHECK, options].concat())
+            .env("CARGO_TARGET_DIR", &self.target)
+            .env("SQLX_OFFLINE", "true")
+            .env(
+                "CARGO_NET_OFFLINE",
+                if self.offline { "true" } else { "false" },
+            )
+            .output()?;
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .context("Expected an API report from the disposable owner")?;
+        ensure!(
+            output.status.success() == success,
+            "Unexpected draft result: {report}"
+        );
+        Ok(report)
+    }
+
+    fn verify_draft_operation(&self) -> Result<()> {
+        let preview = self.draft_report(&["--dry-run"], true)?;
+        let run = self.draft_report(&[], true)?;
+        ensure!(
+            preview["plan"] == run["plan"]
+                && preview["selected"] == run["selected"]
+                && preview["owner_revision_sha256"] == run["owner_revision_sha256"]
+                && run["totals"]["passed"] == 5,
+            "Generated draft selection drift: {run}"
+        );
+        println!("{run}");
+        let path = self
+            .source
+            .join("crates/modules")
+            .join(GENERATED_API_OWNER)
+            .join("src/graphql/types.rs");
+        let original = fs::read_to_string(&path)?;
+        let marker = "title: view.title,";
+        ensure!(
+            original.matches(marker).count() == 1,
+            "Expected one title mapping"
+        );
+        fs::write(
+            &path,
+            original.replace(
+                marker,
+                "title: String::from(\"wrong scaffold response title\"),",
+            ),
+        )?;
+        let negative = self.draft_report(&["--parity"], false);
+        fs::write(path, original)?;
+        let negative = negative?;
+        ensure!(
+            negative["totals"]["selected"] == 1
+                && negative["totals"]["failed"] == 1
+                && negative["results"][0]["case"] == "graphql::rest::draft_parity"
+                && negative["results"][0]["observed"] == "response field mismatch",
+            "Negative control must fail at the draft field assertion: {negative}"
+        );
+        println!("{negative}");
+        Ok(())
+    }
+
     fn generated_api_tests(&self, postgres: bool) -> Result<()> {
         self.generate_with_matching_previews(GENERATED_API_FIXTURE)?;
         self.generated_api_graph(
@@ -1173,7 +1246,8 @@ impl Matrix {
                 "rustok-scaffold-matrix-localized-storefront",
             ],
         )?;
-        let mut cases = vec![(GENERATED_API_TEST, false), (GENERATED_PUBLIC_TEST, false)];
+        self.verify_draft_operation()?;
+        let mut cases = vec![(GENERATED_PUBLIC_TEST, false)];
         if postgres {
             cases.extend([
                 (GENERATED_POSTGRES_ADMIN_TEST, true),
@@ -1860,7 +1934,7 @@ mod generated_api_tests {
                 GENERATED_API_OWNER,
                 "--no-default-features",
                 "--features",
-                "graphql",
+                "graphql,rest",
                 "--test",
                 "record",
                 GENERATED_PUBLIC_TEST,
@@ -1878,7 +1952,7 @@ mod generated_api_tests {
                 GENERATED_API_OWNER,
                 "--no-default-features",
                 "--features",
-                "graphql",
+                "graphql,rest",
                 "--test",
                 "record",
                 GENERATED_API_TEST,
@@ -1990,7 +2064,7 @@ mod generated_api_tests {
                     GENERATED_API_OWNER,
                     "--no-default-features",
                     "--features",
-                    "graphql",
+                    "graphql,rest",
                     "--test",
                     "record",
                     case,

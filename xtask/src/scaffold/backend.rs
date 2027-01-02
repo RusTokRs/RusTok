@@ -167,6 +167,23 @@ pub(crate) fn render_backend(
         "- [ ] Preserve the headless contract; add UI only if a real owner API and new product scope justify it."
     };
 
+    let (rest_deps, rest_feature, rest_manifest, rest_module) = if opts.with_rest {
+        (
+            "axum = { workspace = true, optional = true }\nrustok-web = { workspace = true, optional = true }\n",
+            "rest = [\"dep:axum\", \"dep:rustok-web\", \"admin\"]\n",
+            "\n[provides.http]\naxum_router = \"controllers::axum_router\"\n",
+            "#[cfg(feature = \"rest\")]\npub mod controllers;\n",
+        )
+    } else {
+        ("", "", "", "")
+    };
+    let storage_dependencies = if opts.with_rest {
+        storage_dependencies.replace("rustok-test-utils.workspace = true",
+            "rustok-test-utils = { workspace = true, features = [\"axum\"] }\ntower = { workspace = true, features = [\"util\"] }")
+    } else {
+        storage_dependencies
+    };
+    let api_tests = super::persistence::api_tests(opts);
     let cargo = format!(
         r#"[package]
 name = "{crate_name}"
@@ -189,10 +206,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 async-trait.workspace = true
 rustok-core.workspace = true
 sea-orm-migration.workspace = true
-{graphql_dependency}{fba_dependency}{flex_dependency}{storage_dependencies}
+{rest_deps}{graphql_dependency}{fba_dependency}{flex_dependency}{storage_dependencies}
 [features]
 default = []
-{graphql_feature}{fba_service}"#
+{rest_feature}{graphql_feature}{fba_service}{api_tests}"#
     );
 
     let record_settings = if opts.has_publication() {
@@ -286,7 +303,7 @@ tags = ["{slug}"]
 
 [crate]
 entry_type = "{module_type}"
-{flex_manifest}{record_settings}{graphql_manifest}{admin_manifest}{storefront_manifest}"#
+{flex_manifest}{record_settings}{graphql_manifest}{rest_manifest}{admin_manifest}{storefront_manifest}"#
     );
 
     let purpose = format!(
@@ -595,7 +612,7 @@ Native runtime owner identity for {title}. No business API is published yet.
 
 #![doc = include_str!("../CRATE_API.md")]
 
-{modules}mod module;
+{modules}{rest_module}mod module;
 
 {service_exports}{flex_export}{port_export}{graphql_module}pub use module::{module_type};
 
@@ -1110,6 +1127,65 @@ mod tests {
     }
 
     #[test]
+    fn generated_api_profiles_emit_only_real_contracts() {
+        let mut opts = options();
+        opts.with_db = true;
+        opts.entity = Some("article".into());
+        for (admin, rest) in [(false, false), (true, false), (true, true)] {
+            opts.admin_resource = admin.then(|| "Posts".into());
+            opts.ui = if admin {
+                ScaffoldUi::None
+            } else {
+                ScaffoldUi::Storefront
+            };
+            opts.with_rest = rest;
+            let render = || render_backend(&opts, "Example", Some("m20261126_000001"));
+            let files = render();
+            assert_eq!(files, render());
+            let file = |name: &str| {
+                files
+                    .iter()
+                    .find(|(path, _)| path == std::path::Path::new(name))
+                    .map(|(_, bytes)| bytes.as_str())
+            };
+            let cargo: toml::Value = toml::from_str(file("Cargo.toml").unwrap()).unwrap();
+            let manifest: toml::Value =
+                toml::from_str(file("rustok-module.toml").unwrap()).unwrap();
+            assert_eq!(file("src/controllers/mod.rs").is_some(), rest);
+            assert_eq!(file("tests/record/graphql/rest.rs").is_some(), rest);
+            assert_eq!(manifest["provides"].get("http").is_some(), rest);
+            assert_eq!(cargo["dependencies"].get("axum").is_some(), rest);
+            assert_eq!(cargo["dev-dependencies"].get("tower").is_some(), rest);
+            assert!(cargo["dependencies"].get("rustok-test-utils").is_none());
+            let recipes = &cargo["package"]["metadata"]["rustok"]["api-tests"];
+            assert_eq!(recipes.get("draft").is_some(), admin);
+            let schema = file("tests/record/graphql.rs").unwrap();
+            assert_eq!(schema.contains("ExampleAdminMutation"), admin);
+            assert!(schema.contains("public_graphql_requires_active_channel_and_effective_policy"));
+            if admin {
+                let checks = recipes["draft"]["cases"].as_table().unwrap();
+                assert_eq!(checks.len(), if rest { 5 } else { 1 });
+                for case in checks.values() {
+                    let name = case.as_str().unwrap().rsplit("::").next().unwrap();
+                    let method = format!("async fn {name}(");
+                    assert!(
+                        schema.contains(&method)
+                            || file("tests/record/graphql/rest.rs")
+                                .unwrap()
+                                .contains(&method)
+                    );
+                }
+            }
+            for (path, source) in files {
+                if path.extension().is_some_and(|ext| ext == "rs") {
+                    syn::parse_file(&source)
+                        .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn fba_admin_api_tests_have_explicit_dev_dependencies_and_named_target() {
         let mut options = options();
         options.with_db = true;
@@ -1460,6 +1536,7 @@ mod tests {
             flex_resource: None,
             fba_embedded: false,
             admin_resource: None,
+            with_rest: false,
             with_public_cache: false,
             ui: ScaffoldUi::None,
             dry_run: true,

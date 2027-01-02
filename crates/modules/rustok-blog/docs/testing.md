@@ -21,8 +21,9 @@ Schema execution in this target does not exercise installed host middleware.
 Blog is the first [operation parity pilot](implementation-plan.md#rest-and-graphql-pilot).
 Use the [shared verification rules](../../../../docs/backend/module-backend-verification.md#api-parity-and-cross-transport-tests)
 with the [Blog command guarantees](../CRATE_API.md#replayable-post-creation).
-The following commands run the existing local targets. Their REST and GraphQL
-cases have separate fixtures. PostgreSQL cases require explicit opt-in.
+These targets retain independent REST and GraphQL tests and add shared-state
+checks. Each direction starts with a fresh migrated SQLite database. Each
+request rebuilds the router or schema. PostgreSQL requires explicit opt-in.
 
 ```sh
 cargo test --locked -p rustok-blog --test post_creation
@@ -55,14 +56,20 @@ that no title, author or other protected value leaked.
 
 ### First shared scenario
 
-This is the acceptance specification for the next implementation. The
-existing [fixture](../tests/support/transport.rs) provides migrated storage,
+The [fixture](../tests/support/transport.rs) provides migrated storage,
 an active tenant, an actor and the transactional Outbox adapter. Use an
 Axum request through the owner router and execute the real Blog schema in
 process. Build both from the same fixture for a shared-state scenario.
 Pass the same actor, channel, grants and effective locale explicitly. The
 router fixture injects French request context while the project defaults
 to English. Pin English for the baseline and test fallback separately.
+
+The [Blog test client](../tests/support/parity.rs) keeps wire decoding
+separate from the expected state. The error comparison uses 401 and 403 for
+GraphQL authentication and permission errors and 422 for malformed command
+identity. These numbers describe the equivalent REST outcome. Only domain
+errors carry an actual GraphQL `httpStatus` extension. Assert the command
+receipt independently of the wire response.
 
 1. Create an English draft titled `Original` with a non-empty excerpt,
    a single paragraph, no tags and `publish = false`. Keep command C and
@@ -92,6 +99,27 @@ only a confirmed rejection carries the GraphQL `outcome = rejected`
 marker. Keep the original intent after uncertain completion. Never infer
 write authority or write failure from the subsequent detail read.
 
+### Case selection
+
+Append the exact case name before `-- --exact` to either target above.
+
+| Target | Case | Observation |
+| --- | --- | --- |
+| `post_creation` | `create_post_parity`, `create_post_rest_to_graphql`, `create_post_graphql_to_rest` | Same API and opposite API recovery of the stored ID, English read and French fallback. |
+| `post_creation` | `creation_validation_distinguishes_admission_from_durable_refusal` | Missing, malformed and nil IDs, empty and 513-character titles, acceptance at 512. |
+| `post_creation` | `rest_metadata_cannot_disappear_on_graphql_replay` | Dropping REST metadata changes the intent. |
+| `post_creation` | `channel_provider_recovery_preserves_the_original_visibility` | Retry through the other API after provider restoration. Only the selected public channel may see the published post. |
+| `post_creation` | `admin_cursor_continues_across_transports_with_tied_sort_values` | Filtered drafts with null publication dates, UUID ordering, cursor exchange in either direction and empty results. Admin pages expose no total. |
+| `post_edit_transport` | `edit_post_parity`, `edit_post_rest_to_graphql`, `edit_post_graphql_to_rest` | Same and opposite API edits, clear versus omission, replay after another write, changed input, stale revision and stored refusal. |
+| `post_edit_transport` | `authority_is_rechecked_before_disclosing_either_receipt` | Authentication, permission withdrawal, tenant isolation, module disablement, re-enablement and recovery. |
+| `post_edit_transport` | `comparison_rejects_an_incorrect_revision` | A revision-1 record must fail the REST version assertion when the expected revision is deliberately set to 2. |
+
+Creation and localized title edits in this fixture emit one event each. The
+checks inspect the persisted envelope, tenant, subject, actor and locale.
+These events carry no revision field. Check revision in the post and edit
+acknowledgement. A failed command has no positive acknowledgement. A released
+receipt permits a retry after confirmed rollback.
+
 ## Choose a boundary
 
 | Change | Command or scenario |
@@ -107,10 +135,11 @@ write authority or write failure from the subsequent detail read.
 
 ## Disposable database profile
 
-Preview the exact CI case before running it:
+Preview the existing CI case or the routed API case before running it.
 
 ```sh
 cargo xtask module test blog --profile database --case creation_outbox_failure_rolls_back_and_allows_the_same_command --dry-run
+cargo xtask module test blog --profile database --case routed_commands_survive_rollback_and_revision_races --dry-run
 ```
 
 For execution, supply `RUSTOK_XTASK_DISPOSABLE_POSTGRES_URL` for a disposable
@@ -122,3 +151,18 @@ forces an outbox failure, checks rollback, then retries the original command.
 The [scoped workflow](../../../../.github/workflows/xtask-blog-check-evidence.yml)
 records its exact targets. Use the [plan](implementation-plan.md) to distinguish
 past execution from open host, database and mounted browser checks.
+
+The routed case additionally applies the Modules access migrations from
+the [registered fixture](../Cargo.toml). To run only Blog directly, set
+`RUSTOK_BLOG_TEST_DATABASE_URL` explicitly to the same kind of disposable
+control database. The fixture creates and removes its own database.
+
+```sh
+cargo test --locked -p rustok-blog --test post_creation_postgres routed_commands_survive_rollback_and_revision_races -- --ignored --exact
+```
+
+The test injects an Outbox insert failure on creation and edit, retries
+through the opposite API and observes the in-flight duplicate. It waits for
+the PostgreSQL sessions to block on the actual post writes. Two different
+edits then compete for the same version. A fresh connection checks the
+winner, rejected intent and committed effects. Never use a deployment URL.

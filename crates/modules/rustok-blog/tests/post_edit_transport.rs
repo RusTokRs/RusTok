@@ -1,9 +1,12 @@
+#[path = "support/parity.rs"]
+pub mod parity;
 mod support;
 #[path = "support/transport.rs"]
 mod transport;
 
 use async_graphql::{EmptySubscription, Request, Schema};
 use axum::http::StatusCode;
+use parity::{Api, BOTH, Client, draft, patch};
 use rustok_api::{AuthContext, RichTextDocument};
 use rustok_blog::{BlogMutation, BlogQuery};
 use rustok_test_utils::response::GraphqlCheck;
@@ -225,4 +228,238 @@ async fn graphql_edit_replays_and_distinguishes_durable_rejection_from_unconfirm
     assert_eq!(row.try_get::<Uuid>("", "tenant_id").unwrap(), tenant.id);
     assert_eq!(row.try_get::<i32>("", "version").unwrap(), 2);
     assert_eq!(row.try_get::<i64>("", "events").unwrap(), 2);
+}
+
+#[tokio::test]
+async fn edit_post_parity() {
+    assert_eq!(
+        check_replay(Api::Rest, Api::Rest).await,
+        check_replay(Api::Graphql, Api::Graphql).await,
+        "independent draft effects"
+    );
+}
+
+#[tokio::test]
+async fn edit_post_rest_to_graphql() {
+    check_replay(Api::Rest, Api::Graphql).await;
+}
+
+#[tokio::test]
+async fn edit_post_graphql_to_rest() {
+    check_replay(Api::Graphql, Api::Rest).await;
+}
+
+async fn check_replay(writer: Api, reader: Api) -> Vec<(i64, i64, i64)> {
+    let mut effects = Vec::new();
+    for clear in [false, true] {
+        let client = Client::from(fixture().await);
+        let id = client.create(writer, &draft(Uuid::new_v4())).await.unwrap();
+        client
+            .assert_draft(reader, id, "en", 1, "Original", Some("Intro"))
+            .await;
+        let key = Uuid::new_v4();
+        let mut first = patch(key, 1, "Edited");
+        if clear {
+            first["excerpt"] = Value::Null;
+        }
+        let expected = if clear { None } else { Some("Intro") };
+        client.edit(writer, id, &first).await.unwrap();
+        client.assert_effects(id, 2, 2).await;
+        client
+            .assert_draft(reader, id, "en", 2, "Edited", expected)
+            .await;
+        client.edit(reader, id, &first).await.unwrap();
+        client.assert_effects(id, 2, 2).await;
+        let mut later = patch(Uuid::new_v4(), 2, "Latest");
+        later["excerpt"] = json!("New");
+        client.edit(reader, id, &later).await.unwrap();
+        client.edit(reader, id, &first).await.unwrap();
+        client
+            .receipt(
+                key,
+                Some(id),
+                "completed",
+                json!({"revision":2,"schedule_changed":false}),
+            )
+            .await;
+        let changed = patch(key, 1, "Rebound");
+        client
+            .edit(reader, id, &changed)
+            .await
+            .unwrap_err()
+            .check(reader, 409, false);
+        client.assert_effects(id, 3, 3).await;
+
+        let stale_key = Uuid::new_v4();
+        let stale = patch(stale_key, 1, "Stale");
+        let failure = client.edit(writer, id, &stale).await.unwrap_err();
+        failure.check(writer, 409, true);
+        let replay = client.edit(reader, id, &stale).await.unwrap_err();
+        replay.check(reader, 409, true);
+        assert_eq!(replay.code, failure.code);
+        client
+            .receipt(stale_key, Some(id), "failed", Value::Null)
+            .await;
+        for api in BOTH {
+            client
+                .assert_draft(api, id, "fr", 3, "Latest", Some("New"))
+                .await;
+        }
+        client.assert_effects(id, 3, 4).await;
+        effects.push(client.counts().await);
+    }
+    effects
+}
+
+#[tokio::test]
+async fn authority_is_rechecked_before_disclosing_either_receipt() {
+    let client = Client::from(fixture().await);
+    let create = draft(Uuid::new_v4());
+    let id = client.create(Api::Rest, &create).await.unwrap();
+    let edit = patch(Uuid::new_v4(), 1, "Private");
+    client.edit(Api::Graphql, id, &edit).await.unwrap();
+    let anonymous = Client {
+        auth: None,
+        ..client.clone()
+    };
+    let mut revoked = client.clone();
+    revoked.auth.as_mut().unwrap().permissions.clear();
+    let (tenant, actor) = seed_transport_actor(&client.db).await;
+    let foreign = Client {
+        tenant,
+        auth: Some(actor),
+        ..client.clone()
+    };
+
+    for api in BOTH {
+        for (caller, status) in [(&anonymous, 401), (&revoked, 403)] {
+            for denial in [
+                caller.create(api, &create).await.unwrap_err(),
+                caller.edit(api, id, &edit).await.unwrap_err(),
+                caller
+                    .edit(api, id, &patch(Uuid::new_v4(), 2, "Denied"))
+                    .await
+                    .unwrap_err(),
+            ] {
+                denial.check(api, status, false);
+                if status == 403 {
+                    assert_eq!(
+                        denial.code,
+                        match api {
+                            Api::Rest => "blog_permission_denied",
+                            Api::Graphql => "PERMISSION_DENIED",
+                        }
+                    );
+                }
+            }
+        }
+        foreign
+            .edit(api, id, &edit)
+            .await
+            .unwrap_err()
+            .check(api, 404, false);
+        for command in [None, Some(json!("bad"))] {
+            let mut invalid = patch(Uuid::nil(), 2, "Invalid");
+            if let Some(value) = command {
+                invalid["command_id"] = value;
+            } else {
+                invalid.as_object_mut().unwrap().remove("command_id");
+            }
+            client
+                .edit(api, id, &invalid)
+                .await
+                .unwrap_err()
+                .check(api, 422, false);
+        }
+        for invalid in [
+            patch(Uuid::nil(), 2, "Nil"),
+            patch(Uuid::new_v4(), 0, "Zero"),
+        ] {
+            client
+                .edit(api, id, &invalid)
+                .await
+                .unwrap_err()
+                .check(api, 400, false);
+        }
+    }
+    let hinted = client
+        .graphql(
+            "query($id:UUID!, $tenant:UUID!){post(id:$id,tenantId:$tenant){title authorId}}",
+            json!({"id":id,"tenant":foreign.tenant.id}),
+            None,
+        )
+        .await;
+    let check = GraphqlCheck::new("post", &hinted).unwrap();
+    check.assert_error_count(1).unwrap();
+    check.error_path(0, &[json!("post")]).unwrap();
+    check
+        .error_extension(0, "/extensions/code", "PERMISSION_DENIED")
+        .unwrap();
+    assert_eq!(hinted.get("data"), Some(&Value::Null));
+    let path = format!("/api/blog/posts/{id}");
+    let hidden = http(
+        foreign.router(),
+        "GET",
+        &path,
+        Value::Null,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let body = hidden.check().json::<Value>().unwrap().to_string();
+    assert!(!body.contains("Private") && !body.contains(&client.actor().to_string()));
+    for caller in [&anonymous, &foreign, &revoked] {
+        let hidden = caller
+            .graphql(
+                "query($id:UUID!){post(id:$id){title authorId version}}",
+                json!({"id":id}),
+                None,
+            )
+            .await;
+        assert_eq!(hidden, json!({"data":{"post":null}}));
+    }
+    client.assert_effects(id, 2, 2).await;
+
+    rustok_test_host::set_module_enabled(&client.db, client.tenant.id, "blog", false)
+        .await
+        .unwrap();
+    for api in BOTH {
+        for denial in [
+            client.edit(api, id, &edit).await.unwrap_err(),
+            client.create(api, &create).await.unwrap_err(),
+        ] {
+            denial.check(api, 403, false);
+            assert_eq!(denial.code, "MODULE_NOT_ENABLED");
+        }
+    }
+    client.assert_effects(id, 2, 2).await;
+    // The other project still has a valid grant and an independent command namespace.
+    let other_id = foreign.create(Api::Graphql, &create).await.unwrap();
+    assert_ne!(id, other_id);
+    foreign
+        .assert_draft(Api::Rest, other_id, "en", 1, "Original", Some("Intro"))
+        .await;
+    rustok_test_host::set_module_enabled(&client.db, client.tenant.id, "blog", true)
+        .await
+        .unwrap();
+    for api in BOTH {
+        assert_eq!(client.create(api, &create).await.unwrap(), id);
+        client.edit(api, id, &edit).await.unwrap();
+        client
+            .assert_draft(api, id, "en", 2, "Private", Some("Intro"))
+            .await;
+    }
+    assert_eq!(client.counts().await, (2, 3, 3));
+}
+
+#[tokio::test]
+#[should_panic(expected = "REST version")]
+async fn comparison_rejects_an_incorrect_revision() {
+    let client = Client::from(fixture().await);
+    let id = client
+        .create(Api::Graphql, &draft(Uuid::new_v4()))
+        .await
+        .unwrap();
+    client
+        .assert_draft(Api::Rest, id, "en", 2, "Original", Some("Intro"))
+        .await;
 }

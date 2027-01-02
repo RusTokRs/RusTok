@@ -127,7 +127,7 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
             } else {
                 source.to_owned()
             };
-            let code = super::persistence::select_profile(&source, options.has_publication(), false)
+            let code = super::persistence::select_profile(&source, options.has_publication(), false, options.has_fba_admin())
                 .replace("__GRPC_MODULE__", if options.has_fba_service() {
                     "#[cfg(any(feature = \"grpc-client\", feature = \"grpc-server\"))]\npub mod grpc;"
                 } else { "" })

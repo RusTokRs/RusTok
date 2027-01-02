@@ -24,6 +24,9 @@ pub(super) fn module_feature_edges(opts: &ScaffoldOptions, relative: &str) -> Ve
     }
     if relative == SERVER {
         edges.push(format!("rustok-distribution/mod-{}", opts.slug));
+        if opts.with_rest {
+            edges.push(format!("{name}/rest"));
+        }
         if opts.has_graphql() {
             edges.push(format!("{name}/graphql"));
         }

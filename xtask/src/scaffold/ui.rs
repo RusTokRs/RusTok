@@ -416,6 +416,7 @@ mod tests {
             flex_resource: None,
             fba_embedded: false,
             admin_resource: None,
+            with_rest: false,
             with_public_cache: false,
             ui,
             dry_run: true,

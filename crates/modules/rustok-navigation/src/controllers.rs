@@ -356,8 +356,9 @@ fn map_error(error: NavigationError) -> HttpError {
 #[cfg(test)]
 mod public_channel_tests {
     use super::*;
-    use async_graphql::{EmptyMutation, EmptySubscription, Schema, Value};
+    use async_graphql::{EmptyMutation, EmptySubscription, Schema};
     use axum::response::IntoResponse;
+    use rustok_api::context::{ChannelContext, ChannelContextExtension, ChannelResolutionSource};
     use rustok_api::{
         ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
         ModuleEffectivePolicyView, PortActorKind, PortContext, PortError, TenantContext,
@@ -368,7 +369,10 @@ mod public_channel_tests {
         ActiveChannelSelection, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
     };
     use rustok_core::{MigrationSource, SecurityContext};
+    use rustok_test_utils::response::{GraphqlCheck, axum::collect};
     use sea_orm_migration::SchemaManager;
+    use serde_json::json;
+    use tower::ServiceExt;
 
     struct ModulePolicy(Uuid, bool);
 
@@ -522,6 +526,45 @@ mod public_channel_tests {
         assert_eq!(visible.name, "Main");
     }
 
+    async fn routed_menu(
+        host: &HostRuntimeContext,
+        tenant: &TenantContext,
+        request: &RequestContext,
+        path: String,
+        status: StatusCode,
+    ) -> rustok_test_utils::response::axum::CollectedResponse {
+        let mut http = axum::http::Request::get(path)
+            .header("x-correlation-id", &request.correlation_id)
+            .extension(rustok_api::TenantContextExtension(tenant.clone()))
+            .extension(rustok_api::ResolvedRequestLocale {
+                requested_locale: Some(request.locale.clone()),
+                effective_locale: request.locale.clone(),
+            });
+        if let Some(id) = request.channel_id {
+            http = http.extension(ChannelContextExtension(ChannelContext {
+                id,
+                tenant_id: request.tenant_id,
+                slug: request.channel_slug.clone().unwrap(),
+                name: "Web".into(),
+                is_active: true,
+                status: "active".into(),
+                target_type: None,
+                target_value: None,
+                settings: json!({}),
+                resolution_source: ChannelResolutionSource::Host,
+                resolution_trace: vec![],
+            }));
+        }
+        let response = axum_router(host)
+            .unwrap()
+            .oneshot(http.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap();
+        collect("GET menu", status, response, 64 * 1024)
+            .await
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn menu_reads_use_the_same_host_channel_decision_without_channel_tables() {
         let db = rustok_test_utils::db::setup_test_db().await;
@@ -540,9 +583,10 @@ mod public_channel_tests {
             default_locale: "en".into(),
             is_active: true,
         };
-        let menu = MenuService::new(db.clone())
-            .create(
-                StorageScope::try_from(tenant_id).unwrap(),
+        let service = MenuService::new(db.clone());
+        let seed = |project: Uuid| {
+            service.create(
+                StorageScope::try_from(project).unwrap(),
                 SecurityContext::system(),
                 "en",
                 CreateMenuInput {
@@ -551,11 +595,21 @@ mod public_channel_tests {
                         name: "Main".into(),
                     }],
                     location: MenuLocation::Header,
-                    items: Vec::new(),
+                    items: vec![crate::MenuItemInput {
+                        translations: vec![crate::MenuItemTranslationInput {
+                            locale: "en".into(),
+                            title: "Catalog".into(),
+                        }],
+                        url: Some("/catalog".into()),
+                        icon: None,
+                        position: 0,
+                        children: None,
+                    }],
                 },
             )
-            .await
-            .unwrap();
+        };
+        let menu = seed(tenant_id).await.unwrap();
+        let foreign = seed(Uuid::new_v4()).await.unwrap();
         let request = RequestContext {
             tenant_id,
             user_id: None,
@@ -566,6 +620,13 @@ mod public_channel_tests {
             correlation_id: "menu-request".into(),
         };
 
+        let item_id = menu.items[0].id;
+        assert!(!menu.id.is_nil() && !item_id.is_nil());
+        let expected = json!({
+            "id":menu.id, "name":"Main", "location":"header",
+            "effective_locale":"en", "available_locales":["en"],
+            "items":[{"id":item_id,"title":"Catalog","url":"/catalog","icon":null,"children":[]}]
+        });
         for (tenant_enabled, reply, request, status, code) in [
             (true, Some(Ok(true)), request.clone(), StatusCode::OK, None),
             (
@@ -581,6 +642,16 @@ mod public_channel_tests {
                 request.clone(),
                 StatusCode::NOT_FOUND,
                 Some("MODULE_NOT_ENABLED"),
+            ),
+            (
+                true,
+                Some(Err(PortError::unavailable(
+                    "channel.unavailable",
+                    "private provider detail",
+                ))),
+                request.clone(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Some("INTERNAL_SERVER_ERROR"),
             ),
             (
                 true,
@@ -660,6 +731,43 @@ mod public_channel_tests {
                 );
             }
 
+            // RequestContext is reconstructed by the HTTP extractor. A mismatched
+            // trusted channel is refused before the handler can apply its own gate.
+            let mismatch = request.tenant_id != tenant.id;
+            let http_status = if mismatch {
+                StatusCode::INTERNAL_SERVER_ERROR
+            } else {
+                status
+            };
+            let routed = routed_menu(
+                &host,
+                &tenant,
+                &request,
+                format!("/api/menus/{}", menu.id),
+                http_status,
+            )
+            .await;
+            if mismatch {
+                assert_eq!(
+                    routed.check().text("text/plain").unwrap(),
+                    "Trusted channel context tenant mismatch"
+                );
+            } else if status == StatusCode::OK {
+                assert_eq!(
+                    routed.check().json::<serde_json::Value>().unwrap(),
+                    expected
+                );
+            } else {
+                let (code, message) = if status == StatusCode::NOT_FOUND {
+                    ("menu_not_found", "Menu was not found")
+                } else {
+                    ("internal_error", "Unable to evaluate channel availability")
+                };
+                assert_eq!(
+                    routed.check().json::<serde_json::Value>().unwrap(),
+                    json!({"code":code,"message":message})
+                );
+            }
             let schema = Schema::build(
                 crate::graphql::NavigationQuery,
                 EmptyMutation,
@@ -667,27 +775,68 @@ mod public_channel_tests {
             )
             .data(db.clone())
             .data(tenant.clone())
-            .data(request)
-            .data(GraphqlRuntimeInputs::new(host))
+            .data(request.clone())
+            .data(GraphqlRuntimeInputs::new(host.clone()))
             .finish();
-            let response = schema
-                .execute(format!(r#"{{ menu(id: "{}") {{ name }} }}"#, menu.id))
-                .await;
+            let query = r#"query($id: UUID!, $locale: String) {
+                menu(id: $id, locale: $locale) {
+                    id name location effective_locale: effectiveLocale available_locales: availableLocales
+                    items { id title url icon children { id } }
+                }
+            }"#;
+            let read = |id: Uuid, locale: &str| {
+                async_graphql::Request::new(query).variables(async_graphql::Variables::from_json(
+                    json!({"id":id,"locale":locale}),
+                ))
+            };
+            let response = serde_json::to_value(schema.execute(read(menu.id, "en")).await).unwrap();
+            let check = GraphqlCheck::new("menu", &response).unwrap();
             if let Some(code) = code {
-                assert_eq!(response.errors.len(), 1);
-                assert_eq!(
-                    response.errors[0]
-                        .extensions
-                        .as_ref()
-                        .and_then(|ext| ext.get("code")),
-                    Some(&Value::from(code)),
-                );
+                check.assert_error_count(1).unwrap();
+                check.error_path(0, &[json!("menu")]).unwrap();
+                check.error_code(0, code).unwrap();
+                assert_eq!(response.get("data"), Some(&serde_json::Value::Null));
+                let detail = response.to_string();
+                for hidden in [
+                    "Main",
+                    "Catalog",
+                    "private provider detail",
+                    &menu.id.to_string(),
+                ] {
+                    assert!(!detail.contains(hidden));
+                }
             } else {
-                assert!(response.errors.is_empty(), "{:?}", response.errors);
-                assert_eq!(
-                    response.data,
-                    async_graphql::value!({"menu": {"name": "Main"}})
-                );
+                check.assert_no_errors().unwrap();
+                let mut graphql_expected = expected.clone();
+                graphql_expected["location"] = json!("HEADER");
+                assert_eq!(response["data"]["menu"], graphql_expected);
+                // The exact-locale public read must not return English on a miss.
+                for (id, locale, error) in [
+                    (menu.id, "fr", "menu_locale_not_found"),
+                    (Uuid::new_v4(), "en", "menu_not_found"),
+                    (foreign.id, "en", "menu_not_found"),
+                ] {
+                    let missing = routed_menu(
+                        &host,
+                        &tenant,
+                        &request,
+                        format!("/api/menus/{id}?locale={locale}"),
+                        StatusCode::NOT_FOUND,
+                    )
+                    .await;
+                    let body = missing.check().json::<serde_json::Value>().unwrap();
+                    assert_eq!(body["code"], error);
+                    assert!(body.get("items").is_none() && body.get("name").is_none());
+                    assert!(!body.to_string().contains("Catalog"));
+                    let result =
+                        serde_json::to_value(schema.execute(read(id, locale)).await).unwrap();
+                    let check = GraphqlCheck::new("menu", &result).unwrap();
+                    check
+                        .assert_no_errors()
+                        .unwrap()
+                        .data_null("/menu")
+                        .unwrap();
+                }
             }
         }
     }

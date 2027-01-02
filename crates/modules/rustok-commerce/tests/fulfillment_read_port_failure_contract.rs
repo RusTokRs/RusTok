@@ -6440,8 +6440,18 @@ async fn seed_selected_channel_for_locale_test(
     .unwrap();
 }
 
-#[tokio::test]
-async fn rest_and_graphql_cart_reset_use_saved_channel_not_page_language() {
+// The page language, initial Cart locale and saved Channel default are distinct.
+struct CartContextFixture {
+    app: Router,
+    schema: Schema<CommerceQuery, CommerceMutation, EmptySubscription>,
+    owner: rustok_cart::CartService,
+    tenant: Uuid,
+    channel_id: Uuid,
+    id: Uuid,
+    token: String,
+}
+
+async fn cart_context_fixture() -> CartContextFixture {
     use rustok_channel_ports::{
         CHANNEL_LOCALE_POLICY_KEY, ChannelLocaleConfiguration, ChannelLocalePolicy,
     };
@@ -6504,32 +6514,6 @@ async fn rest_and_graphql_cart_reset_use_saved_channel_not_page_language() {
             requested_locale: Some("ru-RU".into()),
             effective_locale: "ru-RU".into(),
         }));
-    let response = rustok_cart::with_guest_cart_request_scope(
-        token.clone(),
-        app.oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/store/carts/{}", cart.id))
-                .header("content-type", "application/json")
-                .body(Body::from(r#"{"locale":null}"#))
-                .unwrap(),
-        ),
-    )
-    .await
-    .unwrap();
-    let status = response.status();
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    assert_eq!(
-        owner
-            .get_cart(tenant, cart.id)
-            .await
-            .unwrap()
-            .locale_code
-            .as_deref(),
-        Some("sr-latn-rs")
-    );
-
     let schema = Schema::build(
         CommerceQuery,
         CommerceMutation::default(),
@@ -6541,18 +6525,271 @@ async fn rest_and_graphql_cart_reset_use_saved_channel_not_page_language() {
     .data(request_context(tenant))
     .data(GraphqlRuntimeInputs::new(host))
     .finish();
-    for fields in [
-        r#"locale: "en""#,
-        "locale: null",
-        r#"email: "buyer@example.com""#,
-    ] {
-        let response = rustok_cart::with_guest_cart_request_scope(token.clone(), schema.execute(format!(
-            r#"mutation {{ updateStorefrontCartContext(cartId: "{}", input: {{{}}}) {{ context {{ locale }} }} }}"#,
-            cart.id, fields,
-        ))).await;
-        assert!(response.errors.is_empty(), "{:?}", response.errors);
+
+    CartContextFixture {
+        app,
+        schema,
+        owner,
+        tenant,
+        channel_id,
+        id: cart.id,
+        token: token.unwrap(),
     }
-    let saved = owner.get_cart(tenant, cart.id).await.unwrap();
-    assert_eq!(saved.locale_code.as_deref(), Some("sr-latn-rs"));
-    assert_eq!(saved.email.as_deref(), Some("buyer@example.com"));
+}
+
+#[derive(Clone, Copy)]
+enum CartApi {
+    Rest,
+    Graphql,
+}
+
+impl CartApi {
+    fn other(self) -> Self {
+        match self {
+            Self::Rest => Self::Graphql,
+            Self::Graphql => Self::Rest,
+        }
+    }
+}
+
+const CHANNEL_DEFAULT: &str = "sr-Latn-RS";
+const BUYER: &str = "buyer@example.com";
+
+impl CartContextFixture {
+    async fn rest(&self, input: Option<&Value>, token: Option<&str>, status: StatusCode) -> Value {
+        use rustok_test_utils::response::axum::collect;
+        let method = if input.is_some() { "POST" } else { "GET" };
+        let body = input.map_or_else(Body::empty, |value| Body::from(value.to_string()));
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/store/carts/{}", self.id))
+            .header("content-type", "application/json")
+            .body(body)
+            .unwrap();
+        let response = rustok_cart::with_guest_cart_request_scope(
+            token.map(str::to_owned),
+            self.app.clone().oneshot(request),
+        )
+        .await
+        .unwrap();
+        let response = collect(method, status, response, 1024 * 1024)
+            .await
+            .unwrap();
+        let body: Value = response.check().json().unwrap();
+        assert!(!body.to_string().contains(&self.token));
+        assert!(!body.to_string().contains("__rustok_guest_cart"));
+        body
+    }
+
+    async fn graphql(&self, input: Option<&Value>, token: Option<&str>) -> Value {
+        const READ: &str = r#"query($id: UUID!) {
+            storefrontCart(id:$id) {
+                id tenant_id:tenantId channel_id:channelId channel_slug:channelSlug
+                locale_code:localeCode currency_code:currencyCode email
+            }
+        }"#;
+        const WRITE: &str = r#"mutation($id: UUID!, $input: UpdateStorefrontCartContextInput!) {
+            updateStorefrontCartContext(cartId:$id, input:$input) {
+                cart {
+                    id tenant_id:tenantId channel_id:channelId channel_slug:channelSlug
+                    locale_code:localeCode currency_code:currencyCode email
+                }
+                context { locale default_locale:defaultLocale available_locales:availableLocales }
+            }
+        }"#;
+        let (query, vars) = match input {
+            Some(input) => (WRITE, json!({"id":self.id,"input":input})),
+            None => (READ, json!({"id":self.id})),
+        };
+        let request =
+            GraphqlRequest::new(query).variables(async_graphql::Variables::from_json(vars));
+        let response = rustok_cart::with_guest_cart_request_scope(
+            token.map(str::to_owned),
+            self.schema.execute(request),
+        )
+        .await;
+        serde_json::to_value(response).unwrap()
+    }
+
+    async fn success(&self, api: CartApi, input: Option<&Value>) -> Value {
+        match api {
+            CartApi::Rest => self.rest(input, Some(&self.token), StatusCode::OK).await,
+            CartApi::Graphql => {
+                let response = self.graphql(input, Some(&self.token)).await;
+                let path = if input.is_some() {
+                    "/updateStorefrontCartContext"
+                } else {
+                    "/storefrontCart"
+                };
+                rustok_test_utils::response::GraphqlCheck::new("storefront cart", &response)
+                    .unwrap()
+                    .assert_no_errors()
+                    .unwrap()
+                    .data_at(path)
+                    .unwrap()
+            }
+        }
+    }
+
+    fn assert_cart(&self, cart: &Value, locale: &str, email: Option<&str>) {
+        let expected = json!({
+            "id":self.id, "tenant_id":self.tenant, "channel_id":self.channel_id,
+            "channel_slug":"saved-shop","locale_code":locale,"currency_code":"EUR","email":email
+        });
+        for (key, expected) in expected.as_object().unwrap() {
+            assert_eq!(cart.get(key), Some(expected), "cart field {key}");
+        }
+    }
+
+    async fn assert_saved(
+        &self,
+        locale: &str,
+        email: Option<&str>,
+    ) -> chrono::DateTime<chrono::Utc> {
+        let saved = self.owner.get_cart(self.tenant, self.id).await.unwrap();
+        assert_eq!((saved.id, saved.tenant_id), (self.id, self.tenant));
+        assert_eq!(saved.channel_id, Some(self.channel_id));
+        assert_eq!(saved.channel_slug.as_deref(), Some("saved-shop"));
+        assert_eq!(saved.currency_code, "EUR");
+        assert_eq!(saved.locale_code.as_deref(), Some(locale));
+        assert_eq!(saved.email.as_deref(), email);
+        saved.updated_at
+    }
+
+    async fn patch(&self, writer: CartApi, input: Value, locale: &str, email: Option<&str>) {
+        let ack = self.success(writer, Some(&input)).await;
+        // Store context exposes a language tag. Cart owns a lowercase storage key.
+        let key = match locale {
+            CHANNEL_DEFAULT => "sr-latn-rs",
+            "en" => "en",
+            _ => panic!("unexpected locale in cart fixture"),
+        };
+        self.assert_cart(&ack["cart"], key, email);
+        let context = &ack["context"];
+        assert_eq!(context["locale"], locale);
+        assert_eq!(context["default_locale"], CHANNEL_DEFAULT);
+        assert_eq!(context["available_locales"], json!([CHANNEL_DEFAULT, "en"]));
+        self.assert_saved(key, email).await;
+        let observed = self.success(writer.other(), None).await;
+        self.assert_cart(&observed, key, email);
+    }
+}
+
+#[tokio::test]
+async fn rest_and_graphql_cart_reset_use_saved_channel_not_page_language() {
+    for first in [CartApi::Rest, CartApi::Graphql] {
+        let fixture = cart_context_fixture().await;
+        fixture.assert_saved("en", None).await;
+        fixture
+            .patch(first, json!({"locale":null}), CHANNEL_DEFAULT, None)
+            .await;
+        fixture
+            .patch(first.other(), json!({"locale":"en"}), "en", None)
+            .await;
+        fixture
+            .patch(first.other(), json!({"locale":null}), CHANNEL_DEFAULT, None)
+            .await;
+        fixture
+            .patch(
+                first.other(),
+                json!({"email":BUYER}),
+                CHANNEL_DEFAULT,
+                Some(BUYER),
+            )
+            .await;
+        fixture
+            .patch(first, json!({"locale":"en"}), "en", Some(BUYER))
+            .await;
+        fixture
+            .patch(first, json!({"email":null}), "en", None)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn rest_and_graphql_cart_refuse_invalid_scope_without_partial_changes() {
+    use rustok_test_utils::response::GraphqlCheck;
+    let fixture = cart_context_fixture().await;
+    fixture
+        .patch(CartApi::Rest, json!({"email":BUYER}), "en", Some(BUYER))
+        .await;
+    let (_, other_token) = rustok_cart::prepare_guest_cart_metadata(None, json!({}));
+    let other_token = other_token.unwrap();
+    for (token, status, rest_code, gql_code) in [
+        (
+            None,
+            StatusCode::FORBIDDEN,
+            "cart.guest_access_denied",
+            "CART_ACCESS_DENIED",
+        ),
+        (
+            Some(other_token.as_str()),
+            StatusCode::FORBIDDEN,
+            "cart.guest_access_denied",
+            "CART_ACCESS_DENIED",
+        ),
+        (
+            Some(fixture.token.as_str()),
+            StatusCode::BAD_REQUEST,
+            "commerce_store_context_invalid",
+            "STORE_CONTEXT_REQUEST_INVALID",
+        ),
+    ] {
+        // Every denied write also attempts a valid email change. It must not stick.
+        let locale = if status == StatusCode::FORBIDDEN {
+            CHANNEL_DEFAULT
+        } else {
+            "ru-RU"
+        };
+        let input = json!({"locale":locale,"email":"changed@example.com"});
+        let before = fixture.assert_saved("en", Some(BUYER)).await;
+        if status == StatusCode::FORBIDDEN {
+            let denied = fixture.rest(None, token, status).await;
+            assert_eq!(denied["code"], rest_code);
+            assert!(!denied.to_string().contains(BUYER));
+            let result = fixture.graphql(None, token).await;
+            let read = GraphqlCheck::new("storefrontCart", &result).unwrap();
+            read.assert_error_count(1).unwrap();
+            read.error_path(0, &[json!("storefrontCart")]).unwrap();
+            read.error_code(0, gql_code).unwrap();
+            assert_eq!(result.get("data"), Some(&Value::Null));
+            assert!(!result.to_string().contains(BUYER));
+        }
+        let rest = fixture.rest(Some(&input), token, status).await;
+        assert_eq!(rest["code"], rest_code);
+        assert!(rest.get("cart").is_none() && rest.get("context").is_none());
+        if status == StatusCode::FORBIDDEN {
+            assert_eq!(rest["retryable"], false);
+        }
+        assert_eq!(fixture.assert_saved("en", Some(BUYER)).await, before);
+        let gql = fixture.graphql(Some(&input), token).await;
+        let check = GraphqlCheck::new("updateStorefrontCartContext", &gql).unwrap();
+        check.assert_error_count(1).unwrap();
+        check
+            .error_path(0, &[json!("updateStorefrontCartContext")])
+            .unwrap();
+        check.error_code(0, gql_code).unwrap();
+        assert_eq!(gql["errors"][0]["extensions"]["retryable"], false);
+        assert_eq!(gql.get("data"), Some(&Value::Null));
+        for response in [rest, gql] {
+            let body = response.to_string();
+            for hidden in [
+                BUYER,
+                fixture.token.as_str(),
+                other_token.as_str(),
+                "changed@example.com",
+            ] {
+                assert!(!body.contains(hidden));
+            }
+        }
+        assert_eq!(fixture.assert_saved("en", Some(BUYER)).await, before);
+    }
+    fixture
+        .patch(
+            CartApi::Graphql,
+            json!({"locale":null}),
+            CHANNEL_DEFAULT,
+            Some(BUYER),
+        )
+        .await;
 }

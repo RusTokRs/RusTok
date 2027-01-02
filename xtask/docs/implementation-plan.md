@@ -433,6 +433,12 @@ and the runner owns selection and result reporting. The
 [operation rules](../../docs/backend/module-backend-verification.md#api-parity-and-cross-transport-tests)
 define the expected evidence.
 
+Use the [three tested owner examples](../../crates/utils/rustok-test-utils/docs/README.md#mounted-consumer-recipe)
+to select the smallest applicable case. Navigation covers public reads,
+Commerce adds read-back after each write, and Blog adds durable replay.
+Reuse the public response helpers through dev dependencies. Keep the
+expected business data and effects in the generated owner tests.
+
 **Starting point.** The [persisted GraphQL template](../src/scaffold/persistence/tests/graphql.rs.in)
 exercises a real owner schema. The [remote Admin fixture](../src/scaffold/matrix/selected_fba_admin_fixture.rs.in)
 replays an operation across GraphQL and [mounted native JSON](../src/scaffold/matrix/selected_fba_admin_wire.rs.in).

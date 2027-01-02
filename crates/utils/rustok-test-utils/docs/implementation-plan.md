@@ -79,20 +79,21 @@ The [API delivery sequence](../../../../docs/roadmaps/platform-delivery.md#api-d
 starts in Blog. The public response checks, scoped call recorder and
 database fixtures remain available to each owner.
 
-- [ ] Compare the Blog, Navigation and Commerce implementations after their
-  owner tests pass. Identify repeated technical assertions or setup, and
-  check whether the existing helpers already cover them. Record a decision
-  to keep the code local if the common behavior is too small.
-- [ ] For each justified shared change, test through public imports with
-  independent inputs and an intentionally failing control. Check missing
-  versus null, mismatched results, isolated parallel fixtures and redacted
-  diagnostics as applicable. Repeat the original consumer cases and verify
-  the independent Cargo consumer without stock modules or a platform host.
-  Skip this change step if no common helper is needed.
-- [ ] Hand the smallest proven recipe to the
-  [generator owner](../../../../xtask/docs/implementation-plan.md#operation-parity-in-generated-modules).
-  Preserve the public dependency boundary. A common response parser must
-  never decide which domain outcomes or effects are equivalent.
+- [x] Compare the [Blog draft](../../../modules/rustok-blog/docs/implementation-plan.md#rest-and-graphql-pilot),
+  [Navigation menu](../../../modules/rustok-navigation/docs/implementation-plan.md#public-menu-api-comparison)
+  and [Commerce cart](../../../modules/rustok-commerce/docs/implementation-plan.md#storefront-cart-context-api-comparison)
+  cases. Each uses bounded Axum collection and GraphQL response checks.
+  The existing public helpers already cover the common mechanics.
+- [x] Keep comparisons local. A menu translation miss, an unchanged
+  guest cart and a replayed Blog receipt require different observations.
+  The two write fixtures only share a choice of starting interface.
+  No new shared helper or dependency is justified. The independent
+  consumer verification step for a changed public API does not apply.
+- [x] Hand the [consumer recipe](README.md#mounted-consumer-recipe) to
+  the [generator owner](../../../../xtask/docs/implementation-plan.md#operation-parity-in-generated-modules).
+  Generate checks only for an operation with an actual matching pair.
+  Generation, runner selection and generated consumer verification remain
+  in the generator plan.
 
 ## Fixture safeguards
 

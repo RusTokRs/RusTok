@@ -1,0 +1,144 @@
+//! Authenticated HTTP integration for localized drafts. The owner controls writes.
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use rustok_api::{
+    AuthContext, HostRuntimeContext, TenantContext,
+    module_policy::SharedModuleEffectivePolicyReader,
+};
+use rustok_core::SecurityContext;
+use rustok_web::{HttpError, HttpResult};
+use serde::Deserialize;
+use std::sync::Arc;
+use uuid::Uuid;
+
+use crate::{
+    __ENTITY__Service, __ENTITY__View, RecordError, Save__ENTITY__Title, admin_record_security,
+};
+
+struct Runtime {
+    owner: __ENTITY__Service,
+    policy: SharedModuleEffectivePolicyReader,
+}
+
+impl Runtime {
+    async fn admit(
+        &self,
+        tenant: &TenantContext,
+        auth: &AuthContext,
+    ) -> HttpResult<SecurityContext> {
+        let security = admin_record_security(tenant, auth).ok_or_else(denied)?;
+        if !self
+            .policy
+            .is_enabled(tenant.id, "__SLUG__")
+            .await
+            .map_err(|_| HttpError::internal("Record policy unavailable"))?
+        {
+            return Err(HttpError::new(
+                StatusCode::FORBIDDEN,
+                "MODULE_NOT_ENABLED",
+                "Module unavailable",
+            ));
+        }
+        Ok(security)
+    }
+}
+
+fn denied() -> HttpError {
+    HttpError::new(
+        StatusCode::FORBIDDEN,
+        "PERMISSION_DENIED",
+        "Record permission required",
+    )
+}
+
+fn failure(error: RecordError) -> HttpError {
+    match error {
+        RecordError::Forbidden => denied(),
+        RecordError::NotFound => {
+            HttpError::new(StatusCode::NOT_FOUND, "NOT_FOUND", "Record not found")
+        }
+        RecordError::InvalidTitle
+        | RecordError::InvalidLocale
+        | RecordError::InvalidRecord
+        | RecordError::InvalidTenant
+        | RecordError::TooManyLocales => {
+            HttpError::new(StatusCode::BAD_REQUEST, "BAD_USER_INPUT", error.to_string())
+        }
+        _ => {
+            tracing::error!(module_slug = "__SLUG__", ?error, "Record operation failed");
+            HttpError::internal("Record operation failed")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Draft {
+    locale: String,
+    title: String,
+}
+
+async fn create(
+    State(runtime): State<Arc<Runtime>>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    Json(input): Json<Draft>,
+) -> HttpResult<(StatusCode, Json<__ENTITY__View>)> {
+    let security = runtime.admit(&tenant, &auth).await?;
+    let draft = Save__ENTITY__Title {
+        locale: input.locale,
+        title: input.title,
+    };
+    let view = runtime
+        .owner
+        .create(tenant.id, &security, draft)
+        .await
+        .map_err(failure)?;
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Detail {
+    locale: String,
+}
+
+async fn detail(
+    State(runtime): State<Arc<Runtime>>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    Path(id): Path<Uuid>,
+    Query(input): Query<Detail>,
+) -> HttpResult<Json<__ENTITY__View>> {
+    let security = runtime.admit(&tenant, &auth).await?;
+    runtime
+        .owner
+        .get(
+            tenant.id,
+            &security,
+            id,
+            &input.locale,
+            Some(&tenant.default_locale),
+        )
+        .await
+        .map(Json)
+        .map_err(failure)
+}
+
+pub fn axum_router(host: &HostRuntimeContext) -> Result<Router, String> {
+    let owner = __ENTITY__Service::for_admin(
+        host.db_clone(),
+        host.shared_get().ok_or("Missing module settings reader")?,
+        host.shared_get().ok_or("Missing event writer")?,
+    );
+    let policy = host.shared_get().ok_or("Missing effective module policy")?;
+    Ok(Router::new()
+        .route("/api/__SLUG__/admin/records", post(create))
+        .route("/api/__SLUG__/admin/records/{id}", get(detail))
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .with_state(Arc::new(Runtime { owner, policy })))
+}

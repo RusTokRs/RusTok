@@ -33,6 +33,8 @@ fn graph_request(command: &ModuleCommandPreview) -> Result<Option<GraphRequest>>
     let mut tail = tail.iter().copied();
     let mut package = None;
     let mut positional_filter = false;
+    let mut features = None;
+    let mut no_defaults = false;
     while let Some(arg) = tail.next() {
         match arg {
             "--" if *verb == "test" => break,
@@ -44,6 +46,14 @@ fn graph_request(command: &ModuleCommandPreview) -> Result<Option<GraphRequest>>
                 );
             }
             "--locked" => {}
+            "--no-default-features" if !no_defaults => no_defaults = true,
+            "--features" if features.is_none() => {
+                features = Some(
+                    tail.next()
+                        .filter(|value| !value.is_empty() && !value.starts_with('-'))
+                        .context("Missing test features")?,
+                );
+            }
             "--lib" if *verb == "test" => {}
             "--test" if *verb == "test" => {
                 tail.next()
@@ -57,7 +67,7 @@ fn graph_request(command: &ModuleCommandPreview) -> Result<Option<GraphRequest>>
         }
     }
     let package = package.context("Cargo graph command has no explicit package")?;
-    let argv = [
+    let mut argv: Vec<String> = [
         "cargo",
         "tree",
         "--locked",
@@ -77,6 +87,12 @@ fn graph_request(command: &ModuleCommandPreview) -> Result<Option<GraphRequest>>
     .into_iter()
     .map(str::to_owned)
     .collect();
+    if no_defaults {
+        argv.push("--no-default-features".into());
+    }
+    if let Some(value) = features {
+        argv.extend(["--features".into(), value.into()]);
+    }
     Ok(Some(GraphRequest {
         package: package.to_owned(),
         edges,

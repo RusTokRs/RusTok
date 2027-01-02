@@ -204,7 +204,7 @@ pub(crate) fn build_module_test_scope(
     })
 }
 
-fn module_test_migration_sources(root: &Path) -> Result<Vec<String>> {
+pub(crate) fn module_test_migration_sources(root: &Path) -> Result<Vec<String>> {
     let mut migration_sources = Vec::new();
     for relative in ["src/migrations.rs", "src/migrations/mod.rs"] {
         let source = root.join(relative);
@@ -220,7 +220,7 @@ fn module_test_migration_sources(root: &Path) -> Result<Vec<String>> {
     Ok(migration_sources)
 }
 
-fn module_test_cargo_target(
+pub(crate) fn module_test_cargo_target(
     role: &str,
     package: &str,
     path: &Path,
@@ -342,7 +342,7 @@ fn reviewed_integration_case(
     })
 }
 
-fn load_exact_profile_owner(
+pub(crate) fn load_exact_profile_owner(
     manifest_path: &Path,
     slug: &str,
     spec: &ModuleSpec,
@@ -442,7 +442,7 @@ pub(crate) fn build_module_exact_test_plan(
     })
 }
 
-fn exact_test_identifier(value: &str) -> bool {
+pub(crate) fn exact_test_identifier(value: &str) -> bool {
     !value.is_empty()
         && value
             .bytes()

@@ -30,17 +30,23 @@ pub(crate) fn run_exact_database_case(
     command: &ModuleCommandPreview,
     database: &ModuleDatabaseCasePreview,
 ) -> Result<()> {
-    let url = std::env::var(DISPOSABLE_POSTGRES_URL_ENV).with_context(|| {
-        format!(
-            "Set {DISPOSABLE_POSTGRES_URL_ENV} explicitly to a disposable local PostgreSQL server"
-        )
-    })?;
+    let url = disposable_postgres_url()?;
     let parsed = validate_disposable_postgres_url(&url)?;
     run_exact_case(
         command,
         &database.case,
         Some((&database.fixture.owner_url_env, &url, parsed.password())),
     )
+}
+
+pub(crate) fn disposable_postgres_url() -> Result<String> {
+    let url = std::env::var(DISPOSABLE_POSTGRES_URL_ENV).with_context(|| {
+        format!(
+            "Set {DISPOSABLE_POSTGRES_URL_ENV} explicitly to a disposable local PostgreSQL server"
+        )
+    })?;
+    validate_disposable_postgres_url(&url)?;
+    Ok(url)
 }
 
 fn validate_disposable_postgres_url(value: &str) -> Result<url::Url> {
@@ -61,26 +67,34 @@ fn validate_disposable_postgres_url(value: &str) -> Result<url::Url> {
     Ok(parsed)
 }
 
-fn run_exact_case(
+pub(crate) fn exact_output(
     command: &ModuleCommandPreview,
-    case: &str,
-    database: Option<(&str, &str, Option<&str>)>,
-) -> Result<()> {
+    database: Option<(&str, &str)>,
+) -> Result<std::process::Output> {
     let program = command
         .argv
         .first()
         .with_context(|| format!("Command '{}' has empty argv", command.label))?;
     let mut child = Command::new(program);
-    child.args(&command.argv[1..]).current_dir(workspace_root());
-    if let Some((owner_env, url, _)) = database {
-        child
-            .env_remove("DATABASE_URL")
-            .env_remove(DISPOSABLE_POSTGRES_URL_ENV)
-            .env(owner_env, url);
+    child
+        .args(&command.argv[1..])
+        .current_dir(workspace_root())
+        .env_remove("DATABASE_URL")
+        .env_remove(DISPOSABLE_POSTGRES_URL_ENV);
+    if let Some((owner_env, url)) = database {
+        child.env(owner_env, url);
     }
-    let output = child
+    child
         .output()
-        .with_context(|| format!("Failed to launch '{}'", command.argv.join(" ")))?;
+        .with_context(|| format!("Failed to launch '{}'", command.argv.join(" ")))
+}
+
+fn run_exact_case(
+    command: &ModuleCommandPreview,
+    case: &str,
+    database: Option<(&str, &str, Option<&str>)>,
+) -> Result<()> {
+    let output = exact_output(command, database.map(|(name, url, _)| (name, url)))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     // The fixture URL is not a command argument or serialized plan field.
@@ -107,10 +121,18 @@ fn run_exact_case(
     verify_exact_library_result(&stdout, case)
 }
 
-fn verify_exact_library_result(stdout: &str, case: &str) -> Result<()> {
+pub(crate) fn verify_exact_library_result(stdout: &str, case: &str) -> Result<()> {
     let expected = format!("test {case} ... ok");
     anyhow::ensure!(
-        stdout.lines().any(|line| line == expected)
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("test ") && !line.starts_with("test result:"))
+            .eq([expected.as_str()])
+            && stdout
+                .lines()
+                .filter(|line| line.starts_with("test result:"))
+                .count()
+                == 1
             && stdout
                 .lines()
                 .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
@@ -148,6 +170,7 @@ mod exact_library_tests {
         let valid =
             "test module::tests::case ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;";
         assert!(verify_exact_library_result(valid, case).is_ok());
+        assert!(verify_exact_library_result(&format!("{valid}\n{valid}"), case).is_err());
         for invalid in [
             "test result: ok. 0 passed; 0 failed; 0 ignored;",
             "test module::tests::case ... ignored\ntest result: ok. 0 passed; 0 failed; 1 ignored;",

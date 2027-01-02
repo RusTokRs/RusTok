@@ -27,31 +27,56 @@ the first local cases.
   [edit](../tests/post_edit_transport.rs) entry points and their independent
   expectations. Historical [consumer evidence](../../../utils/rustok-test-utils/docs/implementation-plan.md#third-scoped-ci-run-the-shared-and-mounted-recipes-passed)
   applies only to the recorded cases and revision.
-- [ ] **First change.** Add create and read-back in both directions to
-  `post_creation`. Preserve single-interface assertions. Use fresh fixtures
-  for isolated comparisons and one shared database per direction. Verify
-  the exact ID, actor, initial revision, draft visibility and event.
-- [ ] **Edit and replay.** Implement the [shared scenario](testing.md#first-shared-scenario)
-  in `post_edit_transport`. Cover explicit clearing, omission, repeat after
-  another edit, lost acknowledgement, changed input, stale revision and
-  replay of a confirmed refusal. Include a deliberate comparison failure.
-- [ ] **Authority and scope.** Exercise missing identity, missing command
-  identity, denied write, another authorized tenant and permission withdrawal
-  before replay. Test the allowed tenant again. Verify no unauthorized
-  receipt disclosure or state change. Cover restricted channel, explicit
-  locale, fallback and missing optional provider with distinct expected results.
-- [ ] **PostgreSQL.** Extend the [owner database cases](../tests/post_creation_postgres.rs)
-  with routed requests and real schema execution on separate sessions.
-  Coordinate same-command retries and conflicting edits with one predecessor.
-  One edit wins the revision race. Verify the losing intent, rollback on
-  failed Outbox write, successful retry, event and receipt cardinality from
-  a fresh connection. Use the [disposable profile](testing.md#disposable-database-profile)
-  for registered cases only. Existing service tests do not prove API races.
-- [ ] **Handoff.** Record exact cases, revision, per-direction results,
-  failure controls and exclusions using the [evidence rules](../../../../docs/backend/module-backend-verification.md#evidence-and-scope).
-  Review the reusable portions with Navigation and Commerce before changing
-  the generator. Leave mounted login, grant withdrawal, client, projection
-  and independent-service results in their respective gates below.
+- [x] **Create and read.** Recover the stored draft ID after a lost response
+  and verify the original post, author, project, version and creation event.
+- [x] **Edit and replay.** Verify omitted, cleared and replaced excerpts,
+  successful replay after later changes, conflicting reuse, stale revision
+  and replay of a confirmed refusal. Keep the negative control independent.
+- [x] **Authority and scope.** Check missing identity, invalid commands,
+  permission withdrawal, tenant binding, module disablement and recovery,
+  restricted publication, locale fallback and provider restoration.
+- [x] **PostgreSQL.** Exercise the [routed owner case](../tests/post_creation_postgres.rs)
+  through separate sessions with controlled row and table locks, failed
+  Outbox inserts and fresh observers.
+- [x] **Blog handoff.** Record the local results below. Keep operation
+  inputs, authorization and effect assertions in Blog. Review response
+  decoding and scenario selection with Navigation and Commerce in the
+  [next stage](../../../../docs/roadmaps/platform-delivery.md#api-delivery-sequence)
+  before extracting shared code or changing the generator.
+
+#### Local execution on 2027-01-02
+
+Base `main` at `a8af0e44dcd52254782c5b35edadb45714f082e1` plus the
+Blog pilot changes in this working tree. The [case list](testing.md#case-selection)
+maps each test to its expectations. The fixture mounts Blog's Axum routes
+and executes the Blog GraphQL schema in process with injected tenant and
+actor contexts. No deployment credentials are used.
+
+| Scope | Observed result |
+| --- | --- |
+| SQLite, REST to REST and GraphQL to GraphQL | Passed on fresh stores, including replay, validation and read-back. |
+| SQLite, REST to GraphQL | Passed. GraphQL recovered the created UUID and read or replayed the REST edit. Metadata loss caused a conflict. |
+| SQLite, GraphQL to REST | Passed. REST recovered the UUID and acknowledged the edit with an empty 200. Both directions kept the original acknowledgement after a later edit and preserved the latest state. |
+| Scope and reads | Passed. A foreign draft returned REST 404 and GraphQL null. A conflicting tenant hint returned a permission error and null root data. The second tenant remained active during local disablement. Both cursor directions, channel selection and French fallback passed. |
+| Failure control | Passed. The deliberate revision mismatch failed specifically at the REST version assertion. |
+| PostgreSQL 18.7 | Passed. GraphQL creation and REST edit rolled back on Outbox failure. Opposite-interface retries succeeded. In-flight duplicates returned 503. Two contenders at revision 2 yielded one success and one durable 409. A fresh connection saw revision 3, one post, three events and four receipts including the refusal. |
+
+The following scoped commands ran with unoptimized dependencies. The
+[disposable profile](testing.md#disposable-database-profile) supplied a
+local control database through the owner variable for PostgreSQL.
+
+```sh
+cargo --config 'profile.test.package."*".opt-level=0' test -j 4 --offline --locked -p rustok-blog --test post_creation --test post_edit_transport --no-fail-fast -- --test-threads=2
+cargo --config 'profile.test.package."*".opt-level=0' test -j 4 --offline --locked -p rustok-blog --test post_creation_postgres -- --ignored --exact creation_outbox_failure_rolls_back_and_allows_the_same_command routed_commands_survive_rollback_and_revision_races --test-threads=1
+```
+
+All 13 selected SQLite tests and both registered PostgreSQL tests passed.
+Each of the eight new SQLite cases also passed alone in the compiled test
+binary with `--exact`. The new routed PostgreSQL case passed alone with
+`--ignored --exact`. The unregistered `postgres_graphql_creation_contract`
+and `concurrent_creation_retries_commit_one_identity_and_one_event` were
+excluded. This run does not certify installed login, native module grant
+withdrawal, browser clients, downstream projections or independent processes.
 
 ### Remaining acceptance gates
 

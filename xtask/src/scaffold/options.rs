@@ -64,6 +64,7 @@ pub struct ScaffoldOptions {
     pub flex_resource: Option<String>,
     pub fba_embedded: bool,
     pub admin_resource: Option<String>,
+    pub with_rest: bool,
     pub with_public_cache: bool,
     pub ui: ScaffoldUi,
     pub dry_run: bool,
@@ -101,6 +102,7 @@ fn validate_scaffold_arguments(args: &[String]) -> Result<()> {
                 | "--with-db"
                 | "--local-records"
                 | "--fba-embedded"
+                | "--with-rest"
                 | "--with-public-cache"
                 | "--no-ui"
                 | "--with-ui"
@@ -344,12 +346,14 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
         flex_resource,
         fba_embedded,
         admin_resource,
+        with_rest: args.iter().any(|arg| arg == "--with-rest"),
         with_public_cache,
         ui,
         dry_run,
         skip_server_wire,
         skip_validate,
     };
+    options.validate_rest()?;
     Ok(Some(options))
 }
 
@@ -442,6 +446,17 @@ impl ScaffoldOptions {
         self.ui.has_storefront() && self.entity.is_some() && !self.skip_server_wire
     }
 
+    pub(super) fn validate_rest(&self) -> Result<()> {
+        anyhow::ensure!(
+            !self.with_rest
+                || (self.admin_resource.is_some()
+                    && self.has_embedded_projections()
+                    && !self.skip_server_wire),
+            "--with-rest requires wired embedded records with --admin-resource"
+        );
+        Ok(())
+    }
+
     pub(super) fn has_record_graphql(&self) -> bool {
         self.fba_resource.is_none()
             && (self.admin_resource.is_some() || self.mounts_record_storefront())
@@ -490,6 +505,9 @@ pub fn print_scaffold_usage() {
     );
     println!(
         "  --with-public-cache      Enable the platform cache for generated storefront details"
+    );
+    println!(
+        "  --with-rest              Publish authenticated draft creation and detail for HTTP integrations"
     );
     println!(
         "  --admin-resource <Variant>  Generate authenticated admin GraphQL operations for that platform permission resource"
@@ -763,6 +781,22 @@ mod tests {
                 .as_deref(),
             Some("knowledge_entry")
         );
+    }
+
+    #[test]
+    fn rest_requires_explicit_wired_embedded_admin_records() {
+        assert!(parse(&["example", "--with-rest"]).is_err());
+        let base = ["example", "--with-db", "--entity", "article", "--with-rest"];
+        assert!(parse(&base).is_err());
+        let ok = [&base[..], &["--admin-resource", "Posts"]].concat();
+        assert!(parse(&ok).unwrap().with_rest);
+        for flags in [
+            &["--with-rest"][..],
+            &["--skip-server-wire"],
+            &["--fba-resource", "Posts"],
+        ] {
+            assert!(parse(&[&ok[..], flags].concat()).is_err());
+        }
     }
 
     #[test]

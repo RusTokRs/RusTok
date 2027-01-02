@@ -1,7 +1,7 @@
 use super::*;
 use crate::manifest_validation::module_validate_command;
 
-const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database|browser> --case <exact-case> [--client <leptos-admin|next-admin>]] [--dry-run [--resolve-cargo-graph]] | cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run";
+const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> --operation <name> [--profile integration|database] [--contract rest|graphql | --parity | --cross-transport rest-to-graphql|graphql-to-rest | --case <name>] [--dry-run [--resolve-cargo-graph]] [--json] | cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database|browser> --case <exact-case> [--client <leptos-admin|next-admin>]] [--dry-run [--resolve-cargo-graph]] | cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run";
 
 pub(crate) fn module_command(args: &[String]) -> Result<()> {
     if args.is_empty() {
@@ -137,6 +137,7 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     );
     let mut dry_run = false;
     let mut resolve_cargo_graph = false;
+    let mut api = crate::module_api_tests::Selection::default();
     let mut integration_test = None;
     let mut profile = None;
     let mut exact_case = None;
@@ -147,6 +148,23 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
         match option {
             "--dry-run" if !dry_run => dry_run = true,
             "--resolve-cargo-graph" if !resolve_cargo_graph => resolve_cargo_graph = true,
+            "--operation" if api.operation.is_none() => {
+                api.operation = Some(options.next().context("Missing operation")?)
+            }
+            "--contract" if api.check.is_none() => {
+                api.check = Some(match options.next() {
+                    Some(value @ ("rest" | "graphql")) => value,
+                    _ => anyhow::bail!("Expected --contract rest or graphql"),
+                });
+            }
+            "--parity" if api.check.is_none() => api.check = Some("parity"),
+            "--cross-transport" if api.check.is_none() => {
+                api.check = Some(match options.next() {
+                    Some(value @ ("rest-to-graphql" | "graphql-to-rest")) => value,
+                    _ => anyhow::bail!("Expected a supported cross-transport direction"),
+                });
+            }
+            "--json" if !api.json => api.json = true,
             "--profile" if profile.is_none() => {
                 profile = Some(match options.next() {
                     Some("unit") => ModuleTestProfile::Exact(ExactModuleTestProfile::Unit),
@@ -194,6 +212,24 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
             }
             _ => anyhow::bail!("Usage: {MODULE_TEST_USAGE}"),
         }
+    }
+    if api.operation.is_some() || api.check.is_some() || api.json {
+        anyhow::ensure!(
+            api.operation.is_some()
+                && integration_test.is_none()
+                && client.is_none()
+                && composition.is_none()
+                && (!resolve_cargo_graph || dry_run)
+                && !(api.check.is_some() && exact_case.is_some()),
+            "Usage: {MODULE_TEST_USAGE}"
+        );
+        api.database = match profile {
+            None | Some(ModuleTestProfile::Exact(ExactModuleTestProfile::Integration)) => false,
+            Some(ModuleTestProfile::Database) => true,
+            _ => anyhow::bail!("API checks require integration or database profile"),
+        };
+        api.case = exact_case;
+        return api.run(slug, dry_run, resolve_cargo_graph);
     }
     if matches!(profile, Some(ModuleTestProfile::Platform)) {
         anyhow::ensure!(

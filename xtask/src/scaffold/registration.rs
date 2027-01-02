@@ -440,6 +440,7 @@ mod scaffold_registration_tests {
             flex_resource: None,
             fba_embedded: false,
             admin_resource: None,
+            with_rest: false,
             with_public_cache: false,
             ui: ScaffoldUi::None,
             dry_run: true,

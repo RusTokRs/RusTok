@@ -1,3 +1,5 @@
+#[path = "support/parity.rs"]
+pub mod parity;
 #[path = "support/postgres.rs"]
 mod postgres_support;
 mod support;
@@ -6,6 +8,7 @@ mod transport;
 
 use async_graphql::{EmptySubscription, Request, Schema};
 use axum::http::StatusCode;
+use parity::{Api, BOTH, Client, draft};
 use rustok_api::{AuthContext, RichTextDocument};
 use rustok_blog::{BlogMutation, BlogQuery};
 use sea_orm::{ConnectionTrait, Statement};
@@ -296,4 +299,273 @@ async fn selected_channel_writer_reaches_rest_and_graphql_creation() {
         .try_get::<i64>("", "count")
         .unwrap();
     assert_eq!(count, 2);
+}
+
+#[tokio::test]
+async fn create_post_parity() {
+    assert_eq!(
+        check_replay(Api::Rest, Api::Rest).await,
+        check_replay(Api::Graphql, Api::Graphql).await,
+        "independent draft effects"
+    );
+}
+
+#[tokio::test]
+async fn create_post_rest_to_graphql() {
+    check_replay(Api::Rest, Api::Graphql).await;
+}
+
+#[tokio::test]
+async fn create_post_graphql_to_rest() {
+    check_replay(Api::Graphql, Api::Rest).await;
+}
+
+async fn check_replay(writer: Api, reader: Api) -> Vec<(i64, i64, i64)> {
+    let mut effects = Vec::new();
+    let client = Client::from(fixture().await);
+    let command = Uuid::new_v4();
+    let input = draft(command);
+    // The observer checks the first commit. Recovery receives only the original input.
+    let original = client.create(writer, &input).await.unwrap();
+    client.assert_effects(original, 1, 1).await;
+    let id = client.create(reader, &input).await.unwrap();
+    assert_eq!(id, original);
+    client.receipt(command, None, "completed", json!(id)).await;
+    for locale in ["en", "fr"] {
+        client
+            .assert_draft(reader, id, locale, 1, "Original", Some("Intro"))
+            .await;
+    }
+    let mut changed = input.clone();
+    changed["title"] = json!("Different");
+    client
+        .create(reader, &changed)
+        .await
+        .unwrap_err()
+        .check(reader, 409, false);
+    client.assert_effects(id, 1, 1).await;
+    effects.push(client.counts().await);
+    effects
+}
+
+#[tokio::test]
+async fn creation_validation_distinguishes_admission_from_durable_refusal() {
+    for writer in BOTH {
+        let client = Client::from(fixture().await);
+        let mut missing = draft(Uuid::nil());
+        client
+            .create(writer, &missing)
+            .await
+            .unwrap_err()
+            .check(writer, 400, false);
+        missing.as_object_mut().unwrap().remove("command_id");
+        client
+            .create(writer, &missing)
+            .await
+            .unwrap_err()
+            .check(writer, 422, false);
+        missing["command_id"] = json!("invalid");
+        client
+            .create(writer, &missing)
+            .await
+            .unwrap_err()
+            .check(writer, 422, false);
+        assert_eq!(client.counts().await, (0, 0, 0));
+        for title in [String::new(), "A".repeat(513)] {
+            let key = Uuid::new_v4();
+            let mut input = draft(key);
+            input["title"] = json!(title);
+            let refusal = client.create(writer, &input).await.unwrap_err();
+            refusal.check(writer, 400, true);
+            let replay = client.create(writer.other(), &input).await.unwrap_err();
+            replay.check(writer.other(), 400, true);
+            assert_eq!(refusal.code, replay.code);
+            client.receipt(key, None, "failed", Value::Null).await;
+        }
+        assert_eq!(client.counts().await, (0, 0, 2));
+        let mut valid = draft(Uuid::new_v4());
+        let title = "A".repeat(512);
+        valid["title"] = json!(title);
+        valid["slug"] = json!("boundary");
+        let id = client.create(writer, &valid).await.unwrap();
+        client
+            .assert_draft(writer.other(), id, "en", 1, &title, Some("Intro"))
+            .await;
+        client.assert_effects(id, 1, 3).await;
+    }
+}
+
+#[tokio::test]
+async fn rest_metadata_cannot_disappear_on_graphql_replay() {
+    let client = Client::from(fixture().await);
+    let mut input = draft(Uuid::new_v4());
+    let common = input.clone();
+    input["metadata"] = json!({"source":"editor"});
+    let id = client.create(Api::Rest, &input).await.unwrap();
+    client
+        .create(Api::Graphql, &common)
+        .await
+        .unwrap_err()
+        .check(Api::Graphql, 409, false);
+    let detail = http(
+        client.router(),
+        "GET",
+        &format!("/api/blog/posts/{id}?locale=en"),
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        detail
+            .check()
+            .json_at::<String>("/metadata/source")
+            .unwrap(),
+        "editor"
+    );
+    client.assert_effects(id, 1, 1).await;
+}
+
+#[tokio::test]
+async fn channel_provider_recovery_preserves_the_original_visibility() {
+    for writer in BOTH {
+        let mut client = Client::from(fixture().await);
+        let channels = rustok_channel::ChannelService::new(client.db.clone());
+        let mut selected = Vec::new();
+        for slug in ["web", "mobile"] {
+            let channel = channels
+                .create_channel(rustok_channel::CreateChannelInput {
+                    tenant_id: client.tenant.id,
+                    slug: slug.into(),
+                    name: slug.into(),
+                    settings: None,
+                })
+                .await
+                .unwrap();
+            selected.push((channel.id, slug));
+        }
+        let key = Uuid::new_v4();
+        let mut input = draft(key);
+        input["channel_slugs"] = json!(["web"]);
+        input["publish"] = json!(true);
+        let failure = client.create(writer, &input).await.unwrap_err();
+        failure.check(writer, 503, false);
+        assert_eq!(failure.code, "blog.channel_write_provider_unavailable");
+        assert_eq!(client.counts().await, (0, 0, 1));
+        client.receipt(key, None, "released", Value::Null).await;
+        client.channels = true;
+        let id = client.create(writer.other(), &input).await.unwrap();
+        assert_eq!(client.create(writer, &input).await.unwrap(), id);
+        client.receipt(key, None, "completed", json!(id)).await;
+        let detail = http(
+            client.router(),
+            "GET",
+            &format!("/api/blog/posts/{id}?locale=en"),
+            Value::Null,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(
+            detail.check().json_at::<Value>("/channel_slugs").unwrap(),
+            json!(["web"])
+        );
+        client.auth = None;
+        for (channel, expected) in [
+            (selected[0], json!({"id":id,"title":"Original"})),
+            (selected[1], Value::Null),
+        ] {
+            let result = client
+                .graphql(
+                    "query($id:UUID!){ post(id:$id,locale:\"en\"){id title} }",
+                    json!({"id":id}),
+                    Some(channel),
+                )
+                .await;
+            assert_eq!(result, json!({"data":{"post":expected}}));
+        }
+        assert_eq!(client.counts().await, (1, 2, 1));
+    }
+}
+
+async fn draft_page(
+    client: &Client,
+    api: Api,
+    title: &str,
+    after: Option<&str>,
+) -> (Vec<Uuid>, Option<String>) {
+    let page = match api {
+        Api::Rest => {
+            let mut query = url::form_urlencoded::Serializer::new(String::new());
+            query
+                .append_pair("locale", "en")
+                .append_pair("status", "draft")
+                .append_pair("title", title)
+                .append_pair("sort_by", "published_at")
+                .append_pair("sort_order", "asc")
+                .append_pair("per_page", "1");
+            if let Some(cursor) = after {
+                query.append_pair("after", cursor);
+            }
+            let path = format!("/api/blog/posts?{}", query.finish());
+            let page: Value = http(client.router(), "GET", &path, Value::Null, StatusCode::OK)
+                .await
+                .check()
+                .json()
+                .unwrap();
+            assert_eq!(page["per_page"], 1);
+            page
+        }
+        Api::Graphql => {
+            let result=client.graphql("query($title:String!, $after:String) {
+              posts(filter:{locale:\"en\",status:DRAFT,title:$title,sortBy:PUBLISHED_AT,sortOrder:ASC,perPage:1,after:$after}){
+                items{id} next_cursor:nextCursor }}",json!({"title":title,"after":after}),None).await;
+            rustok_test_utils::response::GraphqlCheck::new("posts", &result)
+                .unwrap()
+                .assert_no_errors()
+                .unwrap()
+                .data_at::<Value>("/posts")
+                .unwrap()
+        }
+    };
+    let ids = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| serde_json::from_value(item["id"].clone()).unwrap())
+        .collect();
+    (
+        ids,
+        serde_json::from_value(page.get("next_cursor").unwrap().clone()).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn admin_cursor_continues_across_transports_with_tied_sort_values() {
+    let client = Client::from(fixture().await);
+    let mut expected = Vec::new();
+    for (api, title) in [
+        (Api::Rest, "Match A"),
+        (Api::Graphql, "Other"),
+        (Api::Graphql, "Match B"),
+    ] {
+        let mut input = draft(Uuid::new_v4());
+        input["title"] = json!(title);
+        let id = client.create(api, &input).await.unwrap();
+        if title != "Other" {
+            expected.push(id);
+        }
+    }
+    // All drafts have a null publication time. The UUID breaks the tie.
+    expected.sort();
+    for api in BOTH {
+        let (first, after) = draft_page(&client, api, "match", None).await;
+        assert_eq!(first, expected[..1]);
+        let cursor = after.expect("second matching draft");
+        let second = draft_page(&client, api.other(), "match", Some(&cursor)).await;
+        assert_eq!(second, (expected[1..].to_vec(), None));
+        assert_eq!(
+            draft_page(&client, api, "missing", None).await,
+            (vec![], None)
+        );
+    }
+    assert_eq!(client.counts().await, (3, 3, 3));
 }

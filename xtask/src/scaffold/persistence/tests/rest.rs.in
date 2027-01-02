@@ -1,0 +1,316 @@
+//! The two clients share fixture facts, never request or response DTOs.
+use super::*;
+use axum::{
+    Extension, Router,
+    body::Body,
+    http::{StatusCode, header::CONTENT_TYPE},
+};
+use rustok_api::context::{AuthContextExtension, TenantContextExtension};
+use rustok_test_utils::response::axum::{CollectedResponse, collect};
+use tower::ServiceExt;
+
+const BASE: &str = "/api/__SLUG__/admin/records";
+const CREATE: &str = "__MODULE_STEM__CreateAdminRecord";
+const READ: &str = "__MODULE_STEM__AdminRecord";
+const CREATED: &str = "/__MODULE_FIELD__CreateAdminRecord";
+const DETAIL: &str = "/__MODULE_FIELD__AdminRecord";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestRecord {
+    id: Uuid,
+    revision: i64,
+    published: bool,
+    title: String,
+    requested_locale: String,
+    effective_locale: String,
+    available_locales: Vec<String>,
+}
+
+impl From<RestRecord> for Record {
+    fn from(row: RestRecord) -> Self {
+        Self {
+            id: row.id,
+            revision: row.revision.to_string(),
+            published: row.published,
+            title: row.title,
+            requested_locale: row.requested_locale,
+            effective_locale: row.effective_locale,
+            available_locales: row.available_locales,
+        }
+    }
+}
+
+struct Fixture {
+    db: DatabaseConnection,
+    schema: AdminSchema,
+    router: Router,
+    tenant: Uuid,
+    foreign: Uuid,
+    actor: AuthContext,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let db = rustok_test_utils::db::setup_test_db().await;
+        let (tenant, foreign) = seed(&db).await;
+        let schema = setup(&db, tenant).await;
+        let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
+        let host = HostRuntimeContext::new(db.clone())
+            .with_shared_value(super::super::public_policy::fixture_policy(
+                settings.clone(),
+            ))
+            .with_shared_value(settings)
+            .with_shared_value(super::super::fixtures::event_writer(&db));
+        let router = __OWNER__::controllers::axum_router(&host).unwrap();
+        Self {
+            db,
+            schema,
+            router,
+            tenant,
+            foreign,
+            actor: auth(tenant, Action::Manage),
+        }
+    }
+
+    async fn http(
+        &self,
+        tenant: Uuid,
+        actor: Option<AuthContext>,
+        id: Option<Uuid>,
+        title: &str,
+        status: StatusCode,
+    ) -> CollectedResponse {
+        let mut app = self
+            .router
+            .clone()
+            .layer(Extension(TenantContextExtension(TenantContext {
+                id: tenant,
+                name: "Fixture".into(),
+                slug: tenant.to_string(),
+                domain: None,
+                settings: json!({}),
+                default_locale: "en".into(),
+                is_active: true,
+            })));
+        if let Some(actor) = actor {
+            app = app.layer(Extension(AuthContextExtension(actor)));
+        }
+        let req = if let Some(id) = id {
+            axum::http::Request::get(format!("{BASE}/{id}?locale=fr")).body(Body::empty())
+        } else {
+            axum::http::Request::post(BASE)
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"title":title, "locale":"en"}).to_string(),
+                ))
+        }
+        .unwrap();
+        let response = collect(
+            "admin record",
+            status,
+            app.oneshot(req).await.unwrap(),
+            8192,
+        )
+        .await
+        .unwrap();
+        if status != StatusCode::UNAUTHORIZED {
+            response.header(CONTENT_TYPE, "application/json").unwrap();
+        }
+        response
+    }
+
+    async fn record(&self, rest: bool, id: Option<Uuid>) -> Record {
+        let actor = Some(self.actor.clone());
+        if rest {
+            let status = if id.is_some() {
+                StatusCode::OK
+            } else {
+                StatusCode::CREATED
+            };
+            return self
+                .http(self.tenant, actor, id, "Sample", status)
+                .await
+                .check()
+                .json::<RestRecord>()
+                .unwrap()
+                .into();
+        }
+        let (operation, path, vars) = match id {
+            Some(id) => (READ, DETAIL, json!({"id":id, "locale":"fr"})),
+            None => (
+                CREATE,
+                CREATED,
+                json!({"input":{"locale":"en", "title":"Sample"}}),
+            ),
+        };
+        let query = request(operation, self.tenant, actor).variables(Variables::from_json(vars));
+        success(self.schema.execute(query).await, path)
+    }
+
+    async fn effects(&self, expected: i64) {
+        for (table, measure) in [("__TABLE__", "rows"), ("__TRANSLATIONS__", "translations")] {
+            let row = self
+                .db
+                .query_one_raw(sea_orm::Statement::from_string(
+                    self.db.get_database_backend(),
+                    format!("SELECT count(*) AS n FROM {table}"),
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            let actual = row.try_get::<i64>("", "n").unwrap();
+            println!("rustok-api-count {measure} {expected} {actual}");
+            assert_eq!(actual, expected, "rustok-api:row-count");
+        }
+        let events = SysEvents::find().count(&self.db).await.unwrap();
+        println!("rustok-api-count events 0 {events}");
+        assert_eq!(events, 0, "rustok-api:event-count");
+    }
+
+    async fn refusals(&self, rest: bool) {
+        let mut unscoped = self.actor.clone();
+        unscoped.grant_type = "authorization_code".into();
+        unscoped.client_id = Some(Uuid::new_v4());
+        unscoped.session_id = Uuid::nil();
+        for (tenant, actor, title, status, code) in [
+            (
+                self.tenant,
+                Some(unscoped),
+                "Sample",
+                StatusCode::FORBIDDEN,
+                "PERMISSION_DENIED",
+            ),
+            (
+                self.tenant,
+                None,
+                "Sample",
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHENTICATED",
+            ),
+            (
+                self.tenant,
+                Some(auth(self.tenant, Action::Read)),
+                "Sample",
+                StatusCode::FORBIDDEN,
+                "PERMISSION_DENIED",
+            ),
+            (
+                self.foreign,
+                Some(self.actor.clone()),
+                "Sample",
+                StatusCode::FORBIDDEN,
+                "PERMISSION_DENIED",
+            ),
+            (
+                self.foreign,
+                Some(auth(self.foreign, Action::Manage)),
+                "Sample",
+                StatusCode::FORBIDDEN,
+                "MODULE_NOT_ENABLED",
+            ),
+            (
+                self.tenant,
+                Some(self.actor.clone()),
+                "   ",
+                StatusCode::BAD_REQUEST,
+                "BAD_USER_INPUT",
+            ),
+        ] {
+            if rest {
+                let response = self.http(tenant, actor, None, title, status).await;
+                if status == StatusCode::UNAUTHORIZED {
+                    assert_eq!(
+                        response.check().text("text/plain").unwrap(),
+                        "Authentication required"
+                    );
+                } else {
+                    assert_eq!(response.check().json_at::<String>("/code").unwrap(), code);
+                }
+            } else {
+                let q = request(CREATE, tenant, actor).variables(Variables::from_json(
+                    json!({"input":{"locale":"en","title":title}}),
+                ));
+                error_code(self.schema.execute(q).await, CREATED, code);
+            }
+            self.effects(0).await;
+        }
+    }
+}
+
+async fn scenario(writer_rest: bool, reader_rest: bool) -> Record {
+    let f = Fixture::new().await;
+    f.refusals(writer_rest).await;
+    let created = f.record(writer_rest, None).await;
+    let id = created.id;
+    assert!(!id.is_nil());
+    let expected = Record {
+        id,
+        revision: "1".into(),
+        published: false,
+        title: "Sample".into(),
+        requested_locale: "en".into(),
+        effective_locale: "en".into(),
+        available_locales: vec!["en".into()],
+    };
+    assert_eq!(created.title, expected.title, "rustok-api:response-field");
+    assert_eq!(created, expected, "draft creation projection");
+    f.effects(1).await;
+    let read = f.record(reader_rest, Some(id)).await;
+    assert_eq!(
+        read,
+        Record {
+            requested_locale: "fr".into(),
+            ..expected
+        },
+        "draft detail projection"
+    );
+    enable_module(&f.db, f.foreign).await;
+    for (tenant, key) in [(f.foreign, id), (f.tenant, Uuid::new_v4())] {
+        let actor = Some(auth(tenant, Action::Manage));
+        if reader_rest {
+            let missing = f
+                .http(tenant, actor, Some(key), "", StatusCode::NOT_FOUND)
+                .await;
+            assert_eq!(
+                missing.check().json_at::<String>("/code").unwrap(),
+                "NOT_FOUND"
+            );
+        } else {
+            let q = request(READ, tenant, actor).variables(Variables::from_json(json!({"id":key})));
+            error_code(f.schema.execute(q).await, DETAIL, "NOT_FOUND");
+        }
+    }
+    f.effects(1).await;
+    read
+}
+
+#[tokio::test]
+async fn rest_contract() {
+    scenario(true, true).await;
+}
+
+#[tokio::test]
+async fn draft_parity() {
+    let rest = scenario(true, true).await;
+    let graphql = scenario(false, false).await;
+    // Each independent identity was verified against its own read-back.
+    assert_eq!(
+        rest,
+        Record {
+            id: rest.id,
+            ..graphql
+        },
+        "draft parity"
+    );
+}
+
+#[tokio::test]
+async fn rest_to_graphql() {
+    scenario(true, false).await;
+}
+
+#[tokio::test]
+async fn graphql_to_rest() {
+    scenario(false, true).await;
+}

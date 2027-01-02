@@ -24,6 +24,7 @@ mod install_dev;
 mod manifest_io;
 mod manifest_validation;
 mod migrations;
+mod module_api_tests;
 mod module_boundary_contracts;
 mod module_browser_profile;
 mod module_cargo_graph;

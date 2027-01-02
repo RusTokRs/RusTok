@@ -58,7 +58,9 @@ uuid = { workspace = true, optional = true }
 [dev-dependencies]
 rustok-test-host.workspace = true
 rustok-channel.workspace = true
-rustok-test-utils = { workspace = true, features = ["translation"] }
+rustok-test-utils = { workspace = true, features = ["translation", "axum"] }
+serde_json.workspace = true
+tower = { workspace = true, features = ["util"] }
 tokio.workspace = true
 
 [lints]

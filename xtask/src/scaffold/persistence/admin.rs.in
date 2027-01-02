@@ -1,5 +1,7 @@
 use rustok_api::{AuthContext, Resource, SharedStaticModuleSettingsReader, TenantContext};
-use rustok_core::{SecurityContext, events::TransactionalEventBus, security_context_from_access_token};
+use rustok_core::{
+    SecurityContext, events::TransactionalEventBus, security_context_from_access_token,
+};
 use sea_orm::DatabaseConnection;
 
 use super::__ENTITY__Service;
@@ -27,10 +29,22 @@ pub fn admin_record_security(
     {
         return None;
     }
+    use rustok_api::AuthPrincipalKind;
+    let permissions = match AuthPrincipalKind::from_authenticated_facts(
+        &auth.grant_type,
+        auth.client_id,
+        auth.session_id,
+    )? {
+        AuthPrincipalKind::DirectUser if auth.scopes.is_empty() => auth.permissions.clone(),
+        AuthPrincipalKind::DirectUser => return None,
+        AuthPrincipalKind::DelegatedUser | AuthPrincipalKind::Service => {
+            rustok_api::context::restrict_permissions_to_scopes(&auth.permissions, &auth.scopes)
+        }
+    };
     Some(security_context_from_access_token(
         auth.user_id,
         &auth.grant_type,
-        &auth.permissions,
+        &permissions,
     ))
 }
 

@@ -17,11 +17,15 @@ pub(super) fn select_profile(
     source: &str,
     publication: bool,
     embedded_projections: bool,
+    admin: bool,
 ) -> String {
     let mut output = String::with_capacity(source.len());
     let mut include = true;
     for line in source.split_inclusive('\n') {
         match line.trim() {
+            "// @admin" => include = admin,
+            "// @public-only" => include = !admin,
+            "// @end-admin" | "// @end-public-only" => include = true,
             "// @publication" => include = publication,
             "// @compact" => include = !publication,
             "// @embedded-projections" => include = embedded_projections,
@@ -124,7 +128,7 @@ pub(super) fn render(
     let publication = options.has_publication();
     let embedded_projections = options.has_embedded_projections();
     let render = |source: &str| {
-        select_profile(source, publication, embedded_projections)
+        select_profile(source, publication, embedded_projections, options.admin_resource.is_some())
             .replace("// __RECORD_PORT_MODULE__", if options.fba_resource.is_some() {
                 if options.fba_embedded {
                     "mod port;\npub use port::EmbeddedRecords;"
@@ -168,7 +172,7 @@ pub(super) fn render(
             .replace("// __GRAPHQL_ADMIN_RUNTIME__", if options.admin_resource.is_some() { "mod admin;\npub(super) use admin::{AdminRequest, record_error, revision};" } else { "" })
             .replace("    // __GRAPHQL_ADMIN_SETTINGS__", if options.admin_resource.is_some() { "    settings: SharedStaticModuleSettingsReader,\n    events: rustok_core::events::TransactionalEventBus," } else { "" })
             .replace("        // __GRAPHQL_ADMIN_SETTINGS_INIT__", if options.admin_resource.is_some() { "        settings: settings.clone(),\n        events: inputs.shared_get().unwrap_or_else(rustok_core::events::TransactionalEventBus::read_only)," } else { "" })
-            .replace("// __GRAPHQL_TEST_MODULE__", if options.admin_resource.is_some() {
+            .replace("// __GRAPHQL_TEST_MODULE__", if options.has_record_graphql() {
                 "#[cfg(feature = \"graphql\")]\nmod graphql;"
             } else {
                 ""
@@ -318,7 +322,12 @@ pub(super) fn render(
     ]).into_iter().flatten())
     .chain(embedded_projections.then_some(rich).into_iter().flatten())
     .chain((!embedded_projections).then_some(("tests/record/main.rs", include_str!("persistence/tests/local.rs.in"))))
+    .chain(options.with_rest.then_some([
+        ("src/controllers/mod.rs", include_str!("persistence/controllers.rs.in")),
+        ("tests/record/graphql/rest.rs", include_str!("persistence/tests/rest.rs.in")),
+    ]).into_iter().flatten())
     .chain(options.has_record_graphql().then_some([
+        ("tests/record/graphql.rs", include_str!("persistence/tests/graphql.rs.in")),
         ("src/services/record/public_list.rs", include_str!("persistence/public_list.rs.in")),
         ("src/graphql/mod.rs", include_str!("persistence/graphql/mod.rs.in")),
         ("src/graphql/runtime.rs", include_str!("persistence/graphql/runtime.rs.in")),
@@ -338,11 +347,10 @@ pub(super) fn render(
         ("contracts/graphql/create_admin_record.graphql", include_str!("persistence/graphql/create_admin_record.graphql.in")),
         ("contracts/graphql/save_admin_record_title.graphql", include_str!("persistence/graphql/save_admin_record_title.graphql.in")),
         ("contracts/graphql/set_admin_record_publication.graphql", include_str!("persistence/graphql/set_admin_record_publication.graphql.in")),
-        ("tests/record/graphql.rs", include_str!("persistence/tests/graphql.rs.in")),
     ]).filter(|(path, _)| !options.has_fba_admin() || !matches!(
         *path,
         "src/services/record/admin.rs" | "src/graphql/query.rs" | "src/graphql/runtime/admin.rs" |
-        "src/graphql/mutation.rs" | "tests/record/graphql.rs"
+        "src/graphql/mutation.rs"
     )))
     .map(|(path, source)| {
         let source = if options.flex_resource.is_some() {
@@ -394,6 +402,9 @@ pub(super) fn render(
                 .replace("// __ADMIN_ADAPTER__\n", "")
                 .replace("// __ADMIN_EXPORTS__\n", "")
         };
+        let source = if path == "tests/record/graphql.rs" && options.with_rest {
+            format!("{source}\n#[cfg(feature = \"rest\")]\nmod rest;\n")
+        } else { source };
         (PathBuf::from(path), source)
     })
     .collect()
@@ -757,4 +768,92 @@ pub(super) fn flex_documentation(
         "# {package} / CRATE_API\n\n## Embedded owner service\n`{name}Service::from_host` requires selected Flex admission and storage.\n\n## Platform Capability Bindings\n`flex-ports` only in normal dependencies. `flex` is a required selected runtime module for this opt-in donor.\n\n## Domain Collaborations\nOnly Flex stores shared and localized custom values. Tenant admission and schema fence remain selected owner contracts.\n\n## Minimum Contract Set\n\n### Input DTOs/Commands\n`create` uses a caller-selected stable UUID; repeated create cannot allocate a second aggregate with that identity. `get`, `save_title` with optional atomic field patch, `save_fields`, `clear_fields` and `delete` require a trusted direct-user PortContext. Writes use exact expected owner revision; revision CAS is not a durable command receipt.\n\n### Domain Invariants\nNon-nil exact tenant/record, enabled exact locale, tenant-wide owner permission, selected provider proof and one atomic transaction.\n\n### Events / Outbox Side Effects\nFlex owns schema events and attached Translation deletion tombstone; this native headless owner has no publication/index side effects.\n\n### Errors / Failure Codes\n`RecordError` includes typed Flex port failures, denial, conflict, missing identity and database failures.\n"
     );
     (readme, docs, plan, api)
+}
+
+pub(super) fn api_tests(options: &ScaffoldOptions) -> String {
+    if !options.has_graphql() {
+        return String::new();
+    }
+    let slug = &options.slug;
+    let (target, case, providers, module_schema) = if options.has_fba_public_graphql() {
+        (
+            "fba_public_graphql",
+            "generated_fba_public_graphql_contract",
+            "embedded-record-port",
+            "",
+        )
+    } else {
+        (
+            "record",
+            "graphql::public_graphql_requires_active_channel_and_effective_policy",
+            "embedded-record-reader",
+            ", \"modules\"",
+        )
+    };
+    let public = format!(
+        r#"
+[package.metadata.rustok.api-tests.public_record]
+target = "{target}"
+features = ["graphql"]
+migration-owners = ["{slug}", "identity", "outbox"{module_schema}]
+providers = ["{providers}", "fixture-channel", "fixture-effective-policy"]
+audience = "storefront"
+authority = "tenant, active channel and admitted locale"
+exclusions = ["No REST storefront operation", "No UI host or remote process"]
+write = false
+cases = {{ graphql = "{case}" }}
+"#
+    );
+    if options.admin_resource.is_none() {
+        return public;
+    }
+    if options.has_fba_admin() {
+        return format!(
+            r#"{public}
+[package.metadata.rustok.api-tests.draft]
+target = "fba_graphql"
+features = ["graphql"]
+migration-owners = ["{slug}", "identity", "outbox"]
+providers = ["embedded-record-port", "transactional-outbox"]
+audience = "admin"
+authority = "authenticated tenant and permission snapshot"
+exclusions = ["REST inapplicable to the generated port", "No remote process or login"]
+write = true
+cases = {{ graphql = "generated_fba_admin_graphql_receipts" }}
+"#
+        );
+    }
+    let (features, exclusions, cases) = if options.with_rest {
+        (
+            r#""graphql", "rest""#,
+            "no replay key, no list HTTP contract",
+            r#"
+rest = "graphql::rest::rest_contract"
+parity = "graphql::rest::draft_parity"
+rest-to-graphql = "graphql::rest::rest_to_graphql"
+graphql-to-rest = "graphql::rest::graphql_to_rest""#,
+        )
+    } else {
+        (
+            r#""graphql""#,
+            "REST inapplicable, no HTTP integration selected",
+            "",
+        )
+    };
+    format!(
+        r#"{public}
+[package.metadata.rustok.api-tests.draft]
+target = "record"
+features = [{features}]
+migration-owners = ["{slug}", "modules", "identity", "outbox"]
+providers = ["database-settings", "transactional-outbox", "tenant-module-policy"]
+audience = "admin"
+authority = "authenticated tenant and permission snapshot"
+exclusions = ["{exclusions}", "no login, UI host, external services or PostgreSQL"]
+write = true
+
+[package.metadata.rustok.api-tests.draft.cases]
+graphql = "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands"{cases}
+"#
+    )
 }

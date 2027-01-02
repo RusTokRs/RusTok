@@ -150,7 +150,7 @@ rustok-distribution = { workspace = true, features = ["mod-product"] }
 flex-ports.workspace = true
 rustok-outbox.workspace = true
 async-trait.workspace = true
-rustok-test-utils = { workspace = true, features = ["test-transport-fallback"] }
+rustok-test-utils = { workspace = true, features = ["test-transport-fallback", "axum"] }
 tower.workspace = true
 proptest.workspace = true
 rust_decimal_macros = "1.36"

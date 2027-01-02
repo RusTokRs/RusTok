@@ -154,7 +154,19 @@ pub async fn http(
     body: Value,
     expected: StatusCode,
 ) -> CollectedResponse {
-    let response = router
+    let response = send(router, method, path, body).await;
+    collect(method, expected, response, 1024 * 1024)
+        .await
+        .unwrap()
+}
+
+pub async fn send(
+    router: Router,
+    method: &'static str,
+    path: &str,
+    body: Value,
+) -> axum::response::Response {
+    router
         .oneshot(
             axum::http::Request::builder()
                 .method(method)
@@ -167,9 +179,6 @@ pub async fn http(
                 })
                 .unwrap(),
         )
-        .await
-        .unwrap();
-    collect(method, expected, response, 1024 * 1024)
         .await
         .unwrap()
 }

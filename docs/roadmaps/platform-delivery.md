@@ -59,7 +59,7 @@ the installed checks in [stage 3](#3-install-disable-recover-and-replay).
 
 **Baseline on 2027-01-02 at `98a557919e`.** The
 [shared response tools and their first two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#third-scoped-ci-run-the-shared-and-mounted-recipes-passed)
-already have scoped evidence. Blog exercises REST and GraphQL separately.
+already had scoped evidence. Blog exercised REST and GraphQL separately.
 [Digital Keys invoice replay](../../crates/modules/rustok-digital-key/docs/implementation-plan.md#invoice-api-tests)
 is an HTTP example. The [selected remote Admin fixture](../../xtask/src/scaffold/matrix/selected_fba_admin_fixture.rs.in)
 shares command IDs across GraphQL and native HTTP. Public REST comparisons
@@ -71,7 +71,7 @@ still need explicit operation mappings and execution evidence.
    transport differences, independent expectations, authority, replay and
    effects. Before writing a case, name its consumer and owner, identify the
    supported pair and explain asymmetric behavior. This specification step
-   is documented. Execution remains open for each pair.
+   is documented. Each owner records execution for its own operations.
 2. **Prove Blog first.** Start with the [Blog pilot](../../crates/modules/rustok-blog/docs/implementation-plan.md#rest-and-graphql-pilot).
    Use the real router and schema in process. Prove draft create, edit and
    read-back in both directions, then denials, replay and failure recovery.
@@ -79,15 +79,18 @@ still need explicit operation mappings and execution evidence.
    pass independently and together, a deliberate mismatch fails, and the
    owner records the remaining host boundary.
 3. **Test reuse.** Apply the Blog approach to the
-   [Navigation channel decisions](../../crates/modules/rustok-navigation/src/controllers.rs#L526)
+   [Navigation channel decisions](../../crates/modules/rustok-navigation/docs/implementation-plan.md#public-menu-api-comparison)
    through a routed request and to the
-   [Commerce cart context](../../crates/modules/rustok-commerce/tests/fulfillment_read_port_failure_contract.rs#L6444)
+   [Commerce cart context](../../crates/modules/rustok-commerce/docs/implementation-plan.md#storefront-cart-context-api-comparison)
    with observation after each write. Exercise both read-only and mutable
    cases. Keep the existing checks until replacement coverage is proven.
    Move only repeated technical behavior into
    [test utilities](../../crates/utils/rustok-test-utils/docs/README.md#mounted-consumer-recipe).
    Exit when the same comparison method works across all three without
    shared dependencies on their implementations.
+   The three owner examples now have local execution evidence. The
+   [reuse decision](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#reuse-across-api-transports)
+   retains the existing response helpers and owner-specific expectations.
 4. **Generate and run cases.** Follow the
    [scaffold and runner work](../../xtask/docs/implementation-plan.md#operation-parity-in-generated-modules).
    Prove the emitted cases on an isolated generated consumer, including
