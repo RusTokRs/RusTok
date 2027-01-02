@@ -1396,6 +1396,19 @@ The true separate broker and remote TLS owner are proven; external ingress,
 real release-host deployment and broker TLS are not claimed. Total:
 33 named executable runtime contracts.
 
+**Separate broker Channel locale increment.** The actual TLS owner has a
+French-only published copy. After the broker consumer settles both
+obligations, read that same physical Index/Search projection and remote
+detail with an English-only, missing, unbound or foreign fixture Channel
+language projection. Neither GraphQL nor mounted HTTP may expose the
+French record. Re-admit French and require the unchanged public result
+without another owner write or message; the exact projection rows, source
+count, completion count, acknowledgements and persistent broker offset
+must remain unchanged. Preserve the existing interrupted delivery,
+withdrawal, retention and duplicate-redelivery assertions. The scoped
+Iggy CI profile executes the new contract; service-free compile-only
+remains compilation evidence only. Record runtime evidence separately.
+
 ### Independent remote release artifact acceptance
 
 Use `--generated-remote-release-api-tests-only --postgres` with a generated

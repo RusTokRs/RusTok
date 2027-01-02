@@ -176,6 +176,39 @@ async fn assert_broker_contract(owner: PostgresDatabase, host_db: PostgresDataba
     .await;
     assert_public(&public, &host, foreign, foreign_channel, BTreeMap::new()).await;
 
+    // The successfully delivered projection and completion receipt are not
+    // publication authority for another Channel locale. Exercise the same
+    // physical rows with an English-only or invalid host language policy.
+    let settled = projection_rows(&db).await;
+    let completed = completion_count(&owner_db).await;
+    assert_eq!(completed, 1);
+    assert_channel_locale_boundary(
+        &public,
+        &host,
+        tenant,
+        channel,
+        foreign,
+        foreign_channel,
+        published.id,
+    )
+    .await;
+    assert_eq!(projection_rows(&db).await, settled);
+    assert_eq!(completion_count(&owner_db).await, completed);
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 1);
+    assert_ack(&obligations, &source, false).await;
+    assert_offsets(&broker, topic, Some(0)).await;
+    // Re-admitting French alone restores the same published view; neither
+    // owner writes nor another broker message is needed.
+    assert_public(
+        &public,
+        &host,
+        tenant,
+        channel,
+        BTreeMap::from([(published.id, "Magnolia Broker".into())]),
+    )
+    .await;
+    assert_offsets(&broker, topic, Some(0)).await;
+
     // A published title update and withdrawal each become their own durable
     // sealed fact. Stale projections must never authorize a public result.
     let edited = writer
@@ -332,6 +365,93 @@ async fn assert_public(
         assert_eq!(
             title_map(mounted_page(host.clone(), tenant, Some(channel), variables).await),
             expected
+        );
+    }
+}
+
+// A settled broker fact is not authority to read a language outside the host
+// Channel's admitted projection. The owner deliberately has only French.
+async fn assert_channel_locale_boundary(
+    public: &PublicSchema,
+    host: &HostRuntimeContext,
+    tenant: Uuid,
+    channel: Uuid,
+    foreign: Uuid,
+    foreign_channel: Uuid,
+    id: Uuid,
+) {
+    for admission in [
+        Some(site_admission_for(tenant, channel, &["en"])),
+        None,
+        Some(rustok_api::SiteLocaleAdmission::new(
+            ["en", "fr"],
+            "en".into(),
+        )),
+        Some(site_admission(foreign, foreign_channel)),
+    ] {
+        for (variables, route) in [
+            (
+                json!({"first":25,"locale":"fr"}),
+                json!({"Browse":{"after":null}}),
+            ),
+            (
+                json!({"first":25,"search":"Magnolia","page":1,"locale":"fr"}),
+                json!({"Search":{"term":"Magnolia","page":1}}),
+            ),
+        ] {
+            let response = public
+                .execute(list_request_with_admission(
+                    tenant,
+                    Some(channel),
+                    variables,
+                    admission.clone(),
+                ))
+                .await;
+            let page: WirePage = success(response, RECORDS);
+            assert_eq!(
+                page,
+                WirePage {
+                    items: vec![],
+                    has_more: false,
+                    next_cursor: None
+                },
+                "settled broker facts must not grant an unadmitted Channel locale"
+            );
+            let collected = http_with_admission(
+                host.clone(),
+                tenant,
+                Some(channel),
+                route,
+                StatusCode::OK,
+                admission.clone(),
+            )
+            .await;
+            let WireView::List(page) = collected.check().json().unwrap() else {
+                panic!("expected mounted broker collection page");
+            };
+            empty(page);
+        }
+        let request = GraphqlRequest::new(DETAIL_DOCUMENT)
+            .variables(Variables::from_json(json!({"id":id,"locale":"fr"})))
+            .data(tenant_context(tenant))
+            .data(context(tenant, Some(channel)));
+        let request = match admission.clone() {
+            Some(policy) => request.data(policy),
+            None => request,
+        };
+        null_detail(public.execute(request).await);
+        let collected = http_with_admission(
+            host.clone(),
+            tenant,
+            Some(channel),
+            json!({"Detail":id}),
+            StatusCode::OK,
+            admission,
+        )
+        .await;
+        assert_eq!(
+            collected.check().json::<WireView>().unwrap(),
+            WireView::Record(None)
         );
     }
 }

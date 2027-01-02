@@ -648,7 +648,11 @@ through `RUSTOK_SCAFFOLD_TEST_IGGY_USERNAME` and
 `RUSTOK_SCAFFOLD_TEST_IGGY_PASSWORD`. The actual generated TLS owner,
 broker-only relay, registered persistent group and real Index/Search check
 independent broker acceptance, handler/cursor obligations, retention holds,
-redelivery after owner recovery and replay after source retention. A
+redelivery after owner recovery and replay after source retention. Once
+settled, a French-only projection must not expose a record to an
+English-only, absent, unbound or foreign Channel language projection in
+GraphQL or mounted HTTP. Re-admitting French must leave owner facts,
+projection rows, completion receipts and broker offsets unchanged. A
 restricted computer may use `cargo xtask module verify-scaffold
 --generated-selected-fba-broker-api-tests-only --compile-only` (without
 `--postgres`) to compile the same named harness without PostgreSQL, Iggy,
