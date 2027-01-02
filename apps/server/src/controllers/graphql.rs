@@ -1307,6 +1307,10 @@ pub fn router() -> crate::routes::ServerRouter {
 }
 
 #[cfg(test)]
+#[path = "graphql_ws_channel_locale_tests.rs"]
+mod ws_channel_locale_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         CspNonce, GRAPHQL_HTTP_PATH, GraphQLPlaygroundConfig, WS_CONNECTION_INIT_TIMEOUT,
