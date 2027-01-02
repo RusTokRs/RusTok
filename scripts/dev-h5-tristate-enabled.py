@@ -638,7 +638,7 @@ files = [
     'crates/modules/rustok-content-orchestration/src/tests/helpers.rs',
     'crates/modules/rustok-forum/src/reaction_subject.rs',
     'crates/modules/rustok-forum/src/seo_audience_targets.rs',
-    'crates/modules/rustok-forum/src/seo_audience_targets_sqlite_tests.rs',
+    'crates/modules/rustok-forum/tests/seo_audience_targets_sqlite.rs',
     'crates/modules/rustok-forum/src/services/engagement_mode.rs',
     'crates/modules/rustok-forum/src/services/mention_relation_tests.rs',
     'crates/modules/rustok-forum/tests/anonymous_discovery_gate_sqlite.rs',

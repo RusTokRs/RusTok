@@ -52,6 +52,17 @@ requireContains(
   "GraphQL must read the Forum-owned revision service after visibility succeeds",
 );
 
+const native = read("crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs");
+const nativeRevision = native.slice(native.indexOf("async fn storefront_topic_current_revision_native("), native.indexOf("async fn storefront_reply_current_revision_native("));
+for (const body of [graphql, nativeRevision]) {
+  requireContains(body, "ForumPublicationLocale::admit(", "topic revision requires exact Channel proof");
+  requireContains(body, ".with_publication_locales(publication.policy())", "topic revision must share the selected owner language");
+  requireAbsent(body, "tenant.default_locale", "topic revision must not select Tenant language");
+}
+const owner = read("crates/modules/rustok-forum/src/services/topic_audience_read.rs");
+for (const marker of ["p.matches_publication(", "policy.select_exact(", "exact_resolution != hydrated_resolution", "exact_read_still_current(", ".retain(|tag| policy.admits(tag))"]) {
+  requireContains(owner, marker, "selected topic language and audience revalidation must coexist");
+}
 for (const forbidden of [
   "rustok_reactions",
   "ReactionSubject",

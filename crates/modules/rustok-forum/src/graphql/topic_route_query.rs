@@ -97,7 +97,17 @@ async fn resolve_authorized_public_route(
     require_module_enabled(ctx, MODULE_SLUG).await?;
 
     let db = ctx.data::<DatabaseConnection>()?;
-    let (storage, default_locale) = StorageScope::graphql(ctx, None)?;
+    let (storage, _) = StorageScope::graphql(ctx, None)?;
+    let Some(publication) = crate::ForumPublicationLocale::admit(
+        storage,
+        ctx.data_opt::<RequestContext>(),
+        ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
+        Some(&locale),
+    ) else {
+        return Ok(None);
+    };
+    let locale = publication.requested().to_owned();
+    let default_locale = publication.default_locale();
     validate_forum_read_context(
         storage.for_adapter(),
         ctx.data_opt::<AuthContext>(),
@@ -114,7 +124,8 @@ async fn resolve_authorized_public_route(
         return Ok(None);
     }
 
-    let resolution = match ForumTopicRouteService::new(db.clone())
+    let route_service = ForumTopicRouteService::new(db.clone());
+    let resolution = match route_service
         .resolve(storage, &locale, &short_id, &slug)
         .await
     {
@@ -140,6 +151,12 @@ async fn resolve_authorized_public_route(
         return Ok(disclose.then_some(resolution));
     }
 
+    let Some(resolution) = publication
+        .topic_route(&route_service, storage, resolution)
+        .await?
+    else {
+        return Ok(None);
+    };
     let canonical = resolution.canonical.as_ref().ok_or_else(|| {
         internal_error("Forum topic route resolution did not provide a canonical target")
     })?;
@@ -181,7 +198,15 @@ async fn resolve_authorized_public_route(
             .await
     };
     match visible {
-        Ok(Some(_)) => Ok(Some(resolution)),
+        Ok(Some(topic))
+            if topic.id == canonical.topic_id
+                && topic.effective_locale == canonical.locale
+                && publication
+                    .matches_canonical(&topic.effective_locale, &topic.available_locales) =>
+        {
+            Ok(Some(resolution))
+        }
+        Ok(Some(_)) => Ok(None),
         Ok(None)
         | Err(ForumError::TopicNotFound(_))
         | Err(ForumError::TopicDeleted)

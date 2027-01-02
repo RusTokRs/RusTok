@@ -669,7 +669,7 @@ async fn load_topic_sitemap_candidate(
     }))
 }
 
-fn map_category_response(category: CategoryResponse) -> SeoLoadedTargetRecord {
+pub(crate) fn map_category_response(category: CategoryResponse) -> SeoLoadedTargetRecord {
     let title = category.name.clone();
     let description = category
         .description
@@ -724,7 +724,7 @@ fn map_category_response(category: CategoryResponse) -> SeoLoadedTargetRecord {
     }
 }
 
-fn map_topic_response(topic: TopicResponse) -> AnyResult<SeoLoadedTargetRecord> {
+pub(crate) fn map_topic_response(topic: TopicResponse) -> AnyResult<SeoLoadedTargetRecord> {
     let title = topic.title.clone();
     let plain_text = topic.body_plain_text.clone();
     let description = summarize_text(&plain_text).or_else(|| summarize_text(title.as_str()));
@@ -861,12 +861,12 @@ fn image_descriptor_from_metadata(
     SeoTargetImageRecord::from_parts(url.to_string(), alt, width, height, mime_type)
 }
 
-enum ForumRoute {
+pub(crate) enum ForumRoute {
     Category(Uuid),
     Topic(Uuid),
 }
 
-fn parse_forum_route(route: &str) -> AnyResult<Option<ForumRoute>> {
+pub(crate) fn parse_forum_route(route: &str) -> AnyResult<Option<ForumRoute>> {
     let parsed = Url::parse(format!("https://rustok.local{route}").as_str())
         .map_err(SeoTargetError::provider)?;
     if !matches_module_path(&parsed, "forum") {

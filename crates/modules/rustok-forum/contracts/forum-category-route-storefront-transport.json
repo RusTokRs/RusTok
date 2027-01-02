@@ -47,6 +47,10 @@
   },
   "authorization": {
     "storage_scope_source": "active_request",
+    "selected_channel_language_proof_required": true,
+    "disabled_requested_locale_is_absent": true,
+    "configured_canonical_translation_only": true,
+    "canonical_identity_and_locale_rechecked_before_disclosure": true,
     "owner": "ForumCategoryAudienceReadService",
     "authenticated_method": "get_authenticated_storefront_list_visible_with_audience_context",
     "authenticated_permission_boundary": "forum_categories:list",

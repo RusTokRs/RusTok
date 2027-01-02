@@ -147,7 +147,7 @@ if (seoTargets.includes('let next_cursor = page.next_cursor;') ||
     seoTargets.includes('next_cursor: page.next_cursor')) {
   throw new Error('Forum public SEO bulk cursor must never forward an unfiltered candidate cursor');
 }
-includes(`${forum}/seo_audience_targets_sqlite_tests.rs`,
+includes(`crates/modules/rustok-forum/tests/seo_audience_targets_sqlite.rs`,
   'open_forum_seo_loads_topics_and_pages_only_public_owner_candidates',
   'public topic SEO load must receive settings',
   'first public category SEO page', 'first public topic SEO page');

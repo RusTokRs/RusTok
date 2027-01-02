@@ -69,6 +69,8 @@ for (const marker of [
   "runtime.category_route_service(db.clone())",
   "StorageScope::graphql(ctx, None)?",
   ".resolve(storage, &locale, &slug, Some(default_locale))",
+  "ForumPublicationLocale::admit(",
+  ".category_route(&route_service, storage, resolution)",
   "if !forum_channel_enabled(ctx).await?",
   "runtime.category_audience_read_service(db.clone())",
   "ForumCategoryReadTransport::Graphql",
@@ -140,7 +142,7 @@ for (const marker of [
   "extract::<OptionalAuthContext>()",
   "extract::<RequestContext>()",
   "StorageScope::admitted(&tenant, auth.as_ref(), None)",
-  ".resolve( storage, &locale, &slug, Some(tenant.default_locale.as_str()), )",
+  ".resolve(storage, &locale, &slug, Some(default_locale))",
   "ForumCategoryRouteService::new(db.clone())",
   "ForumCategoryAudienceReadService::with_audience_facts",
   "ForumCategoryReadTransport::NativeServer",
@@ -148,6 +150,9 @@ for (const marker of [
   "get_authenticated_storefront_list_visible_with_audience_context",
   "get_public_storefront_visible_with_locale_fallback",
   "map_native_category_route_resolution",
+  "ForumPublicationLocale::admit(",
+  ".category_route(&route_service, storage, resolution)",
+  ".matches_canonical(",
 ]) {
   requireText(source.nativeAdapter, marker, paths.nativeAdapter);
 }

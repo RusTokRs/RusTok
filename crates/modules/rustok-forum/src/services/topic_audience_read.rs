@@ -28,9 +28,20 @@ use super::topic_visibility::ForumTopicVisibilityScope;
 pub struct ForumTopicAudienceReadService {
     topic_service: TopicService,
     visibility: ForumTopicAudienceVisibilityService,
+    publication: Option<rustok_api::SiteLocaleAdmission>,
 }
 
 impl ForumTopicAudienceReadService {
+    /// Selected public delivery only; independent owner and authoring reads
+    /// keep their full saved translation inventory.
+    pub fn with_publication_locales(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.publication = policy.cloned();
+        self
+    }
+
     pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
         self.topic_service = self.topic_service.with_flex_runtime(runtime);
         self
@@ -70,6 +81,7 @@ impl ForumTopicAudienceReadService {
         Self {
             topic_service: TopicService::new(db.clone(), event_bus),
             visibility: ForumTopicAudienceVisibilityService::new(db, facts_port),
+            publication: None,
         }
     }
 
@@ -200,6 +212,16 @@ impl ForumTopicAudienceReadService {
     ) -> ForumResult<Option<TopicResponse>> {
         enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
         self.visibility.validate_viewer_context(storage, viewer)?;
+        let policy = self.publication.as_ref();
+        if policy.is_some_and(|p| {
+            !channel_slug
+                .is_some_and(|slug| p.matches_publication(storage.for_adapter(), slug, locale))
+        }) {
+            return Ok(None);
+        }
+        let fallback_locale = policy
+            .map(rustok_api::SiteLocaleAdmission::default_locale)
+            .or(fallback_locale);
         let scope = ForumTopicVisibilityScope::storefront_for_viewer(
             channel_slug,
             viewer.is_authenticated(),
@@ -236,11 +258,11 @@ impl ForumTopicAudienceReadService {
             Some(admission)
         };
 
-        let (hydrated_resolution, topic) = match self
+        let (mut hydrated_resolution, mut topic) = match self
             .topic_service
             .get_with_canonical_resolution_and_locale_fallback(
                 storage,
-                security,
+                security.clone(),
                 topic_id,
                 locale,
                 fallback_locale,
@@ -251,6 +273,40 @@ impl ForumTopicAudienceReadService {
             Err(ForumError::TopicNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
+        if let Some(policy) = policy {
+            let Some((_, effective)) =
+                policy.select_exact(locale, &topic.available_locales, String::as_str)
+            else {
+                return Ok(None);
+            };
+            if topic.effective_locale != effective {
+                let (exact_resolution, exact) = match self
+                    .topic_service
+                    .get_with_canonical_resolution_and_locale_fallback(
+                        storage, security, topic_id, &effective, None,
+                    )
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(ForumError::TopicNotFound(_)) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                if exact_resolution != hydrated_resolution
+                    || exact.id != topic.id
+                    || exact.effective_locale != effective
+                    || !policy
+                        .select_exact(locale, &exact.available_locales, String::as_str)
+                        .is_some_and(|(_, selected)| selected == effective)
+                {
+                    return Ok(None);
+                }
+                topic = exact;
+                hydrated_resolution = exact_resolution;
+            }
+            topic.requested_locale = locale.to_owned();
+            topic.locale = locale.to_owned();
+            topic.available_locales.retain(|tag| policy.admits(tag));
+        }
         let admission = canonical_admission.as_ref().unwrap_or(&source_admission);
         if hydrated_resolution != resolution
             || !admission.matches_response(&topic)

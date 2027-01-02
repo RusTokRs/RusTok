@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
+use rustok_api::SiteLocaleAdmission;
 use rustok_seo_targets::{
     SeoBulkSummaryPage, SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
-    SeoSitemapCandidateRecord, SeoTargetAlternateRoute, SeoTargetBulkPageRequest,
-    SeoTargetCapabilities, SeoTargetError, SeoTargetLoadRequest, SeoTargetLoadScope,
-    SeoTargetProvider, SeoTargetResult as AnyResult, SeoTargetRouteResolveRequest,
-    SeoTargetRuntimeContext, SeoTargetSitemapRequest, SeoTargetSlug,
+    SeoRoutePublication, SeoSitemapCandidateRecord, SeoTargetAlternateRoute,
+    SeoTargetBulkPageRequest, SeoTargetCapabilities, SeoTargetError, SeoTargetLoadRequest,
+    SeoTargetLoadScope, SeoTargetProvider, SeoTargetResult as AnyResult,
+    SeoTargetRouteResolveRequest, SeoTargetRuntimeContext, SeoTargetSitemapRequest, SeoTargetSlug,
 };
 use url::Url;
 use uuid::Uuid;
@@ -64,29 +65,69 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
             return category_provider().load_target(runtime, request).await;
         }
 
-        let tenant_id = request.tenant_id;
-        let default_locale = request.default_locale;
+        let publication = match runtime.route_publication(
+            request.tenant_id,
+            request.channel_slug,
+            request.locale,
+        ) {
+            SeoRoutePublication::Independent => None,
+            SeoRoutePublication::Selected(policy) => Some(policy),
+            SeoRoutePublication::Unavailable => return Ok(None),
+        };
+        let storage =
+            crate::services::storage_scope(request.tenant_id).map_err(SeoTargetError::provider)?;
+        let default_locale =
+            publication.map_or(request.default_locale, SiteLocaleAdmission::default_locale);
         let discovery = public_discovery(runtime);
-        if discovery
+        let Some(mut item) = discovery
             .get_public_category_with_locale_fallback(
-                crate::services::storage_scope(request.tenant_id)
-                    .map_err(SeoTargetError::provider)?,
+                storage,
                 request.target_id,
                 request.locale,
-                Some(request.default_locale),
+                Some(default_locale),
             )
             .await
             .map_err(SeoTargetError::provider)?
-            .is_none()
-        {
-            return Ok(None);
-        }
-
-        let Some(record) = category_provider().load_target(runtime, request).await? else {
+        else {
             return Ok(None);
         };
+        if let Some(policy) = publication {
+            let Some((_, effective)) =
+                policy.select_exact(request.locale, &item.available_locales, String::as_str)
+            else {
+                return Ok(None);
+            };
+            if item.effective_locale != effective {
+                let Some(exact) = discovery
+                    .get_public_category_with_locale_fallback(
+                        storage,
+                        request.target_id,
+                        &effective,
+                        None,
+                    )
+                    .await
+                    .map_err(SeoTargetError::provider)?
+                else {
+                    return Ok(None);
+                };
+                // Recheck selection against this newly admitted owner snapshot.
+                if exact.id != item.id
+                    || exact.effective_locale != effective
+                    || !policy
+                        .select_exact(request.locale, &exact.available_locales, String::as_str)
+                        .is_some_and(|(_, selected)| selected == effective)
+                {
+                    return Ok(None);
+                }
+                item = exact;
+            }
+            item.requested_locale = request.locale.to_owned();
+            item.available_locales
+                .retain(|locale| policy.admits(locale));
+        }
+        let record = crate::seo_targets::map_category_response(item);
         Ok(Some(
-            rewrite_category_target(runtime, tenant_id, default_locale, record).await?,
+            rewrite_category_target(runtime, request.tenant_id, default_locale, record).await?,
         ))
     }
 
@@ -96,12 +137,25 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         request: SeoTargetRouteResolveRequest<'_>,
     ) -> AnyResult<Option<SeoRouteMatchRecord>> {
         let tenant_id = request.tenant_id;
-        let default_locale = request.default_locale;
+        let publication = match runtime.route_publication(
+            request.tenant_id,
+            request.channel_slug,
+            request.locale,
+        ) {
+            SeoRoutePublication::Independent => None,
+            SeoRoutePublication::Selected(policy) => Some(policy),
+            SeoRoutePublication::Unavailable => return Ok(None),
+        };
+        let default_locale =
+            publication.map_or(request.default_locale, SiteLocaleAdmission::default_locale);
         let request_locale = request.locale;
         let channel_slug = request.channel_slug;
 
         let candidate = match parse_canonical_forum_route(request.route)? {
             Some(CanonicalForumRoute::Category { locale, slug }) => {
+                if publication.is_some_and(|policy| !policy.admits(&locale)) {
+                    return Ok(None);
+                }
                 let storage =
                     crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
                 let resolution = match crate::seo_targets::seo_category_route_service(runtime)
@@ -117,13 +171,24 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
                     Err(error) if category_route_absent(&error) => return Ok(None),
                     Err(error) => return Err(SeoTargetError::provider(error)),
                 };
+                if publication.is_some_and(|policy| {
+                    !policy
+                        .exact_candidates(&locale)
+                        .contains(&resolution.canonical.locale)
+                }) {
+                    return Ok(None);
+                }
                 let visible = self
                     .load_target(
                         runtime,
                         SeoTargetLoadRequest {
                             tenant_id,
                             default_locale,
-                            locale: resolution.canonical.locale.as_str(),
+                            locale: if publication.is_some() {
+                                locale.as_str()
+                            } else {
+                                resolution.canonical.locale.as_str()
+                            },
                             target_id: resolution.canonical.category_id,
                             scope: SeoTargetLoadScope::PublicRoute,
                             channel_slug,
@@ -136,12 +201,12 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
                 }));
             }
             Some(CanonicalForumRoute::Topic { .. }) => return Ok(None),
-            None => category_provider().resolve_route(runtime, request).await?,
+            None => match crate::seo_targets::parse_forum_route(request.route)? {
+                Some(crate::seo_targets::ForumRoute::Category(id)) => id,
+                _ => return Ok(None),
+            },
         };
 
-        let Some(candidate) = candidate else {
-            return Ok(None);
-        };
         let visible = self
             .load_target(
                 runtime,
@@ -149,7 +214,7 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
                     tenant_id,
                     default_locale,
                     locale: request_locale,
-                    target_id: candidate.target_id,
+                    target_id: candidate,
                     scope: SeoTargetLoadScope::PublicRoute,
                     channel_slug,
                 },
@@ -350,30 +415,71 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
             return topic_provider().load_target(runtime, request).await;
         }
 
-        let tenant_id = request.tenant_id;
-        let default_locale = request.default_locale;
+        let publication = match runtime.route_publication(
+            request.tenant_id,
+            request.channel_slug,
+            request.locale,
+        ) {
+            SeoRoutePublication::Independent => None,
+            SeoRoutePublication::Selected(policy) => Some(policy),
+            SeoRoutePublication::Unavailable => return Ok(None),
+        };
+        let storage =
+            crate::services::storage_scope(request.tenant_id).map_err(SeoTargetError::provider)?;
+        let default_locale =
+            publication.map_or(request.default_locale, SiteLocaleAdmission::default_locale);
         let discovery = public_discovery(runtime);
-        if discovery
+        let Some(mut item) = discovery
             .get_public_topic_with_locale_fallback(
-                crate::services::storage_scope(request.tenant_id)
-                    .map_err(SeoTargetError::provider)?,
+                storage,
                 request.target_id,
                 request.locale,
-                Some(request.default_locale),
+                Some(default_locale),
                 request.channel_slug,
             )
             .await
             .map_err(SeoTargetError::provider)?
-            .is_none()
-        {
-            return Ok(None);
-        }
-
-        let Some(record) = topic_provider().load_target(runtime, request).await? else {
+        else {
             return Ok(None);
         };
+        if let Some(policy) = publication {
+            let Some((_, effective)) =
+                policy.select_exact(request.locale, &item.available_locales, String::as_str)
+            else {
+                return Ok(None);
+            };
+            if item.effective_locale != effective {
+                let Some(exact) = discovery
+                    .get_public_topic_with_locale_fallback(
+                        storage,
+                        request.target_id,
+                        &effective,
+                        None,
+                        request.channel_slug,
+                    )
+                    .await
+                    .map_err(SeoTargetError::provider)?
+                else {
+                    return Ok(None);
+                };
+                // Recheck selection against this newly admitted owner snapshot.
+                if exact.id != item.id
+                    || exact.effective_locale != effective
+                    || !policy
+                        .select_exact(request.locale, &exact.available_locales, String::as_str)
+                        .is_some_and(|(_, selected)| selected == effective)
+                {
+                    return Ok(None);
+                }
+                item = exact;
+            }
+            item.requested_locale = request.locale.to_owned();
+            item.available_locales
+                .retain(|locale| policy.admits(locale));
+        }
+        let record = crate::seo_targets::map_topic_response(item)?;
         Ok(Some(
-            rewrite_topic_target(runtime, tenant_id, default_locale, record).await?,
+            rewrite_topic_target(runtime, request.tenant_id, default_locale, record).await?,
         ))
     }
 
@@ -383,7 +489,17 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         request: SeoTargetRouteResolveRequest<'_>,
     ) -> AnyResult<Option<SeoRouteMatchRecord>> {
         let tenant_id = request.tenant_id;
-        let default_locale = request.default_locale;
+        let publication = match runtime.route_publication(
+            request.tenant_id,
+            request.channel_slug,
+            request.locale,
+        ) {
+            SeoRoutePublication::Independent => None,
+            SeoRoutePublication::Selected(policy) => Some(policy),
+            SeoRoutePublication::Unavailable => return Ok(None),
+        };
+        let default_locale =
+            publication.map_or(request.default_locale, SiteLocaleAdmission::default_locale);
         let request_locale = request.locale;
         let channel_slug = request.channel_slug;
 
@@ -393,6 +509,9 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
                 short_id,
                 slug,
             }) => {
+                if publication.is_some_and(|policy| !policy.admits(&locale)) {
+                    return Ok(None);
+                }
                 let storage =
                     crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
                 let resolution = match ForumTopicRouteService::new(runtime.db.clone())
@@ -411,13 +530,22 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
                         "Forum topic SEO route resolved without a canonical target",
                     )
                 })?;
+                if publication.is_some_and(|policy| {
+                    !policy.exact_candidates(&locale).contains(&canonical.locale)
+                }) {
+                    return Ok(None);
+                }
                 let visible = self
                     .load_target(
                         runtime,
                         SeoTargetLoadRequest {
                             tenant_id,
                             default_locale,
-                            locale: canonical.locale.as_str(),
+                            locale: if publication.is_some() {
+                                locale.as_str()
+                            } else {
+                                canonical.locale.as_str()
+                            },
                             target_id: canonical.topic_id,
                             scope: SeoTargetLoadScope::PublicRoute,
                             channel_slug,
@@ -430,12 +558,12 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
                 }));
             }
             Some(CanonicalForumRoute::Category { .. }) => return Ok(None),
-            None => topic_provider().resolve_route(runtime, request).await?,
+            None => match crate::seo_targets::parse_forum_route(request.route)? {
+                Some(crate::seo_targets::ForumRoute::Topic(id)) => id,
+                _ => return Ok(None),
+            },
         };
 
-        let Some(candidate) = candidate else {
-            return Ok(None);
-        };
         let visible = self
             .load_target(
                 runtime,
@@ -443,7 +571,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
                     tenant_id,
                     default_locale,
                     locale: request_locale,
-                    target_id: candidate.target_id,
+                    target_id: candidate,
                     scope: SeoTargetLoadScope::PublicRoute,
                     channel_slug,
                 },
@@ -619,6 +747,11 @@ async fn rewrite_category_target(
         )
         .await
         .map_err(SeoTargetError::provider)?;
+    if canonical.locale != record.effective_locale || canonical.category_id != record.target_id {
+        return Err(SeoTargetError::provider(
+            "Forum category SEO canonical identity changed during materialization",
+        ));
+    }
     let locales = alternate_locales(&record)?;
     let mut alternates = BTreeMap::new();
     for locale in locales {
@@ -652,6 +785,11 @@ async fn rewrite_topic_target(
         .canonical_descriptor(storage, record.target_id, record.effective_locale.as_str())
         .await
         .map_err(SeoTargetError::provider)?;
+    if canonical.locale != record.effective_locale || canonical.topic_id != record.target_id {
+        return Err(SeoTargetError::provider(
+            "Forum topic SEO canonical identity changed during materialization",
+        ));
+    }
     let locales = alternate_locales(&record)?;
     let mut alternates = BTreeMap::new();
     for locale in locales {
@@ -983,7 +1121,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(test)]
-#[path = "seo_audience_targets_sqlite_tests.rs"]
-mod sqlite_tests;

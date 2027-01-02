@@ -167,8 +167,17 @@ queries as storefront and attachments. No separate reaction revision store
 or Tenant authority is introduced. The notification source requires the selected recipient authority: withdrawal
 returns retryable capability unavailable, never anonymous delivery/open or an
 empty completed audience. Topic/reply descriptors carry only identity metadata;
-real recipient permissions and current audience remain mandatory. Channel
-publication/SEO is a separate transition.
+real recipient permissions and current audience remain mandatory.
+
+Forum public SEO resolves selected Channel language proof independently of
+project isolation and current audience. Configured exact saved translations
+are selected before metadata mapping; excluded language routes and alternates
+are not public. Authoring and neutral inventory retain translations. Persisted
+Channel-scoped sitemap remains separate. GraphQL/native exact Category and
+Topic route admissions now bind Channel language (including redirect chain
+and absence vs Gone). GraphQL selected Topic and native Topic revision use
+the same language selection and post-hydration audience owner; the remaining
+list/widget/reply and REST paths are separate storefront transitions.
 
 Topic richer-audience policy get/set, audience admission and the post-read
 recheck use the same admitted `StorageScope`. The inherited hierarchy and

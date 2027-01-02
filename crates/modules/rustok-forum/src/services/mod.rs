@@ -145,9 +145,7 @@ pub use category_route::{
     MAX_FORUM_CATEGORY_ROUTE_LOCALE_LEN, MAX_FORUM_CATEGORY_ROUTE_SLUG_LEN,
 };
 pub use category_search_audience_scope::ForumSearchCategoryAudienceScopeService;
-pub use category_search_scope::{
-    ForumSearchCategoryScope, MAX_FORUM_SEARCH_CATEGORY_ROOTS,
-};
+pub use category_search_scope::{ForumSearchCategoryScope, MAX_FORUM_SEARCH_CATEGORY_ROOTS};
 pub use category_topic_create_audience::{
     ForumCategoryTopicCreateAudiencePolicy, ForumCategoryTopicCreateAudiencePolicyLayer,
     ForumCategoryTopicCreateAudiencePolicyService, SetForumCategoryTopicCreateAudiencePolicyInput,

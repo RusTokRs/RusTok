@@ -79,7 +79,17 @@ async fn resolve_authorized_public_category_route(
     require_module_enabled(ctx, MODULE_SLUG).await?;
 
     let db = ctx.data::<DatabaseConnection>()?;
-    let (storage, default_locale) = StorageScope::graphql(ctx, None)?;
+    let (storage, _) = StorageScope::graphql(ctx, None)?;
+    let Some(publication) = crate::ForumPublicationLocale::admit(
+        storage,
+        ctx.data_opt::<RequestContext>(),
+        ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
+        Some(&locale),
+    ) else {
+        return Ok(None);
+    };
+    let locale = publication.requested().to_owned();
+    let default_locale = publication.default_locale();
     validate_forum_read_context(
         storage.for_adapter(),
         ctx.data_opt::<AuthContext>(),
@@ -100,8 +110,8 @@ async fn resolve_authorized_public_category_route(
         .data_opt::<ForumGraphqlRuntimeData>()
         .cloned()
         .unwrap_or_default();
-    let resolution = match runtime
-        .category_route_service(db.clone())
+    let route_service = runtime.category_route_service(db.clone());
+    let resolution = match route_service
         .resolve(storage, &locale, &slug, Some(default_locale))
         .await
     {
@@ -112,6 +122,12 @@ async fn resolve_authorized_public_category_route(
         Err(error) => return Err(error.into()),
     };
 
+    let Some(resolution) = publication
+        .category_route(&route_service, storage, resolution)
+        .await?
+    else {
+        return Ok(None);
+    };
     let service = runtime.category_audience_read_service(db.clone());
     let visible = if let Some(auth) = ctx.data_opt::<AuthContext>() {
         let security =
@@ -145,7 +161,15 @@ async fn resolve_authorized_public_category_route(
     };
 
     match visible {
-        Ok(_) => Ok(Some(resolution)),
+        Ok(category)
+            if category.id == resolution.canonical.category_id
+                && category.effective_locale == resolution.canonical.locale
+                && publication
+                    .matches_canonical(&category.effective_locale, &category.available_locales) =>
+        {
+            Ok(Some(resolution))
+        }
+        Ok(_) => Ok(None),
         Err(ForumError::CategoryNotFound(_)) | Err(ForumError::CategoryRouteNotFound) => Ok(None),
         Err(error) => Err(error.into()),
     }

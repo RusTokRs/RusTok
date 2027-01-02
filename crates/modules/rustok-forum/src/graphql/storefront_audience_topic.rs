@@ -1,5 +1,5 @@
 use async_graphql::{Context, Object, Result};
-use rustok_api::graphql::{require_module_enabled, resolve_graphql_locale};
+use rustok_api::graphql::require_module_enabled;
 use rustok_api::{AuthContext, RequestContext};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::security_context_from_access_token;
@@ -108,14 +108,25 @@ async fn load_storefront_audience_topic(
 
     let db = ctx.data::<DatabaseConnection>()?;
     let event_bus = ctx.data::<TransactionalEventBus>()?;
-    let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+    let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+    let Some(publication) = crate::ForumPublicationLocale::admit(
+        storage,
+        ctx.data_opt::<RequestContext>(),
+        ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
+        requested_locale,
+    ) else {
+        return Ok((storage, None));
+    };
+    let default_locale = publication.default_locale();
     let tenant_id = storage.for_adapter();
-    let locale = resolve_graphql_locale(ctx, requested_locale);
+    let locale = publication.requested();
     let runtime = ctx
         .data_opt::<ForumGraphqlRuntimeData>()
         .cloned()
         .unwrap_or_default();
-    let service = runtime.topic_audience_read_service(db.clone(), event_bus.clone());
+    let service = runtime
+        .topic_audience_read_service(db.clone(), event_bus.clone())
+        .with_publication_locales(publication.policy());
 
     let topic = if let Some(auth) = ctx.data_opt::<AuthContext>() {
         let security =
@@ -126,7 +137,7 @@ async fn load_storefront_audience_topic(
             tenant_id,
             auth,
             ctx.data_opt::<RequestContext>(),
-            locale.as_str(),
+            locale,
         )?;
         service
             .get_authenticated_storefront_visible_with_audience_context(
@@ -142,7 +153,7 @@ async fn load_storefront_audience_topic(
             .get_public_storefront_visible_with_locale_fallback(
                 storage,
                 id,
-                locale.as_str(),
+                locale,
                 Some(default_locale),
                 public_channel_slug(ctx).as_deref(),
             )

@@ -2553,6 +2553,75 @@ covered. Seven source guards, seven mention-integration mutation checks and
 locked FBA counts passed; selected mod-forum,mod-seo server profile compiled;
 live PostgreSQL and delivery are not claimed.
 
+### Selected Channel publication for Forum SEO (2027-01-02)
+
+The registered Topic and Category providers now require the common exact
+`SeoTargetRuntimeContext::route_publication` admission for a channel-scoped
+public load or route. Missing, wrong-project, wrong-Channel or disabled
+locale proof returns no public metadata. The selected policy chooses the
+first saved exact translation in its configured chain (not the former
+request-default or unrelated lexical fallback); if an exact re-read is
+needed, the admitted owner identity, effective locale and current candidate
+selection are rechecked. Only the admitted snapshot reaches the metadata
+mapper; canonical/alternate paths use the existing Forum route owners, and
+disabled path locales and alternates are refused. Public UUID address
+resolution uses the same registered provider rather than a second metadata
+executor. Independent authoring retains saved translations and the existing
+project-wide Search/bulk/sitemap inventory contracts remain separate from
+scoped publication.
+
+Verified 366 Rust cases (361 library, four canonical route contract tests
+and one registered-provider SQLite scenario). On real owner-managed
+Category/Topic translations, two selected language projections in one
+storage scope prove configured fr-CA → fr selection, disabled fr exclusion
+from canonical/alternate paths, unchanged neighbor, exact missing/foreign
+selection denial, independent authoring and restoration without rewriting
+translations, plus unchanged hidden-category/topic exclusion and keysets.
+The simulated selected policy revisions are not live Channel CAS or warm
+HTTP cache evidence. Three SEO/public discovery source guards and locked
+FBA counts passed; the selected mod-forum,mod-seo server profile compiled.
+Strict Forum FBA lint still reports its catalogued missing portable ports
+package. Persisted Channel-scoped sitemap, real two-Channel host
+HTTP policy changes, Forum storefront language selection and live delivery
+remain separately verifiable.
+
+### Storefront route and exact Topic publication (2027-01-02)
+
+GraphQL and native SSR Category/Topic routes now use the common
+ForumPublicationLocale request admission: match bound storage, exact
+Channel ID/slug and host language proof, reject disabled explicit URI locales
+before route/tombstone lookup, and use the neutral platform fallback only for
+independent requests. Existing owner resolutions retain address/alias identity;
+selected canonical descriptors follow the configured saved-language chain.
+The final audience-qualified category/topic snapshot must still match both
+canonical identity and exact selected locale. A missing translation is an
+absent route, not a manufactured tombstone/Gone decision.
+
+The exact storefront GraphQL Topic loader (including current and quote
+revision) and native topic-current-revision share the selected publication
+policy on the existing audience read service. It selects the exact saved
+translation and rechecks the hydrated canonical resolution and candidate
+inventory, filters locale choices, preserves localized quote revision, and
+retains the existing post-hydration audience revalidation. Independent owner
+authoring is unchanged. The native current-revision route independently
+requires the Forum Channel module gate.
+
+Verified 378 distinct scoped Rust cases (362 library, 15 route contract
+cases, one expanded registered-provider SQLite case) after the final change.
+The real saved Category route resolves fr-CA to the configured fr
+translation rather than the old default; Topic resolution retains exact
+identity, disabling fr refuses that URI, and selected Topic read retains
+the matching body/revision, rejects foreign Channel/hidden targets and
+restores the saved localized revision when fr is enabled again. Five source
+guards, native Forum SSR/selected server compilation and locked FBA table
+passed. No new package or schema edge.
+
+This is a targeted storefront slice: the mixed native data/widget and
+GraphQL category/topic/reply lists, reply current/quote revision, remaining
+REST routes and persisted scoped sitemap still require the same policy
+before pagination and delivery; the Forum portable ports package remains open.
+No live HTTP, remote Channel CAS, or deployed acceptance is claimed.
+
 ### Selected Search owner and storage scope (2027-01-02)
 
 Search's embedded projection and host request DTOs retain their physical wire

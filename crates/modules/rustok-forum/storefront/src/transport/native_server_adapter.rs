@@ -1470,6 +1470,19 @@ async fn storefront_category_route_native(
             Some(&request),
         )
         .map_err(server_error)?;
+        let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+            .await
+            .ok();
+        let Some(publication) = rustok_forum::ForumPublicationLocale::admit(
+            storage,
+            Some(&request),
+            admission.as_ref(),
+            Some(&locale),
+        ) else {
+            return Ok(None);
+        };
+        let locale = publication.requested().to_owned();
+        let default_locale = publication.default_locale();
         let db = runtime_ctx.db_clone();
         let settings_providers =
             super::native_server_adapter::forum_settings_providers(&runtime_ctx);
@@ -1492,14 +1505,10 @@ async fn storefront_category_route_native(
             return Ok(None);
         }
 
-        let resolution = match ForumCategoryRouteService::new(db.clone())
-            .with_port(forum_taxonomy_port(&runtime_ctx))
-            .resolve(
-                storage,
-                &locale,
-                &slug,
-                Some(tenant.default_locale.as_str()),
-            )
+        let route_service =
+            ForumCategoryRouteService::new(db.clone()).with_port(forum_taxonomy_port(&runtime_ctx));
+        let resolution = match route_service
+            .resolve(storage, &locale, &slug, Some(default_locale))
             .await
         {
             Ok(resolution) => resolution,
@@ -1509,6 +1518,13 @@ async fn storefront_category_route_native(
             Err(error) => return Err(server_error(error)),
         };
 
+        let Some(resolution) = publication
+            .category_route(&route_service, storage, resolution)
+            .await
+            .map_err(server_error)?
+        else {
+            return Ok(None);
+        };
         let service = match runtime_ctx.shared_get::<SharedForumAudienceFactsPort>() {
             Some(facts) => ForumCategoryAudienceReadService::with_audience_facts(db, facts),
             None => ForumCategoryAudienceReadService::new(db),
@@ -1533,7 +1549,7 @@ async fn storefront_category_route_native(
                     security,
                     context,
                     resolution.canonical.category_id,
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                 )
                 .await
         } else {
@@ -1542,13 +1558,23 @@ async fn storefront_category_route_native(
                     storage,
                     resolution.canonical.category_id,
                     resolution.canonical.locale.as_str(),
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                 )
                 .await
         };
 
         match visible {
-            Ok(_) => Ok(Some(map_native_category_route_resolution(resolution))),
+            Ok(category)
+                if category.id == resolution.canonical.category_id
+                    && category.effective_locale == resolution.canonical.locale
+                    && publication.matches_canonical(
+                        &category.effective_locale,
+                        &category.available_locales,
+                    ) =>
+            {
+                Ok(Some(map_native_category_route_resolution(resolution)))
+            }
+            Ok(_) => Ok(None),
             Err(ForumError::CategoryNotFound(_)) | Err(ForumError::CategoryRouteNotFound) => {
                 Ok(None)
             }
@@ -1642,6 +1668,19 @@ async fn storefront_topic_route_native(
             Some(&request),
         )
         .map_err(server_error)?;
+        let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+            .await
+            .ok();
+        let Some(publication) = rustok_forum::ForumPublicationLocale::admit(
+            storage,
+            Some(&request),
+            admission.as_ref(),
+            Some(&locale),
+        ) else {
+            return Ok(None);
+        };
+        let locale = publication.requested().to_owned();
+        let default_locale = publication.default_locale();
         let db = runtime_ctx.db_clone();
         let settings_providers =
             super::native_server_adapter::forum_settings_providers(&runtime_ctx);
@@ -1663,7 +1702,8 @@ async fn storefront_topic_route_native(
             return Ok(None);
         }
 
-        let resolution = match ForumTopicRouteService::new(db.clone())
+        let route_service = ForumTopicRouteService::new(db.clone());
+        let resolution = match route_service
             .resolve(storage, &locale, &short_id, &slug)
             .await
         {
@@ -1690,6 +1730,13 @@ async fn storefront_topic_route_native(
             return map_native_topic_route_resolution(resolution);
         }
 
+        let Some(resolution) = publication
+            .topic_route(&route_service, storage, resolution)
+            .await
+            .map_err(server_error)?
+        else {
+            return Ok(None);
+        };
         let canonical = resolution.canonical.as_ref().ok_or_else(|| {
             ServerFnError::new("Forum topic route resolution did not provide a canonical target")
         })?;
@@ -1725,7 +1772,7 @@ async fn storefront_topic_route_native(
                     security,
                     context,
                     canonical.topic_id,
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                 )
                 .await
                 .map_err(server_error)?
@@ -1735,13 +1782,17 @@ async fn storefront_topic_route_native(
                     storage,
                     canonical.topic_id,
                     canonical.locale.as_str(),
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                     request.channel_slug.as_deref(),
                 )
                 .await
                 .map_err(server_error)?
         };
-        if visible.is_none() {
+        if !visible.is_some_and(|topic| {
+            topic.id == canonical.topic_id
+                && topic.effective_locale == canonical.locale
+                && publication.matches_canonical(&topic.effective_locale, &topic.available_locales)
+        }) {
             return Ok(None);
         }
 
@@ -1902,6 +1953,9 @@ async fn storefront_topic_current_revision_native(
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
+        if !forum_channel_enabled(&runtime_ctx, storage.for_adapter(), &request).await? {
+            return Ok(None);
+        }
         let event_bus = runtime_ctx
             .shared_get::<TransactionalEventBus>()
             .ok_or_else(|| {
@@ -1911,12 +1965,17 @@ async fn storefront_topic_current_revision_native(
             })?;
         let topic_id = uuid::Uuid::parse_str(topic_id.trim())
             .map_err(|_| ServerFnError::new("topic_id must be a valid UUID"))?;
-        let effective_locale = normalize_locale(
-            locale
-                .as_deref()
-                .or(Some(request.locale.as_str()))
-                .or(Some(tenant.default_locale.as_str())),
-        );
+        let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+            .await
+            .ok();
+        let Some(publication) = rustok_forum::ForumPublicationLocale::admit(
+            storage,
+            Some(&request),
+            admission.as_ref(),
+            locale.as_deref(),
+        ) else {
+            return Ok(None);
+        };
         let db = runtime_ctx.db_clone();
         let audience_facts = runtime_ctx.shared_get::<SharedForumAudienceFactsPort>();
         let topic_audience_service = match audience_facts {
@@ -1929,15 +1988,16 @@ async fn storefront_topic_current_revision_native(
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
         .with_settings_providers(super::native_server_adapter::forum_settings_providers(
             &runtime_ctx,
-        ));
+        ))
+        .with_publication_locales(publication.policy());
         let topic = load_audience_visible_topic(
             &topic_audience_service,
             storage,
             auth.as_ref(),
             &request,
             topic_id,
-            effective_locale.as_str(),
-            tenant.default_locale.as_str(),
+            publication.requested(),
+            publication.default_locale(),
         )
         .await?;
         let Some(topic) = topic else {

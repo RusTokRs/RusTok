@@ -81,6 +81,33 @@ for (const marker of [
 ]) {
   requireText(seo, marker, 'exact SEO wrapper');
 }
+// Each actual registered provider must gate publication before discovery,
+// select exact candidates before mapping metadata, and reject disabled URI locales.
+for (const kind of ['Category', 'Topic']) {
+  const start = seo.indexOf(`impl SeoTargetProvider for Forum${kind}SeoTargetProvider`);
+  const route = seo.indexOf('async fn resolve_route(', start);
+  const end = seo.indexOf('async fn list_bulk_summaries_page(', route);
+  const load = seo.slice(start, route);
+  const resolve = seo.slice(route, end);
+  for (const marker of ['runtime.route_publication(', 'SeoRoutePublication::Unavailable => return Ok(None)', 'policy.select_exact(', 'exact.effective_locale != effective', 'retain(|locale| policy.admits(locale))']) {
+    requireText(load, marker, `Forum ${kind} selected publication`);
+  }
+  const gate = load.indexOf('runtime.route_publication(');
+  const discovery = load.indexOf('let discovery = public_discovery(runtime)');
+  const map = load.indexOf(`map_${kind.toLowerCase()}_response(item)`);
+  if (!(gate >= 0 && discovery > gate && map > load.indexOf('policy.select_exact('))) {
+    throw new Error(`Forum ${kind} selected publication must precede metadata mapping`);
+  }
+  for (const marker of ['runtime.route_publication(', 'policy.admits(&locale)', '.exact_candidates(&locale)', 'parse_forum_route(request.route)']) {
+    requireText(resolve, marker, `Forum ${kind} scoped route`);
+  }
+  rejectText(resolve, `${kind.toLowerCase()}_provider().resolve_route`, 'alternate public route executor');
+}
+const localeTests = read('crates/modules/rustok-forum/tests/seo_audience_targets_sqlite.rs');
+for (const marker of ['missing selected policy', 'foreign selected channel', 'foreign storage policy', 'disabled route locale must not resolve', 'independent authoring keeps saved translation', 'selected language is not an audience grant', 'restored.canonical_route, old_route']) {
+  requireText(localeTests, marker, 'Forum Channel locale SQLite evidence');
+}
+
 for (const forbidden of ['CategoryService', 'TopicService', 'SecurityContext::system()']) {
   rejectText(seo, forbidden, 'SEO wrapper policy duplication');
 }
@@ -173,6 +200,11 @@ for (const key of [
   'authoring_scope_preserves_managed_legacy_load',
   'public_target_load_uses_exact_discovery',
   'public_route_resolution_uses_exact_discovery',
+  'selected_channel_publication_required_for_scoped_routes',
+  'exact_configured_locale_candidates_before_metadata',
+  'disabled_route_and_alternates_excluded',
+  'public_metadata_maps_admitted_owner_snapshot',
+  'authoring_and_inventory_are_channel_independent',
   'bulk_summaries_filter_exact_public_targets',
   'sitemap_candidates_filter_exact_public_targets',
   'legacy_mapping_and_schema_payload_preserved',
