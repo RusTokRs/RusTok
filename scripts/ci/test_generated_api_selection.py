@@ -36,6 +36,29 @@ class AffectedSelection(unittest.TestCase):
                 self.assertNotIn("--workspace", job["argv"])
                 self.assertTrue("--generated-" in " ".join(job["argv"]) or "--operation" in job["argv"])
 
+    def test_workflow_wiring_selects_only_reviewed_smoke_profiles(self):
+        self.assertEqual(self.ids(M.WORKFLOW), [M.SQLITE, M.POSTGRES, M.FBA])
+        self.assertEqual(self.ids(".github/workflows/unrelated.yml"), [])
+
+    def test_actions_matrix_has_exact_jobs_and_only_db_jobs_provision_postgres(self):
+        paths = ["crates/utils/rustok-test-utils/src/response.rs", M.WORKFLOW]
+        outputs = M.github_outputs(M.plan_for(paths))
+        self.assertEqual(outputs["has_jobs"], "true")
+        self.assertEqual(json.loads(outputs["matrix"]), {"include": [
+            {"job": job, "postgres": job in (M.POSTGRES, M.BLOG_PG)} for job in M.ALL
+        ]})
+        empty = M.github_outputs(M.plan_for(["README.md"]))
+        self.assertEqual(empty, {"has_jobs": "false", "matrix": '{"include":[]}'})
+        for change in [
+            lambda plan: plan["selected"].append(copy.deepcopy(plan["selected"][0])),
+            lambda plan: plan["selected"][0].update(id="unreviewed"),
+            lambda plan: plan["selected"][0].update(external_services=["remote service"]),
+        ]:
+            plan = M.plan_for([M.WORKFLOW])
+            change(plan)
+            with self.assertRaises(ValueError):
+                M.github_outputs(plan)
+
     def test_outside_scope_and_unreviewed_examples_are_explicitly_omitted(self):
         plan = M.plan_for(["apps/next-admin/package.json", "crates/modules/rustok-navigation/src/controllers.rs"])
         self.assertEqual(plan["selected"], [])
