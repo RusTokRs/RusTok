@@ -1409,6 +1409,26 @@ withdrawal, retention and duplicate-redelivery assertions. The scoped
 Iggy CI profile executes the new contract; service-free compile-only
 remains compilation evidence only. Record runtime evidence separately.
 
+**Separate broker Channel locale evidence, 2027-01-02.** PR
+[#4970](https://github.com/RusTokRs/RusTok/pull/4970), base `24192ab8`,
+code head `0765d88fc5f7c22bc224326d2012f38d7404da26`, source snapshot
+`51715e5804f9e47fcf8c690339b84e9880dbea9636188c0bca8e7d05f72d685e`.
+The dedicated [real broker run 53268111460](https://github.com/RusTokRs/RusTok/actions/runs/53268111460/job/164962160692)
+passed the exact `postgres_generated_selected_fba_broker_projection_contract`
+(1/1) on actual Iggy 0.10.0, PostgreSQL 16.16 and OpenSSL 3.0.13.
+After real handler/cursor completion, persisted French-only Index/Search
+and exact remote detail refused the English-only, absent, unbound and
+foreign Channel projections in GraphQL and mounted HTTP. Re-admitting
+French restored the same read; exact projection rows, owner source count,
+completion count and persistent offset remained unchanged. Existing
+outage, recovery, withdrawal, source retention and duplicate redelivery
+controls passed. Locally the exact service-free `--compile-only` profile
+exited 0 on the identical source snapshot, with no live runtime claim.
+Three targeted xtask tests, both CLI previews, scaffold architecture,
+publish metadata and dependency/feature graph checks passed. Latest main
+remained `24192ab8`. No general tests, production host middleware or broker
+TLS deployment were run. This evidence record is documentation only.
+
 ### Independent remote release artifact acceptance
 
 Use `--generated-remote-release-api-tests-only --postgres` with a generated
