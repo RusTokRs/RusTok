@@ -512,6 +512,24 @@ Both used source snapshot
 Five focused renderer/preview unit tests passed. The PR merged as
 `f2d9be9d5caa5f1cbb727471d41d203793d4cfa1`.
 
+**Generated independent owner authoring increment.** Under the accepted
+Channel-owned language decision, the generated baseline record owner stores
+tenant-wide translations and publication state, not per-Channel grants.
+Use neutral `RuntimeLocale` syntax for its explicit operation locale and
+do not couple the owner to a Tenant language whitelist or unrelated
+Channel display policy. The named native and FBA admin GraphQL fixtures
+attach a valid exact Channel projection excluding the explicitly written
+translation. Verify independent write/read, exact locale and revision,
+invalid locale refusal without a business effect, native stale CAS, and
+FBA exact UUID receipt replay after a Channel policy revision/default
+change (including a durable failed invalid-locale receipt). Preserve
+tenant/actor reauthorization and Outbox evidence. A disposable mistaken
+FBA gateway coupling of owner write and display locale must fail at the
+independent authoring assertion. This does not create a new Channel-scoped
+write API or certify a borrowed Channel transaction participant; genuine
+Channel-scoped authoring belongs to its selected owner operation. Record
+execution evidence separately.
+
 **Generated mounted native HTTP increment.** The generated Leptos admin
 SSR tests use the registered server function handler, real owner migrations,
 explicit injected fixture tenant and actor, and the shared bounded Axum
