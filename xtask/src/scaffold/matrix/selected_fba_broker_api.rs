@@ -60,6 +60,7 @@ pub(super) fn preview(offline: bool, postgres: bool, compile_only: bool) -> serd
         } else {
             serde_json::json!({"in_case": "owner outage must leave broker cursor unacknowledged, both obligations pending and no projection rows"})
         },
+        "locale_admission": if compile_only { None } else { Some("after durable broker completion, both public consumers refuse the French-only record under an English-only, absent, unbound or foreign Channel language projection; restoring French admission changes no delivery evidence") },
         "redelivery": if compile_only { None } else { Some("after durable completion and source retention, replay genuine sealed envelope via Iggy; cursor advances without another business effect") },
         "lock_resolution_graph": preview_cargo(offline, "tree", &port_api::external_graph(manifest)),
         "feature_graph": preview_cargo(offline, "tree", &shared::features_args(manifest)),
@@ -210,6 +211,15 @@ mod tests {
         assert_eq!(plan["postgres_selected"], true);
         assert!(!plan["negative"].is_null());
         assert!(!plan["redelivery"].is_null());
+        assert!(
+            plan["locale_admission"]
+                .as_str()
+                .unwrap()
+                .contains("English-only")
+        );
+        assert!(
+            SOURCE.contains("settled broker facts must not grant an unadmitted Channel locale")
+        );
         assert_eq!(
             plan["command"],
             serde_json::json!([
@@ -242,6 +252,7 @@ mod tests {
             assert_eq!(compile["external_services"], serde_json::json!([]));
             assert!(compile["negative"].is_null());
             assert!(compile["redelivery"].is_null());
+            assert!(compile["locale_admission"].is_null());
             assert_eq!(
                 compile["lock_resolution_graph"],
                 runtime["lock_resolution_graph"]

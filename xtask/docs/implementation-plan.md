@@ -1396,6 +1396,39 @@ The true separate broker and remote TLS owner are proven; external ingress,
 real release-host deployment and broker TLS are not claimed. Total:
 33 named executable runtime contracts.
 
+**Separate broker Channel locale increment.** The actual TLS owner has a
+French-only published copy. After the broker consumer settles both
+obligations, read that same physical Index/Search projection and remote
+detail with an English-only, missing, unbound or foreign fixture Channel
+language projection. Neither GraphQL nor mounted HTTP may expose the
+French record. Re-admit French and require the unchanged public result
+without another owner write or message; the exact projection rows, source
+count, completion count, acknowledgements and persistent broker offset
+must remain unchanged. Preserve the existing interrupted delivery,
+withdrawal, retention and duplicate-redelivery assertions. The scoped
+Iggy CI profile executes the new contract; service-free compile-only
+remains compilation evidence only. Record runtime evidence separately.
+
+**Separate broker Channel locale evidence, 2027-01-02.** PR
+[#4970](https://github.com/RusTokRs/RusTok/pull/4970), base `24192ab8`,
+code head `0765d88fc5f7c22bc224326d2012f38d7404da26`, source snapshot
+`51715e5804f9e47fcf8c690339b84e9880dbea9636188c0bca8e7d05f72d685e`.
+The dedicated [real broker run 53268111460](https://github.com/RusTokRs/RusTok/actions/runs/53268111460/job/164962160692)
+passed the exact `postgres_generated_selected_fba_broker_projection_contract`
+(1/1) on actual Iggy 0.10.0, PostgreSQL 16.16 and OpenSSL 3.0.13.
+After real handler/cursor completion, persisted French-only Index/Search
+and exact remote detail refused the English-only, absent, unbound and
+foreign Channel projections in GraphQL and mounted HTTP. Re-admitting
+French restored the same read; exact projection rows, owner source count,
+completion count and persistent offset remained unchanged. Existing
+outage, recovery, withdrawal, source retention and duplicate redelivery
+controls passed. Locally the exact service-free `--compile-only` profile
+exited 0 on the identical source snapshot, with no live runtime claim.
+Three targeted xtask tests, both CLI previews, scaffold architecture,
+publish metadata and dependency/feature graph checks passed. Latest main
+remained `24192ab8`. No general tests, production host middleware or broker
+TLS deployment were run. This evidence record is documentation only.
+
 ### Independent remote release artifact acceptance
 
 Use `--generated-remote-release-api-tests-only --postgres` with a generated
