@@ -15,7 +15,7 @@
     "typecheck": "npm run typegen:i18n && next typegen && tsc --noEmit",
     "test:grid": "TSX_TSCONFIG_PATH=tests/grid/tsconfig.json tsx --test tests/grid/*.test.tsx",
     "test:i18n": "tsx --test src/i18n/accept-language.test.mjs",
-    "test:blog": "node --experimental-strip-types --test packages/blog/src/model/editor.test.mjs packages/blog/src/model/presentation.test.mjs packages/blog/src/model/preview-link.test.mjs",
+    "test:blog": "node --import tsx --test packages/blog/src/model/editor.test.mjs packages/blog/src/model/presentation.test.mjs packages/blog/src/model/preview-link.test.mjs",
     "test:cache": "node --experimental-strip-types --test packages/cache/src/cache-admin.test.mjs",
     "test:commerce": "node --experimental-strip-types --test packages/commerce/src/commerce-admin.test.mjs",
     "test:digital-key": "node --experimental-strip-types --test src/app/api/rustok/digital-keys/route.test.mjs",

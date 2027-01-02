@@ -7,6 +7,14 @@ on:
       - 'apps/next-admin/src/app/layout.tsx'
       - 'apps/next-admin/src/proxy.ts'
       - 'apps/next-admin/src/shared/security/**'
+      - 'apps/next-admin/src/shared/lib/zod*'
+      - 'apps/next-admin/src/shared/lib/parsers.ts'
+      - 'apps/next-admin/packages/auth/src/profile/utils/form-schema.ts'
+      - 'apps/next-admin/packages/automation/src/pages/workflow-form-page.tsx'
+      - 'apps/next-admin/packages/blog/src/model/**'
+      - 'apps/next-admin/packages/blog/src/components/category-modal.tsx'
+      - 'apps/next-admin/packages/forum/src/components/forum-topic-editor.tsx'
+      - 'scripts/verify/verify-csp-next-style-boundary.mjs'
       - 'packages/rustok-next-security/**'
       - 'apps/next-admin/src/app/loading.tsx'
       - 'apps/next-admin/src/shared/lib/themes/**'
@@ -66,10 +74,12 @@ jobs:
         run: node --experimental-strip-types --test src/shared/ui/toast/store.test.mjs
       - name: Verify document CSP mode, nonce and boundaries
         run: node --experimental-strip-types --test src/shared/security/admin-csp.test.mjs
+      - name: Verify CSP-safe schema validation and blog validation callers
+        run: node --import tsx --test src/shared/lib/zod.test.mjs packages/blog/src/model/editor.test.mjs
       - name: Typecheck Next Admin
         run: npm run typecheck
       - name: Lint affected shell
-        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts src/shared/ui/toast/store.ts src/shared/ui/toast/toaster.tsx src/shared/security/admin-csp.ts src/proxy.ts src/widgets/app-shell/language-select.tsx src/shared/ui/shadcn/collapsible.tsx src/shared/ui/shadcn/scroll-area.tsx src/widgets/app-shell/page-container.tsx src/shared/ui/file-uploader.tsx
+        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts src/shared/ui/toast/store.ts src/shared/ui/toast/toaster.tsx src/shared/security/admin-csp.ts src/proxy.ts src/widgets/app-shell/language-select.tsx src/shared/ui/shadcn/collapsible.tsx src/shared/ui/shadcn/scroll-area.tsx src/widgets/app-shell/page-container.tsx src/shared/ui/file-uploader.tsx src/shared/lib/zod.ts src/shared/lib/parsers.ts
       - name: Install Chromium
         run: npx --no-install playwright install --with-deps chromium
       - name: Build production host and verify focused browser shell cases

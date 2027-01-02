@@ -369,6 +369,10 @@ forbidMarkers("apps/next-admin/package-lock.json", ['"node_modules/@radix-ui/rea
 for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/"))) {
   forbidMarkers(file, ["from '@radix-ui/react-scroll-area'", 'from "@radix-ui/react-scroll-area"', "from '@radix-ui/react-collapsible'", 'from "@radix-ui/react-collapsible"']);
 }
+requireMarkers("apps/next-admin/src/shared/lib/zod.ts", ["z.config({ jitless: true })"]);
+for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/") && file !== "apps/next-admin/src/shared/lib/zod.ts")) {
+  forbidMarkers(file, ["from 'zod'", 'from "zod"', "from 'zod/v4", 'from "zod/v4']);
+}
 requireMarkers("apps/next-admin/src/shared/ui/shadcn/progress.tsx", [
   "const progressValue = Math.min(100, Math.max(0, numericValue))",
   "viewBox='0 0 100 2'",

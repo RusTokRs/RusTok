@@ -54,7 +54,10 @@ Local documentation for `apps/next-admin`.
   same enforced target; shell disclosures use native button/hidden semantics
   with stable ARIA associations rather than runtime-measured styles. The
   shared page and upload scroll container uses native overflow/scrollbars
-  and keyboard scrolling instead of Radix viewport-injected styles.
+  and keyboard scrolling instead of Radix viewport-injected styles. Admin
+  schema consumers use the host Zod facade with jitless validation configured
+  before construction, preventing dynamic JavaScript compilation without
+  relaxing validation.
   Default enforcement, remaining overlay interactions and deployed evidence
   remain open;
 

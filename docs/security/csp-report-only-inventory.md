@@ -161,8 +161,12 @@ dimensions or writes style attributes through Radix Collapsible. The first authe
 found blocked script and style-element dependencies, while all 19 public
 and policy cases passed. Radix ScrollArea injects an unnonced scrollbar
 stylesheet on page mount; the shared viewport now uses native overflow,
-with a keyboard-scroll regression. The remaining script dependency and
-scoped rerun are pending. Other
+with a keyboard-scroll regression. The production client bundle contains Zod’s default Function() capability
+probe on construction of object schemas (including shared table parsers).
+The host facade configures jitless mode before schema construction; all
+admin-owned schema imports are migrated, preserving validation rules. A
+unit regression rejects even attempted dynamic JavaScript compilation.
+The scoped browser rerun is pending. Other
 authenticated overlays, default enforcement and real-service/deployed
 acceptance remain open; the fixture is not deployed evidence.
 
