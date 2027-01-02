@@ -186,6 +186,30 @@ struct Record {
     available_locales: Vec<String>,
 }
 
+// Only fixed labels and counts/boolean comparisons leave the fixture. Never
+// emit raw response fields, identities, tokens or database URLs.
+fn projection_evidence(direction: &str, phase: &str, matches: bool) {
+    println!("rustok-api-evidence {direction} {phase} projection-match 1 {}", u8::from(matches));
+}
+
+async fn draft_effects(db: &DatabaseConnection, expected: i64, evidence: Option<(&str, &str)>) {
+    for (table, measure) in [("__TABLE__", "rows"), ("__TRANSLATIONS__", "translations")] {
+        let row = db.query_one_raw(sea_orm::Statement::from_string(
+            db.get_database_backend(), format!("SELECT count(*) AS n FROM {table}"),
+        )).await.unwrap().unwrap();
+        let actual = row.try_get::<i64>("", "n").unwrap();
+        if let Some((direction, phase)) = evidence {
+            println!("rustok-api-evidence {direction} {phase} {measure} {expected} {actual}");
+        }
+        assert_eq!(actual, expected, "rustok-api:row-count");
+    }
+    let events = SysEvents::find().count(db).await.unwrap();
+    if let Some((direction, phase)) = evidence {
+        println!("rustok-api-evidence {direction} {phase} events 0 {events}");
+    }
+    assert_eq!(events, 0, "rustok-api:event-count");
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Page {
@@ -284,6 +308,7 @@ pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid
     assert_eq!(initial.page, 1);
     assert_eq!(initial.total, 0);
     assert!(initial.items.is_empty());
+    draft_effects(&db, 0, Some(("graphql", "before-create"))).await;
 
     let created: Record = success(
         schema
@@ -296,12 +321,23 @@ pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid
     );
     let id = created.id;
     assert!(!id.is_nil());
+    let expected_create = Record {
+        id,
+        revision: "1".into(),
+        published: false,
+        title: "Sample".into(),
+        requested_locale: "en".into(),
+        effective_locale: "en".into(),
+        available_locales: vec!["en".into()],
+    };
+    projection_evidence("graphql", "after-create", created == expected_create);
     assert_eq!(created.title, "Sample", "generated create response title");
     assert_eq!(created.revision, "1");
     assert!(!created.published);
     assert_eq!(created.requested_locale, "en");
     assert_eq!(created.effective_locale, "en");
     assert_eq!(created.available_locales, ["en"]);
+    draft_effects(&db, 1, Some(("graphql", "after-create"))).await;
     enable_module(&db, foreign).await;
     let foreign_read = request(
         "__MODULE_STEM__AdminRecord",
@@ -338,7 +374,9 @@ pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid
         "NOT_FOUND",
     );
     let unchanged: Record = success(schema.execute(read("en")).await, READ_PATH);
+    projection_evidence("graphql", "read-back", unchanged == expected_create);
     assert_eq!(unchanged, created);
+    draft_effects(&db, 1, Some(("graphql", "read-back"))).await;
     assert_eq!(SysEvents::find().count(&db).await.unwrap(), events_before);
 
     let channel = Uuid::new_v4();

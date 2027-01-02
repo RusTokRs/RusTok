@@ -561,7 +561,7 @@ pub(crate) fn build_module_database_test_plan(
     case: &str,
 ) -> Result<ModuleTestPlanPreview> {
     anyhow::ensure!(
-        exact_test_identifier(case),
+        case.split("::").all(exact_test_identifier),
         "Database case must name one exact test"
     );
     let (package_path, package) = load_exact_profile_owner(manifest_path, slug, spec, workspace)?;
@@ -583,10 +583,25 @@ pub(crate) fn build_module_database_test_plan(
         .parent()
         .context("Database owner has no package directory")?
         .join("tests")
-        .join(format!("{}.rs", fixture.test_target));
+        .join(&fixture.test_target);
     anyhow::ensure!(
-        test_path.is_file(),
-        "Reviewed database test target is unavailable"
+        test_path.with_extension("rs").is_file() ^ test_path.join("main.rs").is_file(),
+        "Reviewed database test target is unavailable or ambiguous"
+    );
+    let mut unique_features = BTreeSet::new();
+    anyhow::ensure!(
+        fixture.features.iter().all(|feature| {
+            !feature.is_empty()
+                && !feature.starts_with('-')
+                && feature
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                && unique_features.insert(feature)
+                && cargo
+                    .get("features")
+                    .is_some_and(|table| table.get(feature).is_some())
+        }),
+        "Database fixture selects duplicate or undeclared Cargo features"
     );
 
     let scope = exact_fixture_scope(
@@ -597,21 +612,31 @@ pub(crate) fn build_module_database_test_plan(
         &cargo_path,
         fixture.migration_selections.keys(),
     )?;
+    let mut argv = vec![
+        "cargo".into(),
+        "test".into(),
+        "--locked".into(),
+        "-p".into(),
+        package.name,
+    ];
+    if !fixture.features.is_empty() {
+        argv.extend([
+            "--no-default-features".into(),
+            "--features".into(),
+            fixture.features.join(","),
+        ]);
+    }
+    argv.extend([
+        "--test".into(),
+        fixture.test_target.clone(),
+        case.to_owned(),
+        "--".into(),
+        "--ignored".into(),
+        "--exact".into(),
+    ]);
     let commands = vec![ModuleCommandPreview {
         label: "reviewed exact disposable PostgreSQL case".to_owned(),
-        argv: vec![
-            "cargo".into(),
-            "test".into(),
-            "--locked".into(),
-            "-p".into(),
-            package.name,
-            "--test".into(),
-            fixture.test_target.clone(),
-            case.to_owned(),
-            "--".into(),
-            "--ignored".into(),
-            "--exact".into(),
-        ],
+        argv,
     }];
     Ok(ModuleTestPlanPreview {
         slug: slug.to_owned(),

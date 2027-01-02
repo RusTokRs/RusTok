@@ -28,7 +28,7 @@ mod selected_next_storefront_api;
 mod selected_public_projection_api;
 mod selected_standalone_form_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-remote-tls-api-tests-only | --generated-remote-release-api-tests-only | --generated-remote-package-api-tests-only | --generated-native-control-plane-api-tests-only | --generated-native-server-publication-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-public-tls-projection-api-tests-only | --generated-selected-fba-broker-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-fba-tls-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)] [--compile-only (selected FBA broker profile only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-api-postgres-parity-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-remote-tls-api-tests-only | --generated-remote-release-api-tests-only | --generated-remote-package-api-tests-only | --generated-native-control-plane-api-tests-only | --generated-native-server-publication-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-public-tls-projection-api-tests-only | --generated-selected-fba-broker-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-fba-tls-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)] [--compile-only (selected FBA broker profile only)]";
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
@@ -56,6 +56,8 @@ const DRAFT_CHECK: &[&str] = &[
     "draft",
     "--json",
 ];
+const GENERATED_POSTGRES_PARITY_TEST: &str = "graphql::rest::postgres_draft_parity";
+const POSTGRES_PARITY_FLAGS: &[&str] = &["--profile", "database", "--parity"];
 const GRAPHQL_ONLY_FIXTURE: &[&str] = &[
     "scaffold_matrix_graphql_only",
     "--with-db",
@@ -265,6 +267,14 @@ fn verify_draft_report(
         .context("Missing operation results")?;
     ensure!(
         preview["plan"] == run["plan"]
+            && preview["fixture"] == run["fixture"]
+            && preview["selection_sha256"] == run["selection_sha256"]
+            && run["selection_sha256"]
+                .as_str()
+                .is_some_and(|value| value.len() == 64)
+            && run["plan"]["cargo_graphs"]
+                .as_array()
+                .is_some_and(|graphs| graphs.len() == expected.len())
             && preview["selected"] == expected_selection
             && run["selected"] == expected_selection
             && preview["owner_revision_sha256"] == run["owner_revision_sha256"]
@@ -282,10 +292,30 @@ fn verify_draft_report(
                 .zip(expected)
                 .all(|(result, (kind, case))| result["check"] == *kind
                     && result["case"] == *case
-                    && result["status"] == "passed"),
+                    && result["status"] == "passed"
+                    && (preview["directional_expectations"][*case].is_null()
+                        || result["directional_status"] == "complete")),
         "Generated draft selection drift: {run}"
     );
     Ok(())
+}
+
+fn generated_postgres_parity_preview(offline: bool) -> serde_json::Value {
+    let command = [DRAFT_CHECK, POSTGRES_PARITY_FLAGS].concat();
+    serde_json::json!({
+        "profile": "generated-api-postgres-parity-only",
+        "operation": "draft",
+        "reviewed_selection": "resolved graph and fixture digest pinned via --expect-selection; stale selection refused",
+        "case": GENERATED_POSTGRES_PARITY_TEST,
+        "fixture": GENERATED_API_FIXTURE,
+        "dependency_graph": preview_cargo(offline, "tree", GENERATED_API_TREE_ARGS),
+        "positive": command,
+        "negative": { "command": command, "expected_failure": "response field mismatch" },
+        "restored": command,
+        "external_services": [crate::validation_runner::DISPOSABLE_POSTGRES_URL_ENV],
+        "database": "four exclusively created PostgreSQL databases",
+        "omissions": ["SQLite suite", "UI hosts", "other PostgreSQL operations"]
+    })
 }
 
 fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
@@ -302,6 +332,7 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         Vec::new()
     };
     let parity_command = [DRAFT_CHECK, &["--parity"]].concat();
+    let direction_command = [DRAFT_CHECK, &["--cross-transport", "rest-to-graphql"]].concat();
     let refused = [
         &["--contract", "rest", "--dry-run"][..],
         &["--parity", "--dry-run"],
@@ -317,9 +348,15 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         "fixture": GENERATED_API_FIXTURE,
         "operation": DRAFT_CHECK,
         "operation_cases": GENERATED_DRAFT_CASES,
+        "reviewed_selection": "resolved graph and fixture digest pinned via --expect-selection; stale selection refused",
         "comparison_negative": { "command": parity_command,
             "expected_failure": "response field mismatch" },
         "comparison_restored": parity_command,
+        "directional_report_controls": {
+            "comparison_only_mismatch": {"command": parity_command, "wire_contracts": "passed", "comparison": "failed"},
+            "missing_or_duplicate": {"command": direction_command, "result": "unverified"},
+            "restored_direction": direction_command
+        },
         "owner_edit_controls": {
             "fixture": GENERATED_API_FIXTURE,
             "reruns_refused": owner_rerun_commands(),
@@ -382,6 +419,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--postgres" if !generated_postgres => generated_postgres = true,
             "--compile-only" if !compile_only => compile_only = true,
             "--generated-api-tests-only"
+            | "--generated-api-postgres-parity-only"
             | "--generated-fba-api-tests-only"
             | "--generated-mounted-api-tests-only"
             | "--generated-public-mounted-api-tests-only"
@@ -424,6 +462,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let generated_api = matches!(
         profile,
         Some("--generated-api-tests-only" | "--generated-fba-api-tests-only")
+    );
+    let postgres_parity = profile == Some("--generated-api-postgres-parity-only");
+    ensure!(
+        !postgres_parity || generated_postgres || dry_run,
+        "Generated PostgreSQL parity requires explicit --postgres"
     );
     let mounted_api = profile == Some("--generated-mounted-api-tests-only");
     let port_api = profile == Some("--generated-port-api-tests-only");
@@ -471,6 +514,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let selected_next_storefront_api =
         profile == Some("--generated-selected-next-storefront-api-tests-only");
     let explicit_api = generated_api
+        || postgres_parity
         || mounted_api
         || public_mounted_api
         || port_api
@@ -510,7 +554,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         "Usage: {USAGE}"
     );
     let preview = || {
-        if mounted_api {
+        if postgres_parity {
+            generated_postgres_parity_preview(offline)
+        } else if mounted_api {
             mounted_api::preview(offline, generated_postgres)
         } else if selected_next_storefront_api {
             selected_next_storefront_api::preview(offline, generated_postgres)
@@ -560,7 +606,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&preview())?);
         return Ok(());
     }
-    if generated_postgres {
+    if postgres_parity {
+        crate::validation_runner::disposable_postgres_url()?;
+    } else if generated_postgres {
         ensure!(
             std::env::var(GENERATED_POSTGRES_URL).is_ok_and(|url| {
                 url.starts_with("postgres://") || url.starts_with("postgresql://")
@@ -653,7 +701,12 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         cli.success(),
         "Disposable scaffold CLI build exited with {cli}"
     );
-    if profile == Some("--generated-api-tests-only") {
+    if postgres_parity {
+        matrix.generated_postgres_parity()?;
+        println!(
+            "Generated draft PostgreSQL parity and both cross-transport directions passed; negative control rejected and restored."
+        );
+    } else if profile == Some("--generated-api-tests-only") {
         matrix.generated_api_tests(generated_postgres)?;
         if generated_postgres {
             println!(
@@ -1287,6 +1340,23 @@ impl Matrix {
             .output()?;
         let report: serde_json::Value = serde_json::from_slice(&output.stdout)
             .context("Expected an API report from the disposable owner")?;
+        if !options.contains(&"--dry-run") {
+            // JSON consumers get the unchanged selection on stderr before
+            // the child test starts, and the final report on stdout. A
+            // failed comparison may append a diagnostic after the JSON.
+            let initial = serde_json::Deserializer::from_slice(&output.stderr)
+                .into_iter::<serde_json::Value>()
+                .next()
+                .context("Missing pre-execution API selection")??;
+            let mut executed = report.clone();
+            let object = executed.as_object_mut().context("Malformed API report")?;
+            object.remove("results");
+            object.remove("totals");
+            ensure!(
+                initial == executed,
+                "Pre-execution API selection differs from final report"
+            );
+        }
         ensure!(
             output.status.success() == success,
             "Unexpected draft result: {report}"
@@ -1294,9 +1364,26 @@ impl Matrix {
         Ok(report)
     }
 
+    fn execute_reviewed_draft(
+        &self,
+        command: &[&str],
+        flags: &[&str],
+        preview: &serde_json::Value,
+        success: bool,
+    ) -> Result<serde_json::Value> {
+        let selection = preview["selection_sha256"]
+            .as_str()
+            .context("Missing reviewed selection SHA-256")?;
+        self.draft_report(
+            command,
+            &[flags, &["--expect-selection", selection]].concat(),
+            success,
+        )
+    }
+
     fn verify_draft_operation(&self) -> Result<()> {
         let preview = self.draft_report(DRAFT_CHECK, &["--dry-run"], true)?;
-        let run = self.draft_report(DRAFT_CHECK, &[], true)?;
+        let run = self.execute_reviewed_draft(DRAFT_CHECK, &[], &preview, true)?;
         verify_draft_report(&preview, &run, &GENERATED_DRAFT_CASES)?;
         println!("{run}");
         let path = self
@@ -1317,7 +1404,25 @@ impl Matrix {
                 "title: String::from(\"wrong scaffold response title\"),",
             ),
         )?;
-        let negative = self.draft_report(DRAFT_CHECK, &["--parity"], false);
+        let negative = (|| -> Result<serde_json::Value> {
+            self.unchanged(
+                &[
+                    DRAFT_CHECK,
+                    &[
+                        "--expect-selection",
+                        preview["selection_sha256"]
+                            .as_str()
+                            .context("Missing reviewed digest")?,
+                    ],
+                ]
+                .concat(),
+                "Reviewed API selection changed",
+                false,
+            )?;
+            let negative_preview =
+                self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
+            self.execute_reviewed_draft(DRAFT_CHECK, &["--parity"], &negative_preview, false)
+        })();
         fs::write(path, original)?;
         let negative = negative?;
         ensure!(
@@ -1334,12 +1439,177 @@ impl Matrix {
         );
         println!("{negative}");
         let restored_preview = self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
-        let restored = self.draft_report(DRAFT_CHECK, &["--parity"], true)?;
+        let restored =
+            self.execute_reviewed_draft(DRAFT_CHECK, &["--parity"], &restored_preview, true)?;
         verify_draft_report(&restored_preview, &restored, &[GENERATED_DRAFT_CASES[2]])?;
         ensure!(
             restored["owner_revision_sha256"] == run["owner_revision_sha256"],
             "Disposable mutation did not restore owner source revision"
         );
+        println!("{restored}");
+        self.verify_directional_report_controls()?;
+        Ok(())
+    }
+
+    fn verify_directional_report_controls(&self) -> Result<()> {
+        let path = self
+            .source
+            .join("crates/modules")
+            .join(GENERATED_API_OWNER)
+            .join("tests/record/graphql/rest.rs");
+        let original = fs::read_to_string(&path)?;
+        let wire_marker = "let expected = Record { id: rest.id, ..graphql };";
+        ensure!(
+            original.matches(wire_marker).count() == 2,
+            "Expected one SQLite and one PostgreSQL wire comparison"
+        );
+        // Keep both wire scenarios intact, mutate only the independently
+        // compared expected projection. Two passing wires cannot hide failure.
+        fs::write(&path, original.replacen(wire_marker, "let expected = Record { id: rest.id, title: String::from(\"wrong comparison only\"), ..graphql };", 1))?;
+        let bad = (|| -> Result<serde_json::Value> {
+            let preview = self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
+            self.execute_reviewed_draft(DRAFT_CHECK, &["--parity"], &preview, false)
+        })();
+        fs::write(&path, &original)?;
+        let bad = bad?;
+        let directions = bad["results"][0]["directional_evidence"]
+            .as_array()
+            .context("Missing directional report")?;
+        ensure!(
+            bad["totals"]["failed"] == 1
+                && bad["results"][0]["directional_status"] == "mismatch"
+                && ["rest", "graphql"].into_iter().all(|wire| directions
+                    .iter()
+                    .any(|d| d["direction"] == wire && d["status"] == "passed"))
+                && directions
+                    .iter()
+                    .any(|d| d["direction"] == "wire-comparison" && d["status"] == "failed"),
+            "Two passing wire checks must not satisfy a failed comparison"
+        );
+        println!("{bad}");
+
+        // Removing or duplicating only an evidence marker must fail the
+        // parent selection even if the owner assertions and libtest pass.
+        let marker = "projection_evidence(direction, \"read-back\", read == expected_read);";
+        ensure!(
+            original.matches(marker).count() == 1,
+            "Expected exactly one read-back marker"
+        );
+        for mutation in [String::new(), format!("{marker}\n    {marker}")] {
+            fs::write(&path, original.replace(marker, &mutation))?;
+            let flags = ["--cross-transport", "rest-to-graphql"];
+            let incomplete = (|| -> Result<serde_json::Value> {
+                let preview =
+                    self.draft_report(DRAFT_CHECK, &[&flags[..], &["--dry-run"]].concat(), true)?;
+                self.execute_reviewed_draft(DRAFT_CHECK, &flags, &preview, false)
+            })();
+            fs::write(&path, &original)?;
+            let incomplete = incomplete?;
+            ensure!(
+                incomplete["totals"]["unverified"] == 1
+                    && incomplete["results"][0]["case"] == "graphql::rest::rest_to_graphql"
+                    && incomplete["results"][0]["directional_status"] == "incomplete",
+                "Missing or duplicate evidence cannot satisfy selected parity direction"
+            );
+            println!("{incomplete}");
+        }
+        let flags = ["--cross-transport", "rest-to-graphql"];
+        let preview =
+            self.draft_report(DRAFT_CHECK, &[&flags[..], &["--dry-run"]].concat(), true)?;
+        let restored = self.execute_reviewed_draft(DRAFT_CHECK, &flags, &preview, true)?;
+        verify_draft_report(&preview, &restored, &[GENERATED_DRAFT_CASES[4]])?;
+        println!("{restored}");
+        println!(
+            "Directional reports rejected comparison-only mismatch, missing and duplicate evidence; restored exact direction passed."
+        );
+        Ok(())
+    }
+
+    fn generated_postgres_parity(&self) -> Result<()> {
+        self.generate_with_matching_previews(GENERATED_API_FIXTURE)?;
+        self.generated_api_graph(
+            GENERATED_API_TREE_ARGS,
+            &[
+                "rustok-scaffold-matrix-localized-admin",
+                "rustok-scaffold-matrix-localized-storefront",
+            ],
+        )?;
+        let flags = POSTGRES_PARITY_FLAGS;
+        let preview = self.draft_report(DRAFT_CHECK, &[flags, &["--dry-run"]].concat(), true)?;
+        let expected = [("parity", GENERATED_POSTGRES_PARITY_TEST)];
+        let run = self.execute_reviewed_draft(DRAFT_CHECK, flags, &preview, true)?;
+        verify_draft_report(&preview, &run, &expected)?;
+        ensure!(
+            run["profile"] == "database"
+                && run["database"] == "disposable-postgres"
+                && run["plan"]["database_case"]["fixture"]["features"]
+                    == serde_json::json!(["graphql", "rest"]),
+            "PostgreSQL parity did not use the reviewed database profile"
+        );
+        println!("{run}");
+        for selection in [
+            &["--contract", "rest", "--dry-run"][..],
+            &["--contract", "graphql", "--dry-run"],
+            &["--cross-transport", "rest-to-graphql", "--dry-run"],
+            &["--case", "graphql::rest::draft_parity", "--dry-run"],
+        ] {
+            self.unchanged(
+                &[DRAFT_CHECK, &["--profile", "database"], selection].concat(),
+                "Unsupported database selection",
+                false,
+            )?;
+        }
+        let source = self
+            .source
+            .join("crates/modules")
+            .join(GENERATED_API_OWNER)
+            .join("src/graphql/types.rs");
+        let original = fs::read_to_string(&source)?;
+        let marker = "title: view.title,";
+        ensure!(
+            original.matches(marker).count() == 1,
+            "Expected one title mapping"
+        );
+        fs::write(
+            &source,
+            original.replace(
+                marker,
+                "title: String::from(\"wrong scaffold response title\"),",
+            ),
+        )?;
+        let negative = (|| -> Result<serde_json::Value> {
+            self.unchanged(
+                &[
+                    DRAFT_CHECK,
+                    flags,
+                    &[
+                        "--expect-selection",
+                        preview["selection_sha256"]
+                            .as_str()
+                            .context("Missing reviewed digest")?,
+                    ],
+                ]
+                .concat(),
+                "Reviewed API selection changed",
+                false,
+            )?;
+            let negative_preview =
+                self.draft_report(DRAFT_CHECK, &[flags, &["--dry-run"]].concat(), true)?;
+            self.execute_reviewed_draft(DRAFT_CHECK, flags, &negative_preview, false)
+        })();
+        fs::write(source, original)?;
+        let negative = negative?;
+        ensure!(
+            negative["selected"] == serde_json::to_value(expected)?
+                && negative["totals"]
+                    == serde_json::json!({"selected":1,"passed":0,"failed":1,"missing":0,"unverified":0})
+                && negative["results"][0]["case"] == GENERATED_POSTGRES_PARITY_TEST
+                && negative["results"][0]["observed"] == "response field mismatch",
+            "Expected exact PostgreSQL comparison disagreement, not fixture failure: {negative}"
+        );
+        println!("{negative}");
+        let restored = self.execute_reviewed_draft(DRAFT_CHECK, flags, &preview, true)?;
+        verify_draft_report(&preview, &restored, &expected)?;
         println!("{restored}");
         Ok(())
     }
@@ -1375,7 +1645,8 @@ impl Matrix {
             for command in owner_unreviewed_commands() {
                 self.unchanged(&command, "Unsupported API selection", false)?;
             }
-            let selected = self.draft_report(DRAFT_CHECK, &["--parity"], true)?;
+            let selected =
+                self.execute_reviewed_draft(DRAFT_CHECK, &["--parity"], &edited, true)?;
             verify_draft_report(&edited, &selected, &[GENERATED_DRAFT_CASES[2]])?;
             println!("{selected}");
             Ok(())
@@ -1436,7 +1707,7 @@ impl Matrix {
             ],
         )?;
         let preview = self.draft_report(GRAPHQL_ONLY_CHECK, &["--dry-run"], true)?;
-        let run = self.draft_report(GRAPHQL_ONLY_CHECK, &[], true)?;
+        let run = self.execute_reviewed_draft(GRAPHQL_ONLY_CHECK, &[], &preview, true)?;
         verify_draft_report(&preview, &run, &[GENERATED_DRAFT_CASES[0]])?;
         println!("{run}");
         for flags in [
@@ -2140,11 +2411,26 @@ mod generated_api_tests {
     use super::*;
 
     #[test]
+    fn generated_postgres_parity_preview_is_one_reviewed_operation() {
+        let plan = generated_postgres_parity_preview(false);
+        assert_eq!(plan["case"], GENERATED_POSTGRES_PARITY_TEST);
+        assert_eq!(plan["positive"], plan["negative"]["command"]);
+        assert_eq!(plan["positive"], plan["restored"]);
+        assert_eq!(
+            plan["positive"],
+            serde_json::to_value([DRAFT_CHECK, POSTGRES_PARITY_FLAGS].concat()).unwrap()
+        );
+        assert!(command(&["--generated-api-postgres-parity-only".into()]).is_err());
+    }
+
+    #[test]
     fn generated_draft_report_requires_every_reviewed_case_once() {
         let selected = serde_json::to_value(GENERATED_DRAFT_CASES).unwrap();
         let preview = serde_json::json!({
-            "plan": {"commands": ["exact"]},
+            "plan": {"commands": ["exact"], "cargo_graphs": [1,2,3,4,5]},
             "selected": selected,
+            "fixture": {"features":["graphql","rest"]},
+            "selection_sha256": "b".repeat(64),
             "owner_revision_sha256": "a".repeat(64)
         });
         let mut run = preview.clone();

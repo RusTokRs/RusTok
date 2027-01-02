@@ -652,6 +652,171 @@ identity and GraphQL-only omissions and preservation of owner edits.
 Retain only the redacted reports. The policy does not authorize a workflow
 change, a platform build or automatic fallback to a broader suite.
 
+**Executed exact generated PostgreSQL draft parity, 2027-01-02.**
+PR [#4984](https://github.com/RusTokRs/RusTok/pull/4984) tested code head
+`751fbbf91e66195a1ebe72425ad25bdecf7afbab` (tree
+`8c59e2cd0e9c0f8bd8cf1819d5dc97ae466c167b`), Rust 1.100.1.
+Six exact xtask unit cases passed: PostgreSQL preview, emitted API profile
+metadata, existing Blog database fixture selection, invalid option refusal,
+loopback disposable URL restriction and the golden preview/application
+contract. The generated comparable draft recipe binds database execution
+to the independent comparison kind `parity`, with qualified case
+`graphql::rest::postgres_draft_parity` in directory integration target
+`record`, explicit features `graphql,rest`, owner-specific fixture URL,
+canonical supervisor and migration selections. The prior Blog aggregate
+database selection remains available; no new independent PostgreSQL Blog
+operation coverage is claimed.
+
+`cargo xtask module verify-scaffold --generated-api-postgres-parity-only`
+with `--dry-run` succeeded without a fixture after the server stopped;
+execution without the dedicated URL was refused before generation. Actual execution with
+`--postgres` selected only that one reviewed operation through
+`module test scaffold_matrix_localized --operation draft --profile database --parity --json`.
+The equivalent exact command on the disposable owner is
+`cargo test --locked -p rustok-scaffold-matrix-localized --no-default-features --features graphql,rest --test record graphql::rest::postgres_draft_parity -- --ignored --exact --show-output`.
+Source snapshot SHA-256
+`c1d142d84aaa8f417fb5c89dc96d7422067f101f826b11a9f0abcda579b9aaf2`;
+owner revision
+`88b5189a64cbfa32bf7161fb04061907c56a9c74a5b3e3805f77ffdfb5da67a5`.
+Private PostgreSQL 17.12 used four independent, exclusively created
+databases with identity, Outbox, generated owner and the three reviewed
+Modules migrations. Both wire contracts and both cross-transport read-back
+directions run inside the one named parity case, with exact projection,
+denials, tenant isolation and row/translation/event counts checked by the
+owner. The report selected parity 1/1, with equal preview and execution
+plan/revision. Unsupported separate REST, GraphQL, REST-to-GraphQL and
+SQLite case selections refused without source mutation (4/4). They are
+not separate reviewed PostgreSQL cases. The disposable GraphQL title
+regression returned one failed comparison of category
+`response field mismatch`, not an unavailable fixture or empty match;
+the restored identical case passed 1/1 at the original revision. The
+canonical supervisor cleaned all test databases; final catalog contained
+only postgres, template0 and template1, then the private server stopped.
+
+The shared fixture change was also exercised by the selected
+`--generated-api-tests-only` SQLite regression: five draft cases 5/5,
+negative/restored parity, edited-owner controls, identity/GraphQL-only
+omissions, GraphQL-only 1/1, public GraphQL 1/1, and independent title
+negative passed. Both selected graphs omitted default server, Distribution,
+UI hosts and unrelated owners. Step 4 is closed; remaining preview/report
+requirements and separately authorized affected-case CI (steps 5–7)
+remain open. No overall scaffold matrix, full workspace tests, or CI
+workflow edits were performed.
+
+**Executed resolved operation preview and execution, 2027-01-02.**
+PR [#4986](https://github.com/RusTokRs/RusTok/pull/4986) tested code head
+`fb6758145ba12f95d4fc5579fb23fa6af0b676ef` (tree
+`fb271a22be71d2284208f787ae6d961bf53ce4b0`), Rust 1.100.1. Six exact
+xtask tests passed, covering selection digest and invalid choices,
+reviewed case/result drift, preview commands, emitted profiles and the
+Cargo graph command feature boundary.
+
+Operation preview and execution now both resolve the locked narrow
+Cargo graph only after validating the reviewed operation/target/filter.
+The stable `selection_sha256` binds exact cases and commands, selected
+migration owners/foundations, fixture/providers, features, external
+services, host/client requirements, omitted checks and reasons, owner
+revision, project manifest and lock SHA-256, and observed package/feature
+graph (excluding transient resolution timing). The graph is an observation,
+not a claim of linked package units. Use
+`module test <slug> --operation <name> --parity --dry-run --json` to review
+a comparison and the same selection without `--dry-run`, with
+`--expect-selection <selection_sha256>`, to reject stale selection before
+the test child is launched. With `--json` the initial selection is emitted
+on stderr before execution; stdout retains the final result JSON. The
+matrix verifies that the initial selection is identical to the final
+report without result/totals fields.
+
+Both `--generated-api-tests-only` and the isolated
+`--generated-api-postgres-parity-only --postgres` executed successfully
+from disposable source snapshot SHA-256
+`2d0fb9404a233117da551887c98574cb82c56ad6688cf2ab541642b2c6ab88db`.
+The generated draft owner revision was
+`1b5357c21553ad631616708d65306c48b4441b38085b9f2ab0eb9b2a7536afd0`.
+The SQLite all-five comparison preview and final execution shared selection
+`d1fbefe3966a84c2df353582d7d7bbf1eb6f706f758b4ff5ccd2c9ddc80f5fb9`
+and 479 unique package instances per exact command: 5 selected, 5 passed,
+zero failed/missing/unverified. The source mutation refused the old
+selection without changing the workspace; a fresh preview selected the
+negative case and reported the intended response-field mismatch, and
+restored parity passed 1/1. The edited-owner and GraphQL-only cases also
+passed 1/1 with pinned selections; the latter observed 478 package
+instances and the four unselected choices were refused. Identity omission,
+public GraphQL and independent title assertion controls remained green.
+
+On private PostgreSQL 17.12, the database/parity profile had an identical
+preview and execution selection
+`a27add23c1d230448e3694033b0ca5c102a279ee969a9efd38439dd5cb56d4e0`
+and 479 package instances. All four fixture databases and the two
+cross-transport directions ran inside the exact selected case, 1/1.
+Four incompatible selections refused. The same selection digest was
+rejected on edited owner source; fresh negative selection
+`1f619fa236aae9ab77a71d85c6497cce93220aab8f17bd2d076c65afe7c5a336`
+reported exactly one response-field mismatch. Restoration passed and
+recovered the original selection digest; final catalog contained only
+postgres, template0 and template1 and the server stopped. Both graphs
+omitted the default server, Distribution, UI hosts and unrelated owners;
+fixture report distinguished SQLite with no external service from the
+disposable loopback PostgreSQL dependency. Step 5 is closed. Step 6
+(report completeness and per-direction evidence) and separately authorized
+affected-case CI (step 7) remain open. No general workspace/matrix or new
+CI workflow was run.
+
+**Executed per-direction API evidence and incomplete-report controls,
+2027-01-02.** PR [#4988](https://github.com/RusTokRs/RusTok/pull/4988)
+tested code head `2de7722fa22f4729c549f5f8c96135b3971cbeec` (tree
+`962657d701ececea6791f97e5996491ed6d437f8`) with Rust 1.100.1.
+Seven exact xtask unit cases passed, covering directional result validation,
+zero/duplicate exact case results, existing Blog recipe validation,
+reviewed case/report completeness, preview, emitted profiles and golden
+preview/application. The generated draft metadata declares each required
+direction, phase, safe measure and expected value per exact case. The
+owner assertions emit only fixed labels and integer counts or projection
+match (0/1), never response values, IDs or fixture URLs. The readable
+summary and JSON use the same direction/check results. Missing, duplicate,
+malformed and unreviewed directional observations cannot satisfy a nominal
+libtest pass; the required selection exits incomplete. Existing handwritten
+unscoped counts are identified as such, not claimed as directional results.
+
+Both selected profiles
+`cargo xtask module verify-scaffold --generated-api-tests-only` and
+`cargo xtask module verify-scaffold --generated-api-postgres-parity-only --postgres`
+passed from snapshot SHA-256
+`c1c126409521443b0e6c3453a4d08cf5ebc0f6e1dd2813a972c88ccd194052b0`,
+owner revision
+`d5403195d2a43fedd438eb3274b41ed6ffb4c4365f7de886da361f7ec6737e44`.
+SQLite selected five exact cases (5/5): standalone REST and GraphQL
+11 observations each; parity 23 (two 11-observation directions and a
+separate comparison); shared-state REST-to-GraphQL and GraphQL-to-REST
+11 each. All observations matched their reviewed expected values: initial
+rows/translations/events 0/0/0; after creation and read-back 1/1/0;
+creation/read-back projection match 1/1. Selection SHA-256
+`8e6290b64c3650c971a4f82954ed7164045d95410a2e3cf252bee9c3bdf9506a`.
+The independent response mutation reported GraphQL failed, REST passed and
+comparison unverified; restored parity passed. A second mutation changed
+only the comparison's expected normalized projection: both REST and
+GraphQL directions passed their 11 checks, while `wire-comparison` was
+failed with expected 1, observed 0 (selection
+`ffc49d3a8a56adfc3ce8d072ab24f470a7f8c5090f69d49a57275005242f7f49`).
+Removing or duplicating exactly one read-back observation left the
+selected REST-to-GraphQL owner test passing but the required result
+unverified, with zero passed and one unverified; restoring the observation
+yielded 1/1 and all 11 checks. Stale digest, owner edit/refusal,
+identity/GraphQL-only and public contract controls remained green.
+
+Private PostgreSQL 17.12 parity passed 1/1 with 46 reviewed observations:
+four separate 11-observation directions and distinct wire and cross
+comparisons. All six direction/comparison results passed, selection
+`565a43a666cb9383610821f9780a96d24da244457080a0ecc72111e96e19424d`.
+The disposable title mutation reported the observed directional mismatch
+and did not mark unexecuted directions as passing; the restored exact
+case returned 1/1 and all 46 observations at the original selection.
+All four test databases were removed (catalog postgres/template0/template1)
+and the private server stopped. No general workspace, platform matrix
+or new CI workflow was run. Step 6 is closed for the generated operation
+contract; step 7's affected-case CI selection and any separately
+authorized workflow wiring remain.
+
 #### Existing generated API evidence
 
 

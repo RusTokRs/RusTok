@@ -65,8 +65,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn new() -> Self {
-        let db = rustok_test_utils::db::setup_test_db().await;
+    async fn new(db: DatabaseConnection) -> Self {
         let (tenant, foreign) = seed(&db).await;
         let schema = setup(&db, tenant).await;
         let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
@@ -162,26 +161,6 @@ impl Fixture {
         success(self.schema.execute(query).await, path)
     }
 
-    async fn effects(&self, expected: i64) {
-        for (table, measure) in [("__TABLE__", "rows"), ("__TRANSLATIONS__", "translations")] {
-            let row = self
-                .db
-                .query_one_raw(sea_orm::Statement::from_string(
-                    self.db.get_database_backend(),
-                    format!("SELECT count(*) AS n FROM {table}"),
-                ))
-                .await
-                .unwrap()
-                .unwrap();
-            let actual = row.try_get::<i64>("", "n").unwrap();
-            println!("rustok-api-count {measure} {expected} {actual}");
-            assert_eq!(actual, expected, "rustok-api:row-count");
-        }
-        let events = SysEvents::find().count(&self.db).await.unwrap();
-        println!("rustok-api-count events 0 {events}");
-        assert_eq!(events, 0, "rustok-api:event-count");
-    }
-
     async fn refusals(&self, rest: bool) {
         let mut unscoped = self.actor.clone();
         unscoped.grant_type = "authorization_code".into();
@@ -247,14 +226,25 @@ impl Fixture {
                 ));
                 error_code(self.schema.execute(q).await, CREATED, code);
             }
-            self.effects(0).await;
+            draft_effects(&self.db, 0, None).await;
         }
     }
 }
 
 async fn scenario(writer_rest: bool, reader_rest: bool) -> Record {
-    let f = Fixture::new().await;
+    scenario_on(rustok_test_utils::db::setup_test_db().await, writer_rest, reader_rest).await
+}
+
+async fn scenario_on(db: DatabaseConnection, writer_rest: bool, reader_rest: bool) -> Record {
+    let direction = match (writer_rest, reader_rest) {
+        (true, true) => "rest",
+        (false, false) => "graphql",
+        (true, false) => "rest-to-graphql",
+        (false, true) => "graphql-to-rest",
+    };
+    let f = Fixture::new(db).await;
     f.refusals(writer_rest).await;
+    draft_effects(&f.db, 0, Some((direction, "before-create"))).await;
     let created = f.record(writer_rest, None).await;
     let id = created.id;
     assert!(!id.is_nil());
@@ -267,18 +257,14 @@ async fn scenario(writer_rest: bool, reader_rest: bool) -> Record {
         effective_locale: "en".into(),
         available_locales: vec!["en".into()],
     };
+    projection_evidence(direction, "after-create", created == expected);
     assert_eq!(created.title, expected.title, "rustok-api:response-field");
     assert_eq!(created, expected, "draft creation projection");
-    f.effects(1).await;
+    draft_effects(&f.db, 1, Some((direction, "after-create"))).await;
     let read = f.record(reader_rest, Some(id)).await;
-    assert_eq!(
-        read,
-        Record {
-            requested_locale: "fr".into(),
-            ..expected
-        },
-        "draft detail projection"
-    );
+    let expected_read = Record { requested_locale: "fr".into(), ..expected };
+    projection_evidence(direction, "read-back", read == expected_read);
+    assert_eq!(read, expected_read, "draft detail projection");
     // Losing read authority after a commit cannot expose even the caller's own draft.
     let mut revoked = f.actor.clone();
     revoked.permissions.clear();
@@ -305,7 +291,7 @@ async fn scenario(writer_rest: bool, reader_rest: bool) -> Record {
             error_code(f.schema.execute(q).await, DETAIL, "NOT_FOUND");
         }
     }
-    f.effects(1).await;
+    draft_effects(&f.db, 1, Some((direction, "read-back"))).await;
     read
 }
 
@@ -319,14 +305,9 @@ async fn draft_parity() {
     let rest = scenario(true, true).await;
     let graphql = scenario(false, false).await;
     // Each independent identity was verified against its own read-back.
-    assert_eq!(
-        rest,
-        Record {
-            id: rest.id,
-            ..graphql
-        },
-        "draft parity"
-    );
+    let expected = Record { id: rest.id, ..graphql };
+    projection_evidence("wire-comparison", "compare", rest == expected);
+    assert_eq!(rest, expected, "rustok-api:response-field");
 }
 
 #[tokio::test]
@@ -337,4 +318,35 @@ async fn rest_to_graphql() {
 #[tokio::test]
 async fn graphql_to_rest() {
     scenario(false, true).await;
+}
+
+
+// Isolated stores for each scenario prevent one successful wire check from
+// satisfying another direction. The canonical supervisor reaps every pool
+// and database even when an assertion fails.
+#[tokio::test]
+#[ignore = "requires an explicitly disposable owner PostgreSQL control URL"]
+async fn postgres_draft_parity() {
+    let admin_url = std::env::var("__OWNER_TEST_POSTGRES_URL__")
+        .expect("set the reviewed owner-specific fixture URL");
+    let names = ["draft_rest", "draft_graphql", "draft_rest_to_graphql", "draft_graphql_to_rest"]
+        .map(unique_postgres_database_name);
+    rustok_test_utils::postgres_fixture::with_postgres_databases(
+        &admin_url, names.each_ref().map(String::as_str), |[rest, graphql, r2g, g2r]| async move {
+            for db in [&rest, &graphql, &r2g, &g2r] {
+                assert_eq!(db.connection().get_database_backend(), sea_orm::DbBackend::Postgres);
+            }
+            let rest = scenario_on(rest.connection(), true, true).await;
+            let graphql = scenario_on(graphql.connection(), false, false).await;
+            let expected = Record { id: rest.id, ..graphql };
+            projection_evidence("wire-comparison", "compare", rest == expected);
+            assert_eq!(rest, expected, "rustok-api:response-field");
+            let r2g = scenario_on(r2g.connection(), true, false).await;
+            let g2r = scenario_on(g2r.connection(), false, true).await;
+            let expected = Record { id: r2g.id, ..g2r };
+            projection_evidence("cross-comparison", "compare", r2g == expected);
+            assert_eq!(r2g, expected, "rustok-api:response-field");
+            Ok::<_, sea_orm::DbErr>(())
+        },
+    ).await.unwrap();
 }

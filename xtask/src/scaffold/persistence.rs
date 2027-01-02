@@ -182,6 +182,7 @@ pub(super) fn render(
             } else {
                 ""
             })
+            .replace("__OWNER_TEST_POSTGRES_URL__", &format!("RUSTOK_{}_TEST_POSTGRES_URL", options.slug.to_ascii_uppercase().replace('-', "_")))
             .replace("__SLUG__", &options.slug)
             .replace("__ENTITY_SLUG__", entity)
             .replace("__PAGE_SIZE_KEY__", PAGE_SIZE_KEY)
@@ -793,6 +794,62 @@ pub(super) fn flex_documentation(
     (readme, docs, plan, api)
 }
 
+fn draft_directional_evidence(with_rest: bool) -> String {
+    let mut cases: Vec<(&str, &[&str])> = vec![(
+        "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands",
+        &["graphql"],
+    )];
+    if with_rest {
+        cases.extend([
+            ("graphql::rest::rest_contract", &["rest"][..]),
+            (
+                "graphql::rest::draft_parity",
+                &["rest", "graphql", "wire-comparison"],
+            ),
+            ("graphql::rest::rest_to_graphql", &["rest-to-graphql"]),
+            ("graphql::rest::graphql_to_rest", &["graphql-to-rest"]),
+            (
+                "graphql::rest::postgres_draft_parity",
+                &[
+                    "rest",
+                    "graphql",
+                    "wire-comparison",
+                    "rest-to-graphql",
+                    "graphql-to-rest",
+                    "cross-comparison",
+                ],
+            ),
+        ]);
+    }
+    let mut table =
+        String::from("\n[package.metadata.rustok.api-tests.draft.directional-evidence]\n");
+    for (case, directions) in cases {
+        table.push_str(&format!("{case:?} = [\n"));
+        let mut fact = |direction: &str, phase: &str, measure: &str, expected: u64| {
+            table.push_str(&format!("    {{ direction = {direction:?}, phase = {phase:?}, measure = {measure:?}, expected = {expected} }},\n"));
+        };
+        for direction in directions {
+            if direction.ends_with("-comparison") {
+                fact(direction, "compare", "projection-match", 1);
+            } else {
+                for (phase, count) in [("before-create", 0), ("after-create", 1), ("read-back", 1)]
+                {
+                    for (measure, expected) in
+                        [("rows", count), ("translations", count), ("events", 0)]
+                    {
+                        fact(direction, phase, measure, expected);
+                    }
+                    if phase != "before-create" {
+                        fact(direction, phase, "projection-match", 1);
+                    }
+                }
+            }
+        }
+        table.push_str("]\n");
+    }
+    table
+}
+
 pub(super) fn api_tests(options: &ScaffoldOptions) -> String {
     if !options.has_graphql() {
         return String::new();
@@ -865,6 +922,36 @@ graphql-to-rest = "graphql::rest::graphql_to_rest""#,
             "",
         )
     };
+    let directional_evidence = draft_directional_evidence(options.with_rest);
+    let database_binding = if options.with_rest {
+        "database = \"graphql::rest::postgres_draft_parity\"\ndatabase-check = \"parity\"\n"
+    } else {
+        ""
+    };
+    let database_fixture = if options.with_rest {
+        let env_slug = slug.to_ascii_uppercase().replace('-', "_");
+        format!(
+            r#"
+[package.metadata.rustok.database-cases."graphql::rest::postgres_draft_parity"]
+test-target = "record"
+owner-url-env = "RUSTOK_{env_slug}_TEST_POSTGRES_URL"
+features = ["graphql", "rest"]
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::SysEventsMigration"]
+fixture-providers = ["database-settings", "transactional-outbox", "tenant-module-policy"]
+supervisor = "rustok-test-utils::postgres_fixture"
+
+[package.metadata.rustok.database-cases."graphql::rest::postgres_draft_parity".migration-selections]
+"{slug}" = ["all"]
+modules = [
+    "m20250101_000060_create_tenant_modules",
+    "m20261127_000105_static_intent_authority_generation",
+    "m20261225_000354_native_module_grants",
+]
+"#
+        )
+    } else {
+        String::new()
+    };
     format!(
         r#"{public}
 [package.metadata.rustok.api-tests.draft]
@@ -875,11 +962,13 @@ foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::
 providers = ["database-settings", "transactional-outbox", "tenant-module-policy"]
 audience = "admin"
 authority = "authenticated tenant and permission snapshot"
-exclusions = ["{exclusions}", "no login, UI host, external services or PostgreSQL"]
+exclusions = ["{exclusions}", "no login, UI host, broker or remote process"]
 write = true
-
+{database_binding}
 [package.metadata.rustok.api-tests.draft.cases]
 graphql = "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands"{cases}
+{directional_evidence}
+{database_fixture}
 "#
     )
 }
