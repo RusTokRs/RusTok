@@ -512,6 +512,44 @@ Both used source snapshot
 Five focused renderer/preview unit tests passed. The PR merged as
 `f2d9be9d5caa5f1cbb727471d41d203793d4cfa1`.
 
+**Generated independent owner authoring increment.** Under the accepted
+Channel-owned language decision, the generated baseline record owner stores
+tenant-wide translations and publication state, not per-Channel grants.
+Use neutral `RuntimeLocale` syntax for its explicit operation locale and
+do not couple the owner to a Tenant language whitelist or unrelated
+Channel display policy. The named native and FBA admin GraphQL fixtures
+attach a valid exact Channel projection excluding the explicitly written
+translation. Verify independent write/read, exact locale and revision,
+invalid locale refusal without a business effect, native stale CAS, and
+FBA exact UUID receipt replay after a Channel policy revision/default
+change (including a durable failed invalid-locale receipt). Preserve
+tenant/actor reauthorization and Outbox evidence. A disposable mistaken
+FBA gateway coupling of owner write and display locale must fail at the
+independent authoring assertion. This does not create a new Channel-scoped
+write API or certify a borrowed Channel transaction participant; genuine
+Channel-scoped authoring belongs to its selected owner operation. Record
+execution evidence separately.
+
+**Generated independent owner authoring evidence, 2027-01-02.** PR
+[#4973](https://github.com/RusTokRs/RusTok/pull/4973), base `1619bcdd`,
+code head `bb2a4b5e8b9bf08e857502ac4bea2a8f8341773d`, source snapshot
+`1715a8753a6dd9e7b7af0639904ad8f7817feefc9334ac4e71378fc23c6ac88f`.
+Both `--generated-fba-api-tests-only --postgres` and
+`--generated-api-tests-only --postgres` exited 0 on the same source snapshot
+and private PostgreSQL 17.12: embedded FBA receipts (SQLite/PostgreSQL 2/2),
+native admin/public GraphQL (SQLite/PostgreSQL 4/4), and three expected
+negative controls (two title mutations and deliberate FBA coupling of
+independent write locale to Channel display locale). Native exact edit and
+CAS, FBA explicit script/region locale, exact completed receipt replay after
+policy changes, malformed locale refusal and stable failed receipt, unchanged
+owner effects, and existing public Channel admission controls passed.
+Three exact xtask preview tests, both CLI dry-runs and selected dependency/
+feature guards, architecture and publish metadata passed. Database catalog
+contained only `postgres`, `template0`, `template1`; server stopped. Latest
+main remained `1619bcdd`. No general suite or production Channel-scoped
+write/borrowed transaction participant acceptance is claimed. This evidence
+record is documentation only.
+
 **Generated mounted native HTTP increment.** The generated Leptos admin
 SSR tests use the registered server function handler, real owner migrations,
 explicit injected fixture tenant and actor, and the shared bounded Axum

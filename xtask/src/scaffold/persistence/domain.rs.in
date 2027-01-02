@@ -1,4 +1,4 @@
-use rustok_api::TenantLocale;
+use rustok_api::RuntimeLocale;
 
 use crate::RecordError;
 
@@ -12,8 +12,10 @@ pub(crate) fn next_revision(current: i64) -> Result<i64, RecordError> {
         .ok_or(RecordError::Conflict)
 }
 
-pub(crate) fn locale(value: &str) -> Result<TenantLocale, RecordError> {
-    TenantLocale::new(value).map_err(|_| RecordError::InvalidLocale)
+// Independent owner translation storage uses neutral locale syntax, not a
+// Tenant or Channel publication whitelist. Delivery admission is separate.
+pub(crate) fn locale(value: &str) -> Result<RuntimeLocale, RecordError> {
+    RuntimeLocale::new(value).map_err(|_| RecordError::InvalidLocale)
 }
 
 pub(crate) fn title(value: &str) -> Result<&str, RecordError> {

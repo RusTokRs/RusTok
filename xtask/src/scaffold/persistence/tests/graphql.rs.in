@@ -112,6 +112,40 @@ fn request(operation: &str, tenant: Uuid, auth: Option<AuthContext>) -> Request 
     }
 }
 
+// The tenant-wide owner API stores explicit independent translations. A
+// valid Channel-bound display policy may exclude that operation locale.
+fn with_owner_channel(
+    request: Request,
+    tenant: Uuid,
+    actor: Uuid,
+    channel: Uuid,
+    display: &str,
+    revision: i64,
+) -> Request {
+    let policy = rustok_api::SiteLocaleAdmission::new([display], display.to_owned())
+        .with_channel_policy(
+            rustok_api::ChannelPublicationScope {
+                tenant_id: tenant,
+                channel_id: channel,
+                slug: "fixture".into(),
+                revision,
+            },
+            Default::default(),
+        )
+        .unwrap();
+    request
+        .data(rustok_api::RequestContext {
+            tenant_id: tenant,
+            user_id: Some(actor),
+            channel_id: Some(channel),
+            channel_slug: Some("fixture".into()),
+            channel_resolution_source: None,
+            locale: display.into(),
+            correlation_id: Uuid::new_v4().to_string(),
+        })
+        .data(policy)
+}
+
 fn auth(tenant_id: Uuid, action: Action) -> AuthContext {
     AuthContext {
         user_id: Uuid::new_v4(),
@@ -290,23 +324,59 @@ pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid
     assert_eq!(unchanged, created);
     assert_eq!(SysEvents::find().count(&db).await.unwrap(), events_before);
 
-    let edited: Record = success(
-        schema.execute(edit(tenant, manager.clone())).await,
-        EDIT_PATH,
+    let channel = Uuid::new_v4();
+    let response = schema
+        .execute(with_owner_channel(
+            edit(tenant, manager.clone()),
+            tenant,
+            manager.user_id,
+            channel,
+            "en",
+            1,
+        ))
+        .await;
+    assert!(
+        response.errors.is_empty(),
+        "generated native independent authoring must not require Channel locale admission: {:?}",
+        response.errors
     );
+    let edited: Record = success(response, EDIT_PATH);
     assert_eq!(edited.id, id);
     assert_eq!(edited.revision, "2");
     assert_eq!(edited.title, "Пример");
+    assert_eq!(edited.requested_locale, "ru");
     assert_eq!(edited.effective_locale, "ru");
+    assert_eq!(edited.available_locales, ["en", "ru"]);
     let events_after = SysEvents::find().count(&db).await.unwrap();
     // This native revision-CAS contract rejects repeated writes. Receipt replay
     // is tested separately by the generated FBA port/service profiles.
     error_code(
-        schema.execute(edit(tenant, manager.clone())).await,
+        schema
+            .execute(with_owner_channel(
+                edit(tenant, manager.clone()),
+                tenant,
+                manager.user_id,
+                channel,
+                "de",
+                2,
+            ))
+            .await,
         EDIT_PATH,
         "CONFLICT",
     );
-    let persisted: Record = success(schema.execute(read("ru")).await, READ_PATH);
+    let persisted: Record = success(
+        schema
+            .execute(with_owner_channel(
+                read("ru"),
+                tenant,
+                manager.user_id,
+                channel,
+                "de",
+                2,
+            ))
+            .await,
+        READ_PATH,
+    );
     assert_eq!(persisted, edited);
     assert_eq!(SysEvents::find().count(&db).await.unwrap(), events_after);
 
@@ -322,7 +392,19 @@ pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid
             json!({ "id": id, "expectedRevision": revision, "published": published, "locale": "ru" }),
         )
     };
-    let published: Record = success(schema.execute(publish("2", true)).await, PUBLISH_PATH);
+    let published: Record = success(
+        schema
+            .execute(with_owner_channel(
+                publish("2", true),
+                tenant,
+                manager.user_id,
+                channel,
+                "de",
+                2,
+            ))
+            .await,
+        PUBLISH_PATH,
+    );
     assert!(published.published);
     assert_eq!(published.revision, "3");
     let filtered = || {
@@ -346,6 +428,18 @@ pub(super) async fn assert_graphql_contract(db: DatabaseConnection, tenant: Uuid
         PUBLISH_PATH,
         "BAD_USER_INPUT",
     );
+    let invalid = with_owner_channel(
+        admin(
+            "__MODULE_STEM__SaveAdminRecordTitle",
+            json!({"id":id,"expectedRevision":"3","input":{"locale":"und","title":"Invalid copy"}}),
+        ),
+        tenant,
+        manager.user_id,
+        channel,
+        "en",
+        3,
+    );
+    error_code(schema.execute(invalid).await, EDIT_PATH, "BAD_USER_INPUT");
     let persisted: Record = success(schema.execute(read("ru")).await, READ_PATH);
     assert_eq!(persisted, published);
     assert_eq!(

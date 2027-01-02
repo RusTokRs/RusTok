@@ -10,9 +10,9 @@ use __OWNER__::{
 use __OWNER___ports::{RecordOperation, RecordView};
 use async_graphql::{EmptySubscription, Request, Response, Schema, Variables};
 use rustok_api::{
-    Action, AuthContext, HostRuntimeContext, Permission, PortError, RequestContext, Resource,
-    SharedStaticModuleSettingsReader, StaticModuleSettingsReader, StaticModuleSettingsSnapshot,
-    TenantContext,
+    Action, AuthContext, ChannelPublicationScope, HostRuntimeContext, Permission, PortError,
+    RequestContext, Resource, SharedStaticModuleSettingsReader, SiteLocaleAdmission,
+    StaticModuleSettingsReader, StaticModuleSettingsSnapshot, TenantContext,
     admin_delegation::{AdminDelegation, AdminDelegationAuthority},
     graphql::GraphqlRuntimeInputs,
     has_effective_permission,
@@ -172,6 +172,40 @@ fn request(document: &str, variables: Value, tenant: Uuid, auth: Option<&AuthCon
         Some(actor) => request.data(actor.clone()),
         None => request,
     }
+}
+
+// Deliberately attach a valid, exact display/delivery policy that excludes
+// the independent owner operation locale. It is not an authoring grant.
+fn with_owner_channel(
+    request: Request,
+    tenant: Uuid,
+    actor: Uuid,
+    channel: Uuid,
+    display: &str,
+    revision: i64,
+) -> Request {
+    let policy = SiteLocaleAdmission::new([display], display.to_owned())
+        .with_channel_policy(
+            ChannelPublicationScope {
+                tenant_id: tenant,
+                channel_id: channel,
+                slug: "fixture".into(),
+                revision,
+            },
+            Default::default(),
+        )
+        .unwrap();
+    request
+        .data(RequestContext {
+            tenant_id: tenant,
+            user_id: Some(actor),
+            channel_id: Some(channel),
+            channel_slug: Some("fixture".into()),
+            channel_resolution_source: None,
+            locale: display.into(),
+            correlation_id: Uuid::new_v4().to_string(),
+        })
+        .data(policy)
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -409,10 +443,11 @@ async fn assert_contract(db: DatabaseConnection) {
     assert_eq!(page.items, [created.clone()]);
 
     let edit_key = Uuid::new_v4();
-    let edit = |tenant, authority, key| {
+    let channel = Uuid::new_v4();
+    let edit = |tenant, authority: &AuthContext, key| {
         request(
             document!("save_admin_record_title"),
-            json!({"id": created.id, "expectedRevision": "1", "input": {"locale": "fr", "title": "Révisé"},
+            json!({"id": created.id, "expectedRevision": "1", "input": {"locale": "sr-Latn-RS", "title": "Révisé"},
             "idempotencyKey": key}),
             tenant,
             Some(authority),
@@ -431,16 +466,33 @@ async fn assert_contract(db: DatabaseConnection) {
     let unchanged: Record = success(schema.execute(read(tenant, &actor, "en")).await, READ);
     assert_eq!(unchanged, created);
     assert!(SysEvents::find().all(&db).await.unwrap().is_empty());
-    let edited: Record = success(schema.execute(edit(tenant, &actor, edit_key)).await, EDIT);
+    let response = schema
+        .execute(with_owner_channel(
+            edit(tenant, &actor, edit_key),
+            tenant,
+            actor.user_id,
+            channel,
+            "en",
+            1,
+        ))
+        .await;
+    assert!(
+        response.errors.is_empty(),
+        "generated FBA independent authoring must not require Channel locale admission: {:?}",
+        response.errors
+    );
+    let edited: Record = success(response, EDIT);
     assert_eq!(
         (edited.id, edited.title.as_str(), edited.revision.as_str()),
         (created.id, "Révisé", "2")
     );
-    assert_eq!(edited.available_locales, ["en", "fr"]);
+    assert_eq!(edited.requested_locale, "sr-Latn-RS");
+    assert_eq!(edited.effective_locale, "sr-Latn-RS");
+    assert_eq!(edited.available_locales, ["en", "sr-Latn-RS"]);
     let edit_intent = RecordOperation::SaveTitle {
         id: created.id,
         revision: 1,
-        input: fixtures::title("fr", "Révisé"),
+        input: fixtures::title("sr-Latn-RS", "Révisé"),
     };
     completed_receipt(
         &db,
@@ -454,28 +506,67 @@ async fn assert_contract(db: DatabaseConnection) {
     )
     .await;
     let count = receipt_count(&db).await;
-    let replay: Record = success(schema.execute(edit(tenant, &actor, edit_key)).await, EDIT);
-    assert_eq!(replay, edited);
+    let replay: Record = success(
+        schema
+            .execute(with_owner_channel(
+                edit(tenant, &actor, edit_key),
+                tenant,
+                actor.user_id,
+                channel,
+                "de",
+                2,
+            ))
+            .await,
+        EDIT,
+    );
+    assert_eq!(
+        replay, edited,
+        "owner-local exact receipt survives Channel policy changes"
+    );
     assert_eq!(receipt_count(&db).await, count);
     error(
         schema.execute(edit(tenant, &actor, Uuid::new_v4())).await,
         EDIT,
         "CONFLICT",
     );
-    let current: Record = success(schema.execute(read(tenant, &actor, "fr")).await, READ);
+    let current: Record = success(
+        schema
+            .execute(with_owner_channel(
+                read(tenant, &actor, "sr-Latn-RS"),
+                tenant,
+                actor.user_id,
+                channel,
+                "de",
+                2,
+            ))
+            .await,
+        READ,
+    );
     assert_eq!(current, edited);
 
     let publish_key = Uuid::new_v4();
     let publish = |authority| {
         request(
             document!("set_admin_record_publication"),
-            json!({"id": created.id, "expectedRevision": "2", "published": true, "locale": "fr",
+            json!({"id": created.id, "expectedRevision": "2", "published": true, "locale": "sr-Latn-RS",
             "idempotencyKey": publish_key}),
             tenant,
             Some(authority),
         )
     };
-    let published: Record = success(schema.execute(publish(&actor)).await, PUBLISH);
+    let published: Record = success(
+        schema
+            .execute(with_owner_channel(
+                publish(&actor),
+                tenant,
+                actor.user_id,
+                channel,
+                "de",
+                2,
+            ))
+            .await,
+        PUBLISH,
+    );
     assert_eq!(
         (
             published.id,
@@ -488,7 +579,7 @@ async fn assert_contract(db: DatabaseConnection) {
         id: created.id,
         revision: 2,
         published: true,
-        locale: "fr".into(),
+        locale: "sr-Latn-RS".into(),
     };
     completed_receipt(
         &db,
@@ -516,7 +607,19 @@ async fn assert_contract(db: DatabaseConnection) {
     assert_eq!(event.module_slug, "__SLUG__");
     assert_eq!(event.source_version, 3);
 
-    let replay: Record = success(schema.execute(publish(&actor)).await, PUBLISH);
+    let replay: Record = success(
+        schema
+            .execute(with_owner_channel(
+                publish(&actor),
+                tenant,
+                actor.user_id,
+                channel,
+                "en",
+                3,
+            ))
+            .await,
+        PUBLISH,
+    );
     assert_eq!(replay, published);
     error(
         schema.execute(publish(&revoked)).await,
@@ -527,8 +630,67 @@ async fn assert_contract(db: DatabaseConnection) {
     let facts = SysEvents::find().all(&db).await.unwrap();
     assert_eq!(facts.len(), 1);
     assert_eq!(facts[0].id, first_facts[0].id);
-    let current: Record = success(schema.execute(read(tenant, &actor, "fr")).await, READ);
+    let current: Record = success(
+        schema.execute(read(tenant, &actor, "sr-Latn-RS")).await,
+        READ,
+    );
     assert_eq!(current, published);
+
+    // Invalid neutral locale is a terminal owner failure, not a fallback
+    // to the host display locale. The same failed UUID is replayed without
+    // another business effect; its failure receipt remains observable.
+    let invalid_key = Uuid::new_v4();
+    let invalid = || {
+        with_owner_channel(
+            request(
+                document!("save_admin_record_title"),
+                json!({"id": created.id, "expectedRevision": "3", "input":{"locale":"und","title":"Invalid copy"}, "idempotencyKey":invalid_key}),
+                tenant,
+                Some(&actor),
+            ),
+            tenant,
+            actor.user_id,
+            channel,
+            "en",
+            3,
+        )
+    };
+    let invalid_intent = RecordOperation::SaveTitle {
+        id: created.id,
+        revision: 3,
+        input: fixtures::title("und", "Invalid copy"),
+    };
+    for _ in 0..2 {
+        error(schema.execute(invalid()).await, EDIT, "BAD_USER_INPUT");
+        assert_eq!(receipt_count(&db).await, count + 1);
+        let key = scoped_caller_idempotency_key(
+            "__SLUG__:admin",
+            tenant,
+            actor.user_id,
+            "save_title",
+            Some(created.id),
+            &invalid_key.to_string(),
+        );
+        let receipt = observe_receipt(
+            &db,
+            OwnerOperationScope::Tenant(tenant),
+            "__SLUG__",
+            &key,
+            "save_title",
+            &invalid_intent,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(receipt, ReceiptObservation::Failed(_)));
+        let unchanged: Record = success(
+            schema.execute(read(tenant, &actor, "sr-Latn-RS")).await,
+            READ,
+        );
+        assert_eq!(unchanged, published);
+        let facts = SysEvents::find().all(&db).await.unwrap();
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].id, first_facts[0].id);
+    }
 }
 
 #[tokio::test]
