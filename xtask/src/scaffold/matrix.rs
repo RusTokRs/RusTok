@@ -99,6 +99,26 @@ const GENERATED_API_FIXTURE: &[&str] = &[
     "--with-rest",
     "--no-ui",
 ];
+const HANDWRITTEN_OWNER_CASE: &str = "graphql::rest::handwritten_owner_case_not_in_parity";
+
+fn owner_rerun_commands() -> Vec<Vec<&'static str>> {
+    [&["scaffold"][..], &["module", "new"]]
+        .into_iter()
+        .flat_map(|alias| {
+            [&["--dry-run"][..], &[][..]]
+                .into_iter()
+                .map(move |mode| [alias, GENERATED_API_FIXTURE, mode].concat())
+        })
+        .collect()
+}
+
+fn owner_unreviewed_commands() -> Vec<Vec<&'static str>> {
+    [&["--dry-run"][..], &[][..]]
+        .into_iter()
+        .map(|mode| [DRAFT_CHECK, &["--case", HANDWRITTEN_OWNER_CASE], mode].concat())
+        .collect()
+}
+
 const GENERATED_API_TREE_ARGS: &[&str] = &[
     "-p",
     GENERATED_API_OWNER,
@@ -306,6 +326,12 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         "comparison_negative": { "command": parity_command,
             "expected_failure": "response field mismatch" },
         "comparison_restored": parity_command,
+        "owner_edit_controls": {
+            "fixture": GENERATED_API_FIXTURE,
+            "reruns_refused": owner_rerun_commands(),
+            "unreviewed_refused": owner_unreviewed_commands(),
+            "edited_reviewed_case": parity_command
+        },
         "omission_controls": {
             "identity_fixture": IDENTITY_API_FIXTURE,
             "graphql_only_fixture": GRAPHQL_ONLY_FIXTURE,
@@ -1324,6 +1350,56 @@ impl Matrix {
         Ok(())
     }
 
+    fn verify_generated_api_owner_edits(&self) -> Result<()> {
+        let root = self.source.join("crates/modules").join(GENERATED_API_OWNER);
+        let source = root.join("tests/record/graphql/rest.rs");
+        let manifest = root.join("Cargo.toml");
+        let original_test = fs::read_to_string(&source)?;
+        let original_manifest = fs::read_to_string(&manifest)?;
+        let original = self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
+        // A real handwritten test remains in the owner package, but is not
+        // a reviewed operation case. If selection widens to a suite, it fails.
+        fs::write(
+            &source,
+            format!(
+                "{original_test}\n#[test]\nfn handwritten_owner_case_not_in_parity() {{\n    panic!(\"unreviewed owner test must not run\");\n}}\n"
+            ),
+        )?;
+        fs::write(
+            &manifest,
+            format!("{original_manifest}\n# Maintainer's local API recipe note.\n"),
+        )?;
+        let evidence = (|| -> Result<()> {
+            let edited = self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
+            ensure!(
+                edited["owner_revision_sha256"] != original["owner_revision_sha256"],
+                "Handwritten owner edit must change the reported source revision"
+            );
+            for command in owner_rerun_commands() {
+                self.unchanged(&command, "already exists", false)?;
+            }
+            for command in owner_unreviewed_commands() {
+                self.unchanged(&command, "Unsupported API selection", false)?;
+            }
+            let selected = self.draft_report(DRAFT_CHECK, &["--parity"], true)?;
+            verify_draft_report(&edited, &selected, &[GENERATED_DRAFT_CASES[2]])?;
+            println!("{selected}");
+            Ok(())
+        })();
+        fs::write(source, original_test)?;
+        fs::write(manifest, original_manifest)?;
+        evidence?;
+        let restored = self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
+        ensure!(
+            restored == original,
+            "Handwritten owner edit cleanup changed the original selected plan"
+        );
+        println!(
+            "Both scaffold aliases refused preview/apply over edited owner; exact reviewed parity passed without running the handwritten case."
+        );
+        Ok(())
+    }
+
     fn verify_generated_api_omissions(&self) -> Result<()> {
         self.generate_with_matching_previews(IDENTITY_API_FIXTURE)?;
         let identity = self
@@ -1404,6 +1480,7 @@ impl Matrix {
             ],
         )?;
         self.verify_draft_operation()?;
+        self.verify_generated_api_owner_edits()?;
         self.verify_generated_api_omissions()?;
         let mut cases = vec![(GENERATED_PUBLIC_TEST, false)];
         if postgres {
@@ -2120,6 +2197,16 @@ mod generated_api_tests {
             online["comparison_restored"],
             online["comparison_negative"]["command"]
         );
+        assert_eq!(
+            online["owner_edit_controls"]["reruns_refused"],
+            serde_json::to_value(owner_rerun_commands()).unwrap()
+        );
+        assert_eq!(
+            online["owner_edit_controls"]["unreviewed_refused"],
+            serde_json::to_value(owner_unreviewed_commands()).unwrap()
+        );
+        assert_eq!(owner_rerun_commands().len(), 4);
+        assert_eq!(owner_unreviewed_commands().len(), 2);
         assert_eq!(
             online["omission_controls"]["graphql_only_refused"]
                 .as_array()
