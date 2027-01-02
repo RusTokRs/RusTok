@@ -456,17 +456,17 @@ Neither establishes an equivalent public REST operation. The
 
 Implementation order for the scaffold maintainer:
 
-1. [ ] Identify a real emitted operation with two comparable surfaces.
+1. [x] Identify a real emitted operation with two comparable surfaces.
    Derive the selection from the existing generation plan, owner fixtures
    and published contracts. If a template has no REST operation, retain
    the supported pair and report REST as inapplicable. Keep required
    but unwired adapters visible as missing. Preserve owner edits on reruns.
-2. [ ] Emit the corresponding cases beside the existing consumer tests.
+2. [x] Emit the corresponding cases beside the existing consumer tests.
    Reuse public test utilities through dev dependencies only. Keep
    domain-specific DTOs, expected outcomes, ports and migrations in the
    generated package. Compare preview, emitted files and deterministic
    golden trees. Run a consumer outside the generator's own crate.
-3. [ ] Exercise positive and negative controls in disposable output.
+3. [x] Exercise positive and negative controls in disposable output.
    Change a response field, admission decision or effect count in one
    adapter and require the named assertion to fail. A compilation error,
    empty selection or unrelated failure cannot satisfy this control.
@@ -498,6 +498,93 @@ Implementation order for the scaffold maintainer:
 execute exactly that case and identify a deliberate disagreement from its
 report without building the platform. Record the generated fixture revision,
 test name and command, actual graph, result and omitted profiles here.
+
+**Executed generated draft parity and omission controls, 2027-01-02.**
+PR [#4981](https://github.com/RusTokRs/RusTok/pull/4981) tested code head
+`59a1b53149b51bd8033289951d9ecf878ec19137` (tree
+`e46bac23ff1de4c9411b94f5ce00c8717def1b17`) with Rust 1.100.1.
+Four exact xtask cases passed: reviewed result/duplicate controls, ambiguous
+result classification, command preview, and deterministic emitted API
+profiles. The initial build identified an existing invalid JSON macro
+expression in the draft preview; it was corrected before the successful
+execution.
+
+`cargo xtask module verify-scaffold --generated-api-tests-only --dry-run`
+and the same selected profile without `--dry-run` exited successfully.
+Disposable source snapshot SHA-256
+`bedb0955c52e117aadb6a789ffafd64cec1ab5554f34659cbe00c1ac5999a4f3`
+generated the headless persisted owner `scaffold_matrix_localized`
+with `--with-rest` and owner revision
+`62e3326d9aec86c9fc212e682f2f7c7f17d1f933dc6c52caf002c155b2692f20`.
+The selected `module test scaffold_matrix_localized --operation draft --json`
+preview and execution selected the same five exact cases, commands, and
+revision; report totals 5 selected, 5 passed, zero failed/missing/unverified:
+
+- GraphQL wire: `graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands`
+- REST wire: `graphql::rest::rest_contract`
+- Independent comparison: `graphql::rest::draft_parity`
+- Shared-state directions: `graphql::rest::rest_to_graphql` and
+  `graphql::rest::graphql_to_rest`
+
+The selected Cargo graph (`normal,build,dev`, features `graphql,rest`)
+omitted the default server, Distribution, UI hosts and unrelated owners.
+Owner rows/translations and zero draft-event effects matched their explicit
+expected counts; the fixture documents the absence of a replay key and
+HTTP list operation. The disposable GraphQL title mutation selected only
+`draft_parity` and returned exactly one failed comparison with
+`response field mismatch`, not a build failure or zero tests. Restoration
+returned 1/1 on the original owner revision. The generated public GraphQL
+contract passed 1/1 and the independent title-response control failed at
+its intended assertion.
+
+The emitted identity-only owner carried no API recipe or REST/GraphQL
+record adapter. The generated headless GraphQL-only owner (revision
+`d7b92eaf83728529a14cb2d6f25980fcf1d0f1ae5ebc7e3bcde8baeb3c2f4c7d`)
+omitted REST source, registration, Cargo feature and direct Axum dependency;
+its selected GraphQL graph omitted platform/UI hosts, and draft GraphQL
+passed 1/1. Explicit REST, parity and both cross-transport selections were
+refused without changing the disposable source. Thus the positive/negative
+and omission gate (step 3) is executed, and this is concrete local evidence
+for steps 1, 2, 4–6 without closing their remaining requirements. No
+PostgreSQL, remote or UI host, full workspace/matrix, or new CI workflow
+was selected. Affected-case CI wiring remains separately authorized work.
+
+**Executed generated API golden plan and edited-owner rerun, 2027-01-02.**
+PR [#4982](https://github.com/RusTokRs/RusTok/pull/4982), tested code head
+`86b206d7abae34d0c8957a534ee0072466d6334b` (tree
+`1b8223dd49d164db6e2da325b328589fb695bbb7`), passed two exact xtask
+cases on Rust 1.100.1:
+`scaffold::tests::generated_draft_api_preview_and_apply_match_reviewed_golden_tree`
+and
+`scaffold::matrix::generated_api_tests::generated_api_preview_selects_only_named_target_and_same_negative_command`.
+The reviewed headless persisted REST/GraphQL golden has 75 generated and
+registration paths with a fixed migration-name anchor. Two dry-run previews
+match the complete planned bytes without writing; transactional application
+matches every planned file byte-for-byte. Actual owner validation and
+execution are separate from this renderer test.
+
+The exact `cargo xtask module verify-scaffold --generated-api-tests-only`
+SQLite profile and its dry-run passed from disposable snapshot SHA-256
+`f971b4eb75804adc8e82ea6e5d9774dbc5cc1eaa1d93340bde91c935efecb102`.
+The generated comparable draft operation again passed all five reviewed
+REST, GraphQL, parity and bidirectional cases; the response-field mutation
+failed exactly as intended and restored parity passed 1/1. An appended
+handwritten test deliberately panics if an unreviewed case runs; a
+maintainer's Cargo.toml note is also retained. This changed owner revision
+`62e3326d9aec86c9fc212e682f2f7c7f17d1f933dc6c52caf002c155b2692f20`
+to `412e5179a35838199428862f008a65920b745a5d986d2b8430b70a9734ac925f`.
+Both scaffold aliases refused dry-run and actual application over the
+edited owner (4/4 unchanged workspace controls). Direct selection of the
+handwritten case refused preview and execution (2/2 unchanged controls).
+The edited owner's reviewed parity still passed exactly 1/1, proving the
+runner did not widen to a suite; restoring fixture bytes reproduced the
+original revision and selection. The identity and GraphQL-only omissions,
+GraphQL-only 1/1 and four unsupported choices, public GraphQL 1/1 and
+independent title negative all remained green. The selected graph again
+omitted the server, Distribution, UI hosts and unrelated owners. Steps
+1–2 are closed from this and the preceding generated consumer evidence;
+steps 4–7 remain open. No PostgreSQL, general matrix, or CI workflow
+changes were selected.
 
 #### Existing generated API evidence
 
@@ -692,6 +779,28 @@ identical test failed at the intended socket assertion, observing an
 actual `next` frame for `after-cas` with stale `fr-FR`. Restoring the
 original source yielded 1/1 again. No general suite, full deployment,
 HTTP credential middleware, or cross-replica listener acceptance claimed.
+
+**Executed cross-runtime Channel locale Redis evidence, 2027-01-02.**
+PR [#4978](https://github.com/RusTokRs/RusTok/pull/4978), tested code head
+`29544d56e1baa2c950b1eb7cfe5e98dd3930ddbe` (tree
+`2a463389a2ac08e0067f12bffd4111a7ac1a1e71`), passed the
+[exact Redis CI](https://github.com/RusTokRs/RusTok/actions/runs/53293212404)
+on Rust 1.100.1, real Redis and shared migrated SQLite. The exact
+`services::channel_cache_invalidation_resolved_value_tests::redis_channel_locale_cas_refreshes_two_warm_hosts_and_recovers_missed_publication`
+case passed 1/1 with `rustok-server --no-default-features --lib` and
+`--exact --ignored`. Two independent runtime caches and local buses
+warm selected French and Serbian-Latin host keys after the actual Redis
+subscribers become ready. Native Channel CAS and the production local
+invalidation/durable publication path refresh the remote HTTP language,
+exact admission candidates and revision to Japanese before the first
+five-second durable reconciliation poll; the neighboring Channel stays
+unchanged. A second actual CAS with publication omitted converges to German
+on both runtimes through durable polling, with zero Tenant language reads
+and bounded listener shutdown. Disposable omission of the Redis delivery
+handler caused the identical case to fail at the intended assertion, with
+actual remote `fr-FR` revision 1 instead of `ja` revision 2. Restoring the
+handler passed the same case 1/1. No general suite, multi-process
+deployment, or PostgreSQL acceptance is claimed.
 
 **Generated mounted native HTTP increment.** The generated Leptos admin
 SSR tests use the registered server function handler, real owner migrations,

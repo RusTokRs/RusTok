@@ -56,6 +56,31 @@ const DRAFT_CHECK: &[&str] = &[
     "draft",
     "--json",
 ];
+const GRAPHQL_ONLY_FIXTURE: &[&str] = &[
+    "scaffold_matrix_graphql_only",
+    "--with-db",
+    "--entity",
+    "product",
+    "--admin-resource",
+    "Posts",
+    "--no-ui",
+];
+const IDENTITY_API_FIXTURE: &[&str] = &["scaffold_matrix_identity_api", "--no-ui"];
+const GRAPHQL_ONLY_CHECK: &[&str] = &[
+    "module",
+    "test",
+    "scaffold_matrix_graphql_only",
+    "--operation",
+    "draft",
+    "--json",
+];
+const GENERATED_DRAFT_CASES: [(&str, &str); 5] = [
+    ("graphql", GENERATED_API_TEST),
+    ("graphql-to-rest", "graphql::rest::graphql_to_rest"),
+    ("parity", "graphql::rest::draft_parity"),
+    ("rest", "graphql::rest::rest_contract"),
+    ("rest-to-graphql", "graphql::rest::rest_to_graphql"),
+];
 const GENERATED_API_OWNER: &str = "rustok-scaffold-matrix-localized";
 const GENERATED_API_TEST: &str =
     "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands";
@@ -74,6 +99,26 @@ const GENERATED_API_FIXTURE: &[&str] = &[
     "--with-rest",
     "--no-ui",
 ];
+const HANDWRITTEN_OWNER_CASE: &str = "graphql::rest::handwritten_owner_case_not_in_parity";
+
+fn owner_rerun_commands() -> Vec<Vec<&'static str>> {
+    [&["scaffold"][..], &["module", "new"]]
+        .into_iter()
+        .flat_map(|alias| {
+            [&["--dry-run"][..], &[][..]]
+                .into_iter()
+                .map(move |mode| [alias, GENERATED_API_FIXTURE, mode].concat())
+        })
+        .collect()
+}
+
+fn owner_unreviewed_commands() -> Vec<Vec<&'static str>> {
+    [&["--dry-run"][..], &[][..]]
+        .into_iter()
+        .map(|mode| [DRAFT_CHECK, &["--case", HANDWRITTEN_OWNER_CASE], mode].concat())
+        .collect()
+}
+
 const GENERATED_API_TREE_ARGS: &[&str] = &[
     "-p",
     GENERATED_API_OWNER,
@@ -215,6 +260,40 @@ fn generated_fba_api_preview(offline: bool, postgres: bool) -> serde_json::Value
     })
 }
 
+fn verify_draft_report(
+    preview: &serde_json::Value,
+    run: &serde_json::Value,
+    expected: &[(&str, &str)],
+) -> Result<()> {
+    let expected_selection = serde_json::to_value(expected)?;
+    let results = run["results"]
+        .as_array()
+        .context("Missing operation results")?;
+    ensure!(
+        preview["plan"] == run["plan"]
+            && preview["selected"] == expected_selection
+            && run["selected"] == expected_selection
+            && preview["owner_revision_sha256"] == run["owner_revision_sha256"]
+            && run["owner_revision_sha256"]
+                .as_str()
+                .is_some_and(|value| value.len() == 64)
+            && run["totals"]
+                == serde_json::json!({
+                    "selected": expected.len(), "passed": expected.len(),
+                    "failed": 0, "missing": 0, "unverified": 0
+                })
+            && results.len() == expected.len()
+            && results
+                .iter()
+                .zip(expected)
+                .all(|(result, (kind, case))| result["check"] == *kind
+                    && result["case"] == *case
+                    && result["status"] == "passed"),
+        "Generated draft selection drift: {run}"
+    );
+    Ok(())
+}
+
 fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
     let cargo = |command: &str, args: &[&str]| preview_cargo(offline, command, args);
     let postgres_commands = if postgres {
@@ -228,6 +307,14 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
     } else {
         Vec::new()
     };
+    let parity_command = [DRAFT_CHECK, &["--parity"]].concat();
+    let refused = [
+        &["--contract", "rest", "--dry-run"][..],
+        &["--parity", "--dry-run"],
+        &["--cross-transport", "rest-to-graphql", "--dry-run"],
+        &["--cross-transport", "graphql-to-rest", "--dry-run"],
+    ]
+    .map(|flags| [GRAPHQL_ONLY_CHECK, flags].concat());
     serde_json::json!({
         "profile": "generated-api-tests-only",
         "owner_package": GENERATED_API_OWNER,
@@ -235,8 +322,22 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         "case": GENERATED_API_TEST,
         "fixture": GENERATED_API_FIXTURE,
         "operation": DRAFT_CHECK,
-        "comparison_negative": { "command": ([DRAFT_CHECK, &["--parity"]].concat()),
+        "operation_cases": GENERATED_DRAFT_CASES,
+        "comparison_negative": { "command": parity_command,
             "expected_failure": "response field mismatch" },
+        "comparison_restored": parity_command,
+        "owner_edit_controls": {
+            "fixture": GENERATED_API_FIXTURE,
+            "reruns_refused": owner_rerun_commands(),
+            "unreviewed_refused": owner_unreviewed_commands(),
+            "edited_reviewed_case": parity_command
+        },
+        "omission_controls": {
+            "identity_fixture": IDENTITY_API_FIXTURE,
+            "graphql_only_fixture": GRAPHQL_ONLY_FIXTURE,
+            "graphql_only_positive": GRAPHQL_ONLY_CHECK,
+            "graphql_only_refused": refused
+        },
         "database": if postgres {
             "disposable in-memory SQLite and two exclusively created PostgreSQL databases"
         } else {
@@ -1175,9 +1276,14 @@ impl Matrix {
         Ok(())
     }
 
-    fn draft_report(&self, options: &[&str], success: bool) -> Result<serde_json::Value> {
+    fn draft_report(
+        &self,
+        command: &[&str],
+        options: &[&str],
+        success: bool,
+    ) -> Result<serde_json::Value> {
         let output = self
-            .xtask_process(&[DRAFT_CHECK, options].concat())
+            .xtask_process(&[command, options].concat())
             .env("CARGO_TARGET_DIR", &self.target)
             .env("SQLX_OFFLINE", "true")
             .env(
@@ -1195,15 +1301,9 @@ impl Matrix {
     }
 
     fn verify_draft_operation(&self) -> Result<()> {
-        let preview = self.draft_report(&["--dry-run"], true)?;
-        let run = self.draft_report(&[], true)?;
-        ensure!(
-            preview["plan"] == run["plan"]
-                && preview["selected"] == run["selected"]
-                && preview["owner_revision_sha256"] == run["owner_revision_sha256"]
-                && run["totals"]["passed"] == 5,
-            "Generated draft selection drift: {run}"
-        );
+        let preview = self.draft_report(DRAFT_CHECK, &["--dry-run"], true)?;
+        let run = self.draft_report(DRAFT_CHECK, &[], true)?;
+        verify_draft_report(&preview, &run, &GENERATED_DRAFT_CASES)?;
         println!("{run}");
         let path = self
             .source
@@ -1223,17 +1323,150 @@ impl Matrix {
                 "title: String::from(\"wrong scaffold response title\"),",
             ),
         )?;
-        let negative = self.draft_report(&["--parity"], false);
+        let negative = self.draft_report(DRAFT_CHECK, &["--parity"], false);
         fs::write(path, original)?;
         let negative = negative?;
         ensure!(
             negative["totals"]["selected"] == 1
                 && negative["totals"]["failed"] == 1
+                && negative["results"]
+                    .as_array()
+                    .is_some_and(|results| results.len() == 1)
+                && negative["results"][0]["check"] == "parity"
+                && negative["results"][0]["status"] == "failed"
                 && negative["results"][0]["case"] == "graphql::rest::draft_parity"
                 && negative["results"][0]["observed"] == "response field mismatch",
             "Negative control must fail at the draft field assertion: {negative}"
         );
         println!("{negative}");
+        let restored_preview = self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
+        let restored = self.draft_report(DRAFT_CHECK, &["--parity"], true)?;
+        verify_draft_report(&restored_preview, &restored, &[GENERATED_DRAFT_CASES[2]])?;
+        ensure!(
+            restored["owner_revision_sha256"] == run["owner_revision_sha256"],
+            "Disposable mutation did not restore owner source revision"
+        );
+        println!("{restored}");
+        Ok(())
+    }
+
+    fn verify_generated_api_owner_edits(&self) -> Result<()> {
+        let root = self.source.join("crates/modules").join(GENERATED_API_OWNER);
+        let source = root.join("tests/record/graphql/rest.rs");
+        let manifest = root.join("Cargo.toml");
+        let original_test = fs::read_to_string(&source)?;
+        let original_manifest = fs::read_to_string(&manifest)?;
+        let original = self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
+        // A real handwritten test remains in the owner package, but is not
+        // a reviewed operation case. If selection widens to a suite, it fails.
+        fs::write(
+            &source,
+            format!(
+                "{original_test}\n#[test]\nfn handwritten_owner_case_not_in_parity() {{\n    panic!(\"unreviewed owner test must not run\");\n}}\n"
+            ),
+        )?;
+        fs::write(
+            &manifest,
+            format!("{original_manifest}\n# Maintainer's local API recipe note.\n"),
+        )?;
+        let evidence = (|| -> Result<()> {
+            let edited = self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
+            ensure!(
+                edited["owner_revision_sha256"] != original["owner_revision_sha256"],
+                "Handwritten owner edit must change the reported source revision"
+            );
+            for command in owner_rerun_commands() {
+                self.unchanged(&command, "already exists", false)?;
+            }
+            for command in owner_unreviewed_commands() {
+                self.unchanged(&command, "Unsupported API selection", false)?;
+            }
+            let selected = self.draft_report(DRAFT_CHECK, &["--parity"], true)?;
+            verify_draft_report(&edited, &selected, &[GENERATED_DRAFT_CASES[2]])?;
+            println!("{selected}");
+            Ok(())
+        })();
+        fs::write(source, original_test)?;
+        fs::write(manifest, original_manifest)?;
+        evidence?;
+        let restored = self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
+        ensure!(
+            restored == original,
+            "Handwritten owner edit cleanup changed the original selected plan"
+        );
+        println!(
+            "Both scaffold aliases refused preview/apply over edited owner; exact reviewed parity passed without running the handwritten case."
+        );
+        Ok(())
+    }
+
+    fn verify_generated_api_omissions(&self) -> Result<()> {
+        self.generate_with_matching_previews(IDENTITY_API_FIXTURE)?;
+        let identity = self
+            .source
+            .join("crates/modules/rustok-scaffold-matrix-identity-api");
+        let cargo: toml::Value = toml::from_str(&fs::read_to_string(identity.join("Cargo.toml"))?)?;
+        ensure!(
+            cargo
+                .get("package")
+                .and_then(|p| p.get("metadata"))
+                .and_then(|m| m.get("rustok"))
+                .and_then(|m| m.get("api-tests"))
+                .is_none()
+                && !identity.join("src/controllers/mod.rs").exists()
+                && !identity.join("tests/record/graphql.rs").exists(),
+            "Identity-only scaffold unexpectedly publishes an API test"
+        );
+
+        self.generate_with_matching_previews(GRAPHQL_ONLY_FIXTURE)?;
+        let root = self
+            .source
+            .join("crates/modules/rustok-scaffold-matrix-graphql-only");
+        let cargo: toml::Value = toml::from_str(&fs::read_to_string(root.join("Cargo.toml"))?)?;
+        let manifest: toml::Value =
+            toml::from_str(&fs::read_to_string(root.join("rustok-module.toml"))?)?;
+        ensure!(
+            !root.join("src/controllers/mod.rs").exists()
+                && !root.join("tests/record/graphql/rest.rs").exists()
+                && cargo["dependencies"].get("axum").is_none()
+                && cargo["features"].get("rest").is_none()
+                && manifest["provides"].get("http").is_none(),
+            "GraphQL-only emitted an unselected REST adapter"
+        );
+        let tree: Vec<_> = GENERATED_API_TREE_ARGS
+            .iter()
+            .map(|arg| match *arg {
+                GENERATED_API_OWNER => "rustok-scaffold-matrix-graphql-only",
+                "graphql,rest" => "graphql",
+                _ => *arg,
+            })
+            .collect();
+        self.generated_api_graph(
+            &tree,
+            &[
+                "rustok-scaffold-matrix-graphql-only-admin",
+                "rustok-scaffold-matrix-graphql-only-storefront",
+            ],
+        )?;
+        let preview = self.draft_report(GRAPHQL_ONLY_CHECK, &["--dry-run"], true)?;
+        let run = self.draft_report(GRAPHQL_ONLY_CHECK, &[], true)?;
+        verify_draft_report(&preview, &run, &[GENERATED_DRAFT_CASES[0]])?;
+        println!("{run}");
+        for flags in [
+            &["--contract", "rest", "--dry-run"][..],
+            &["--parity", "--dry-run"],
+            &["--cross-transport", "rest-to-graphql", "--dry-run"],
+            &["--cross-transport", "graphql-to-rest", "--dry-run"],
+        ] {
+            self.unchanged(
+                &[GRAPHQL_ONLY_CHECK, flags].concat(),
+                "Unsupported API selection",
+                false,
+            )?;
+        }
+        println!(
+            "Identity and GraphQL-only omissions verified; all four unselected operation checks refused."
+        );
         Ok(())
     }
 
@@ -1247,6 +1480,8 @@ impl Matrix {
             ],
         )?;
         self.verify_draft_operation()?;
+        self.verify_generated_api_owner_edits()?;
+        self.verify_generated_api_omissions()?;
         let mut cases = vec![(GENERATED_PUBLIC_TEST, false)];
         if postgres {
             cases.extend([
@@ -1918,9 +2153,67 @@ mod generated_api_tests {
     use super::*;
 
     #[test]
+    fn generated_draft_report_requires_every_reviewed_case_once() {
+        let selected = serde_json::to_value(GENERATED_DRAFT_CASES).unwrap();
+        let preview = serde_json::json!({
+            "plan": {"commands": ["exact"]},
+            "selected": selected,
+            "owner_revision_sha256": "a".repeat(64)
+        });
+        let mut run = preview.clone();
+        run["results"] =
+            serde_json::json!(GENERATED_DRAFT_CASES.map(
+                |(kind, case)| serde_json::json!({"check":kind, "case":case, "status":"passed"})
+            ));
+        run["totals"] = serde_json::json!({
+            "selected":5, "passed":5, "failed":0, "missing":0, "unverified":0
+        });
+        verify_draft_report(&preview, &run, &GENERATED_DRAFT_CASES).unwrap();
+        for change in [
+            ("case", serde_json::json!("unreviewed")),
+            ("check", serde_json::json!("rest")),
+            ("status", serde_json::json!("missing")),
+        ] {
+            let mut drift = run.clone();
+            drift["results"][0][change.0] = change.1;
+            assert!(verify_draft_report(&preview, &drift, &GENERATED_DRAFT_CASES).is_err());
+        }
+        let mut duplicate = run.clone();
+        duplicate["results"][1] = duplicate["results"][0].clone();
+        assert!(verify_draft_report(&preview, &duplicate, &GENERATED_DRAFT_CASES).is_err());
+        run["totals"]["unverified"] = serde_json::json!(1);
+        assert!(verify_draft_report(&preview, &run, &GENERATED_DRAFT_CASES).is_err());
+    }
+
+    #[test]
     fn generated_api_preview_selects_only_named_target_and_same_negative_command() {
         let online = generated_api_preview(false, false);
         let offline = generated_api_preview(true, false);
+        assert_eq!(
+            online["operation_cases"],
+            serde_json::to_value(GENERATED_DRAFT_CASES).unwrap()
+        );
+        assert_eq!(
+            online["comparison_restored"],
+            online["comparison_negative"]["command"]
+        );
+        assert_eq!(
+            online["owner_edit_controls"]["reruns_refused"],
+            serde_json::to_value(owner_rerun_commands()).unwrap()
+        );
+        assert_eq!(
+            online["owner_edit_controls"]["unreviewed_refused"],
+            serde_json::to_value(owner_unreviewed_commands()).unwrap()
+        );
+        assert_eq!(owner_rerun_commands().len(), 4);
+        assert_eq!(owner_unreviewed_commands().len(), 2);
+        assert_eq!(
+            online["omission_controls"]["graphql_only_refused"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
         assert_eq!(online["positive"], online["negative"]["command"]);
         assert_eq!(offline["positive"], offline["negative"]["command"]);
         assert_eq!(online["external_services"], serde_json::json!([]));

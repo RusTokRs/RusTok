@@ -410,6 +410,16 @@ forbidMarkers("apps/next-admin/src/shared/ui/shadcn/sheet.tsx", [
 requireMarkers("apps/next-admin/src/shared/ui/shadcn/sidebar.tsx", [
   "mobileSheetId", "state !== 'collapsed' || isMobile", "slot='sidebar'",
 ]);
+requireMarkers("apps/next-admin/src/shared/ui/shadcn/tooltip.tsx", [
+  "popover='manual'", ".showPopover()", ".hidePopover()", "data-sidebar-tooltip-anchor", "Escape",
+]);
+forbidMarkers("apps/next-admin/src/shared/ui/shadcn/tooltip.tsx", [
+  "@radix-ui/react-tooltip", "style=", "getBoundingClientRect", "document.createElement",
+]);
+requireMarkers("apps/next-admin/src/styles/globals.css", [
+  "anchor-scope: --sidebar-tooltip-anchor", "anchor-name: --sidebar-tooltip-anchor",
+  "position-anchor: --sidebar-tooltip-anchor", "position-area: right center",
+]);
 requireMarkers("apps/next-admin/src/shared/ui/shadcn/infobar.tsx", [
   "mobileSheetId", "slot='infobar'",
 ]);

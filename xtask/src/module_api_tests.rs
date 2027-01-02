@@ -352,27 +352,28 @@ fn observation(success: bool, stdout: &str, case: &str) -> (&'static str, &'stat
     if success && verify_exact_library_result(stdout, case).is_ok() {
         return ("passed", "one exact passing case");
     }
-    if success
-        && stdout
+    let test_lines = || {
+        stdout
             .lines()
-            .any(|l| l.starts_with("test result: ok. 0 passed; 0 failed; 0 ignored;"))
+            .filter(|line| line.starts_with("test ") && !line.starts_with("test result:"))
+    };
+    let summaries = || {
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("test result:"))
+    };
+    if success
+        && test_lines().count() == 0
+        && summaries().count() == 1
+        && summaries().any(|l| l.starts_with("test result: ok. 0 passed; 0 failed; 0 ignored;"))
     {
         return ("missing", "zero matching tests");
     }
     if !success
-        && stdout
-            .lines()
-            .filter(|line| line.starts_with("test result:"))
-            .count()
-            == 1
-        && stdout
-            .lines()
+        && summaries().count() == 1
+        && summaries()
             .any(|line| line.starts_with("test result: FAILED. 0 passed; 1 failed; 0 ignored;"))
-        && stdout
-            .lines()
-            .filter(|line| *line == format!("test {case} ... FAILED"))
-            .count()
-            == 1
+        && test_lines().eq([format!("test {case} ... FAILED").as_str()])
     {
         // Only finite, fixed assertion categories cross the reporting boundary.
         for (marker, description) in [
@@ -438,6 +439,19 @@ mod tests {
             ("failed", "response field mismatch")
         );
         assert_eq!(observation(false, failure, "other").0, "unverified");
+        assert_eq!(
+            observation(false, &format!("test unexpected ... ok\n{failure}"), "a").0,
+            "unverified"
+        );
+        let empty = "test result: ok. 0 passed; 0 failed; 0 ignored;";
+        assert_eq!(
+            observation(true, &format!("{empty}\n{empty}"), "a").0,
+            "unverified"
+        );
+        assert_eq!(
+            observation(true, &format!("test a ... ok\n{empty}"), "a").0,
+            "unverified"
+        );
     }
 
     #[test]

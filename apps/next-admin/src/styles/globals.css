@@ -100,3 +100,26 @@
     background-position: 50% 0;
   }
 }
+
+/* Each sidebar row owns a scoped anchor. The native popover escapes the
+ * collapsed scroll viewport without runtime style attributes or CSS rules. */
+[data-slot='sidebar-menu-item'] {
+  anchor-scope: --sidebar-tooltip-anchor;
+}
+
+[data-sidebar-tooltip-anchor] {
+  anchor-name: --sidebar-tooltip-anchor;
+}
+
+[data-slot='sidebar-tooltip'] {
+  position: fixed;
+  position-anchor: --sidebar-tooltip-anchor;
+  position-area: right center;
+  position-try-fallbacks: flip-inline;
+  align-self: center;
+  justify-self: start;
+  inset: auto;
+  margin: 0 0 0 4px;
+  max-inline-size: min(18rem, 65vw);
+  overflow-wrap: anywhere;
+}
