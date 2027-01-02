@@ -18,16 +18,44 @@ POSTGRES = "generated-postgres-parity"
 CREATE = "blog-create-post"
 EDIT = "blog-edit-post"
 BLOG_PG = "blog-postgres"
+FBA = "generated-fba"
+RESPONSE = "response-utility"
+PG_FIXTURE = "postgres-fixture-utility"
 JOBS = {
     SQLITE: ["cargo", "xtask", "module", "verify-scaffold", "--generated-api-tests-only"],
     POSTGRES: ["cargo", "xtask", "module", "verify-scaffold", "--generated-api-postgres-parity-only", "--postgres"],
     CREATE: ["cargo", "xtask", "module", "test", "blog", "--operation", "create_post", "--json"],
     EDIT: ["cargo", "xtask", "module", "test", "blog", "--operation", "edit_post", "--json"],
     BLOG_PG: ["cargo", "xtask", "module", "test", "blog", "--operation", "create_post", "--profile", "database", "--json"],
+    FBA: ["cargo", "xtask", "module", "verify-scaffold", "--generated-fba-api-tests-only"],
+}
+RESPONSE_CASES = (
+    "correct_status_cannot_hide_invalid_json",
+    "typed_paths_distinguish_missing_null_and_wrong_shape_without_leaking_values",
+    "status_body_limit_and_collection_fail_closed", "formats_are_explicit",
+    "malformed_pointer_cannot_pass_missing_check", "graphql_errors_and_partial_data_are_independent",
+    "mounted_adapter_rejects_invalid_json_and_stream_failures",
+    "malformed_graphql_envelopes_cannot_claim_no_errors",
+    "duplicate_json_members_cannot_be_collapsed_into_a_successful_assertion",
+    "absence_does_not_hide_malformed_array_indices_or_wrong_container_types",
+    "media_type_rejects_ambiguous_and_malformed_headers", "equal_invalid_http_statuses_do_not_pass",
+    "mounted_adapter_rejects_duplicate_headers_and_bounds_multi_chunk_streams",
+)
+PG_FIXTURE_CASES = tuple("postgres_fixture::tests::" + name for name in (
+    "group_rejects_duplicate_names_before_acquisition", "group_rejects_empty_request_before_acquisition",
+    "group_error_names_failed_acquisition_and_only_confirmed_databases_without_payloads",
+    "work_and_cleanup_failures_preserve_typed_details_without_logging_payloads",
+    "uncertain_child_reap_retains_database_and_primary_failure", "cleanup_failure_cannot_be_hidden_by_successful_work",
+))
+UTILITY_COMMANDS = {
+    RESPONSE: [["cargo","test","--locked","-p","rustok-test-utils","--no-default-features","--features","axum",
+                "--test","response",case,"--","--exact"] for case in RESPONSE_CASES],
+    PG_FIXTURE: [["cargo","test","--locked","-p","rustok-test-utils","--lib",case,"--","--exact"] for case in PG_FIXTURE_CASES],
 }
 NATIVE = (SQLITE, POSTGRES)
 BLOG = (CREATE, EDIT, BLOG_PG)
-ALL = NATIVE + BLOG
+OPERATIONS = NATIVE + BLOG + (FBA,)
+ALL = OPERATIONS + (RESPONSE, PG_FIXTURE)
 UTILITY = "crates/utils/rustok-test-utils/"
 BLOG_ROOT = "crates/modules/rustok-blog/"
 SHARED = {
@@ -91,9 +119,13 @@ def clean_path(value):
 def affected(path):
     """Reviewed routing only; unrelated owner files do not trigger a suite."""
     if path in SHARED:
-        return ALL, "shared operation planner or locked graph"
-    if path.startswith(UTILITY + "src/") or path == UTILITY + "Cargo.toml":
-        return ALL, "shared fixture/response utility"
+        return OPERATIONS, "shared operation planner or locked graph"
+    if path.startswith(UTILITY + "src/") or path.startswith(UTILITY + "tests/response") or path == UTILITY + "Cargo.toml":
+        return ALL, "shared fixture/response utility and exact utility contracts"
+    if path == "xtask/src/scaffold/fba.rs" or path.startswith("xtask/src/scaffold/fba/"):
+        return (FBA,), "selected generated FBA binding"
+    if path in {"xtask/src/scaffold/backend.rs", "xtask/src/scaffold/persistence.rs", "xtask/src/scaffold/options.rs", "xtask/src/scaffold/matrix.rs"}:
+        return NATIVE + (FBA,), "shared native/FBA generator or acceptance harness"
     if path in NATIVE_FILES or path.startswith(NATIVE_TEMPLATE) or path.startswith("xtask/src/scaffold/goldens/plan-api-"):
         return NATIVE, "generated native operation template or acceptance harness"
     if path.startswith(BLOG_ROOT):
@@ -121,16 +153,16 @@ def plan_for(paths, revision=None):
         for job in jobs:
             routed[job].append({"path": path, "reason": reason})
     selected = [
-        {"id": job, "argv": JOBS[job], "reasons": routed[job],
+        {"id": job, **({"commands": UTILITY_COMMANDS[job]} if job in UTILITY_COMMANDS else {"argv": JOBS[job]}), "reasons": routed[job],
          "external_services": ["disposable loopback PostgreSQL"] if job in {POSTGRES, BLOG_PG} else [],
          "starts_platform_host": False, "starts_ui_host": False,
-         "evidence": "redacted operation cases and required negative controls" if job in NATIVE else "reviewed operation case results"}
+         "evidence": "redacted operation cases and required negative controls" if job in NATIVE or job == FBA else "exact utility case results" if job in UTILITY_COMMANDS else "reviewed operation case results"}
         for job in ALL if routed[job]
     ]
     return {"schema": 1, "revision": revision, "selected": selected,
             "omitted_jobs": [{"id": job, "reason": "no reviewed affected path"} for job in ALL if not routed[job]],
             "omitted_paths": omitted_paths,
-            "scope": "generated native draft parity and reviewed Blog pilot operations; no full scaffold, workspace or platform suite"}
+            "scope": "generated native draft parity, selected FBA binding, reviewed Blog pilot and exact utility contracts; no full scaffold, workspace or platform suite"}
 
 
 def changed_paths(base, head):
@@ -258,7 +290,41 @@ def generated_result(job, output):
     return {"source_snapshot_sha256": snapshots[0], "reports": reports}
 
 
+def utility_result(command, output, success):
+    case = command[command.index("--") - 1]
+    named = [line for line in output.splitlines() if line.startswith("test ") and not line.startswith("test result:")]
+    totals = [line for line in output.splitlines() if line.startswith("test result:")]
+    require(success and named == [f"test {case} ... ok"] and len(totals) == 1
+            and totals[0].startswith("test result: ok. 1 passed; 0 failed; 0 ignored;"), "exact utility case failed or missing")
+    return {"case": case, "status": "passed"}
+
+
+def fba_result(output):
+    snapshots = [line.rsplit(" ", 1)[-1] for line in output.splitlines()
+                 if line.startswith("Scaffold matrix source snapshot SHA-256 ")]
+    require(len(snapshots) == 1 and HASH.fullmatch(snapshots[0]), "missing FBA snapshot")
+    for marker in [
+        "Generated API contract generated_fba_admin_graphql_receipts: 1 passed, 0 failed.",
+        "Disposable response regression rejected by the generated FBA create response title assertion.",
+        "Disposable FBA Channel-authoring coupling rejected at the independent owner assertion.",
+        "Generated FBA admin GraphQL receipt contract passed; disposable response regression rejected.",
+    ]:
+        require(marker in output, "missing reviewed FBA positive or negative control")
+    return {"source_snapshot_sha256": snapshots[0], "case": "generated_fba_admin_graphql_receipts",
+            "status": "passed", "controls": ["response mismatch rejected", "Channel-authoring coupling rejected"]}
+
+
 def execute(job):
+    if job in UTILITY_COMMANDS:
+        results = []
+        for argv in UTILITY_COMMANDS[job]:
+            result = run(argv)
+            results.append(utility_result(argv, result.stdout, result.returncode == 0))
+        return {"cases": results}
+    if job == FBA:
+        result = run(JOBS[job])
+        require(result.returncode == 0, "selected FBA profile failed")
+        return fba_result(result.stdout)
     if job in NATIVE:
         result = run(JOBS[job])
         require(result.returncode == 0, "selected generated profile failed; inspect locally using its exact command")

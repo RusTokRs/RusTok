@@ -24,12 +24,17 @@ class AffectedSelection(unittest.TestCase):
 
     def test_utility_and_shared_planner_select_known_cases(self):
         for path in ["crates/utils/rustok-test-utils/src/response.rs", "xtask/src/module_api_tests.rs", "Cargo.lock"]:
-            self.assertEqual(self.ids(path, path), list(M.ALL))
-        for job in M.plan_for(["Cargo.lock"])["selected"]:
+            expected = M.ALL if path.startswith(M.UTILITY) else M.OPERATIONS
+            self.assertEqual(self.ids(path, path), list(expected))
+        self.assertEqual(self.ids("xtask/src/scaffold/fba/admin_api_tests.rs.in"), [M.FBA])
+        for job in M.plan_for(["crates/utils/rustok-test-utils/src/response.rs"])["selected"]:
             self.assertFalse(job["starts_platform_host"])
             self.assertFalse(job["starts_ui_host"])
-            self.assertNotIn("--workspace", job["argv"])
-            self.assertTrue("--generated-api" in " ".join(job["argv"]) or "--operation" in job["argv"])
+            if "commands" in job:
+                self.assertTrue(all(command[-1] == "--exact" and "--workspace" not in command for command in job["commands"]))
+            else:
+                self.assertNotIn("--workspace", job["argv"])
+                self.assertTrue("--generated-" in " ".join(job["argv"]) or "--operation" in job["argv"])
 
     def test_outside_scope_and_unreviewed_examples_are_explicitly_omitted(self):
         plan = M.plan_for(["apps/next-admin/package.json", "crates/modules/rustok-navigation/src/controllers.rs"])
@@ -80,6 +85,16 @@ class RedactedEvidence(unittest.TestCase):
                 mutate(report)
                 with self.assertRaises(ValueError):
                     M.compact_report(report)
+
+    def test_utility_and_fba_controls_require_exact_evidence(self):
+        command = M.UTILITY_COMMANDS[M.RESPONSE][0]
+        name = command[command.index("--") - 1]
+        ok = f"test {name} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;"
+        self.assertEqual(M.utility_result(command, ok, True)["status"], "passed")
+        with self.assertRaises(ValueError):
+            M.utility_result(command, ok + "\n" + ok, True)
+        with self.assertRaises(ValueError):
+            M.fba_result("Scaffold matrix source snapshot SHA-256 " + "a"*64)
 
     def test_pg_packet_requires_three_controls_and_each_direction(self):
         report = self.report()
