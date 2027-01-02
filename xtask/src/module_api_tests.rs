@@ -27,6 +27,8 @@ struct Operation {
     cases: BTreeMap<String, String>,
     #[serde(default)]
     database: Option<String>,
+    #[serde(default)]
+    database_check: Option<String>,
 }
 
 fn unique(values: &[String]) -> bool {
@@ -97,6 +99,16 @@ impl Operation {
                     .all(|name| name.split("::").all(exact_test_identifier)),
             "Missing, duplicate or unsupported API case"
         );
+        ensure!(
+            self.database
+                .as_ref()
+                .is_none_or(|case| case.split("::").all(exact_test_identifier))
+                && self
+                    .database_check
+                    .as_ref()
+                    .is_none_or(|kind| self.database.is_some() && self.cases.contains_key(kind)),
+            "Unreviewed PostgreSQL operation comparison"
+        );
         Ok(())
     }
 }
@@ -163,12 +175,28 @@ impl Selection<'_> {
                 .database
                 .as_deref()
                 .context("No reviewed PostgreSQL case for this operation")?;
+            let kind = recipe.database_check.as_deref().unwrap_or("database");
             ensure!(
-                self.check.is_none() && self.case.is_none_or(|v| v == case),
+                self.check.is_none_or(|value| value == kind) && self.case.is_none_or(|v| v == case),
                 "Unsupported database selection"
             );
-            labels.push(("database", case));
-            build_module_database_test_plan(&path, &manifest, slug, spec, &workspace, case)?
+            labels.push((kind, case));
+            let mut reviewed =
+                build_module_database_test_plan(&path, &manifest, slug, spec, &workspace, case)?;
+            let fixture = &reviewed
+                .database_case
+                .as_ref()
+                .expect("reviewed database plan")
+                .fixture;
+            if recipe.database_check.is_some() {
+                ensure!(
+                    fixture.features == recipe.features,
+                    "Database comparison fixture features differ from the reviewed operation"
+                );
+            }
+            // The API report consumes the same redacted effect counters as integration.
+            reviewed.commands[0].argv.push("--show-output".into());
+            reviewed
         } else {
             let mut commands = Vec::new();
             for (kind, name) in &recipe.cases {

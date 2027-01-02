@@ -28,7 +28,7 @@ mod selected_next_storefront_api;
 mod selected_public_projection_api;
 mod selected_standalone_form_api;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-remote-tls-api-tests-only | --generated-remote-release-api-tests-only | --generated-remote-package-api-tests-only | --generated-native-control-plane-api-tests-only | --generated-native-server-publication-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-public-tls-projection-api-tests-only | --generated-selected-fba-broker-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-fba-tls-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)] [--compile-only (selected FBA broker profile only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-api-postgres-parity-only | --generated-fba-api-tests-only | --generated-mounted-api-tests-only | --generated-public-mounted-api-tests-only | --generated-fba-public-mounted-api-tests-only | --generated-fba-public-collection-api-tests-only | --generated-port-api-tests-only | --generated-remote-port-api-tests-only | --generated-remote-tls-api-tests-only | --generated-remote-release-api-tests-only | --generated-remote-package-api-tests-only | --generated-native-control-plane-api-tests-only | --generated-native-server-publication-tests-only | --generated-selected-public-projection-api-tests-only | --generated-selected-fba-public-projection-api-tests-only | --generated-selected-fba-public-tls-projection-api-tests-only | --generated-selected-fba-broker-api-tests-only | --generated-selected-fba-admin-api-tests-only | --generated-selected-fba-tls-api-tests-only | --generated-selected-standalone-form-api-tests-only | --generated-selected-next-admin-api-tests-only | --generated-selected-next-storefront-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)] [--compile-only (selected FBA broker profile only)]";
 
 const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
 const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
@@ -56,6 +56,8 @@ const DRAFT_CHECK: &[&str] = &[
     "draft",
     "--json",
 ];
+const GENERATED_POSTGRES_PARITY_TEST: &str = "graphql::rest::postgres_draft_parity";
+const POSTGRES_PARITY_FLAGS: &[&str] = &["--profile", "database", "--parity"];
 const GRAPHQL_ONLY_FIXTURE: &[&str] = &[
     "scaffold_matrix_graphql_only",
     "--with-db",
@@ -294,6 +296,23 @@ fn verify_draft_report(
     Ok(())
 }
 
+fn generated_postgres_parity_preview(offline: bool) -> serde_json::Value {
+    let command = [DRAFT_CHECK, POSTGRES_PARITY_FLAGS].concat();
+    serde_json::json!({
+        "profile": "generated-api-postgres-parity-only",
+        "operation": "draft",
+        "case": GENERATED_POSTGRES_PARITY_TEST,
+        "fixture": GENERATED_API_FIXTURE,
+        "dependency_graph": preview_cargo(offline, "tree", GENERATED_API_TREE_ARGS),
+        "positive": command,
+        "negative": { "command": command, "expected_failure": "response field mismatch" },
+        "restored": command,
+        "external_services": [crate::validation_runner::DISPOSABLE_POSTGRES_URL_ENV],
+        "database": "four exclusively created PostgreSQL databases",
+        "omissions": ["SQLite suite", "UI hosts", "other PostgreSQL operations"]
+    })
+}
+
 fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
     let cargo = |command: &str, args: &[&str]| preview_cargo(offline, command, args);
     let postgres_commands = if postgres {
@@ -388,6 +407,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--postgres" if !generated_postgres => generated_postgres = true,
             "--compile-only" if !compile_only => compile_only = true,
             "--generated-api-tests-only"
+            | "--generated-api-postgres-parity-only"
             | "--generated-fba-api-tests-only"
             | "--generated-mounted-api-tests-only"
             | "--generated-public-mounted-api-tests-only"
@@ -430,6 +450,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let generated_api = matches!(
         profile,
         Some("--generated-api-tests-only" | "--generated-fba-api-tests-only")
+    );
+    let postgres_parity = profile == Some("--generated-api-postgres-parity-only");
+    ensure!(
+        !postgres_parity || generated_postgres || dry_run,
+        "Generated PostgreSQL parity requires explicit --postgres"
     );
     let mounted_api = profile == Some("--generated-mounted-api-tests-only");
     let port_api = profile == Some("--generated-port-api-tests-only");
@@ -477,6 +502,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     let selected_next_storefront_api =
         profile == Some("--generated-selected-next-storefront-api-tests-only");
     let explicit_api = generated_api
+        || postgres_parity
         || mounted_api
         || public_mounted_api
         || port_api
@@ -516,7 +542,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         "Usage: {USAGE}"
     );
     let preview = || {
-        if mounted_api {
+        if postgres_parity {
+            generated_postgres_parity_preview(offline)
+        } else if mounted_api {
             mounted_api::preview(offline, generated_postgres)
         } else if selected_next_storefront_api {
             selected_next_storefront_api::preview(offline, generated_postgres)
@@ -566,7 +594,9 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&preview())?);
         return Ok(());
     }
-    if generated_postgres {
+    if postgres_parity {
+        crate::validation_runner::disposable_postgres_url()?;
+    } else if generated_postgres {
         ensure!(
             std::env::var(GENERATED_POSTGRES_URL).is_ok_and(|url| {
                 url.starts_with("postgres://") || url.starts_with("postgresql://")
@@ -659,7 +689,12 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         cli.success(),
         "Disposable scaffold CLI build exited with {cli}"
     );
-    if profile == Some("--generated-api-tests-only") {
+    if postgres_parity {
+        matrix.generated_postgres_parity()?;
+        println!(
+            "Generated draft PostgreSQL parity and both cross-transport directions passed; negative control rejected and restored."
+        );
+    } else if profile == Some("--generated-api-tests-only") {
         matrix.generated_api_tests(generated_postgres)?;
         if generated_postgres {
             println!(
@@ -1346,6 +1381,76 @@ impl Matrix {
             restored["owner_revision_sha256"] == run["owner_revision_sha256"],
             "Disposable mutation did not restore owner source revision"
         );
+        println!("{restored}");
+        Ok(())
+    }
+
+    fn generated_postgres_parity(&self) -> Result<()> {
+        self.generate_with_matching_previews(GENERATED_API_FIXTURE)?;
+        self.generated_api_graph(
+            GENERATED_API_TREE_ARGS,
+            &[
+                "rustok-scaffold-matrix-localized-admin",
+                "rustok-scaffold-matrix-localized-storefront",
+            ],
+        )?;
+        let flags = POSTGRES_PARITY_FLAGS;
+        let preview = self.draft_report(DRAFT_CHECK, &[flags, &["--dry-run"]].concat(), true)?;
+        let expected = [("parity", GENERATED_POSTGRES_PARITY_TEST)];
+        let run = self.draft_report(DRAFT_CHECK, flags, true)?;
+        verify_draft_report(&preview, &run, &expected)?;
+        ensure!(
+            run["profile"] == "database"
+                && run["database"] == "disposable-postgres"
+                && run["plan"]["database_case"]["fixture"]["features"]
+                    == serde_json::json!(["graphql", "rest"]),
+            "PostgreSQL parity did not use the reviewed database profile"
+        );
+        println!("{run}");
+        for selection in [
+            &["--contract", "rest", "--dry-run"][..],
+            &["--contract", "graphql", "--dry-run"],
+            &["--cross-transport", "rest-to-graphql", "--dry-run"],
+            &["--case", "graphql::rest::draft_parity", "--dry-run"],
+        ] {
+            self.unchanged(
+                &[DRAFT_CHECK, &["--profile", "database"], selection].concat(),
+                "Unsupported database selection",
+                false,
+            )?;
+        }
+        let source = self
+            .source
+            .join("crates/modules")
+            .join(GENERATED_API_OWNER)
+            .join("src/graphql/types.rs");
+        let original = fs::read_to_string(&source)?;
+        let marker = "title: view.title,";
+        ensure!(
+            original.matches(marker).count() == 1,
+            "Expected one title mapping"
+        );
+        fs::write(
+            &source,
+            original.replace(
+                marker,
+                "title: String::from(\"wrong scaffold response title\"),",
+            ),
+        )?;
+        let negative = self.draft_report(DRAFT_CHECK, flags, false);
+        fs::write(source, original)?;
+        let negative = negative?;
+        ensure!(
+            negative["selected"] == serde_json::to_value(expected)?
+                && negative["totals"]
+                    == serde_json::json!({"selected":1,"passed":0,"failed":1,"missing":0,"unverified":0})
+                && negative["results"][0]["case"] == GENERATED_POSTGRES_PARITY_TEST
+                && negative["results"][0]["observed"] == "response field mismatch",
+            "Expected exact PostgreSQL comparison disagreement, not fixture failure: {negative}"
+        );
+        println!("{negative}");
+        let restored = self.draft_report(DRAFT_CHECK, flags, true)?;
+        verify_draft_report(&preview, &restored, &expected)?;
         println!("{restored}");
         Ok(())
     }
@@ -2151,6 +2256,19 @@ mod tests {
 #[cfg(test)]
 mod generated_api_tests {
     use super::*;
+
+    #[test]
+    fn generated_postgres_parity_preview_is_one_reviewed_operation() {
+        let plan = generated_postgres_parity_preview(false);
+        assert_eq!(plan["case"], GENERATED_POSTGRES_PARITY_TEST);
+        assert_eq!(plan["positive"], plan["negative"]["command"]);
+        assert_eq!(plan["positive"], plan["restored"]);
+        assert_eq!(
+            plan["positive"],
+            serde_json::to_value([DRAFT_CHECK, POSTGRES_PARITY_FLAGS].concat()).unwrap()
+        );
+        assert!(command(&["--generated-api-postgres-parity-only".into()]).is_err());
+    }
 
     #[test]
     fn generated_draft_report_requires_every_reviewed_case_once() {
