@@ -308,7 +308,7 @@ fn generated_postgres_parity_preview(offline: bool) -> serde_json::Value {
         "reviewed_selection": "resolved graph and fixture digest pinned via --expect-selection; stale selection refused",
         "case": GENERATED_POSTGRES_PARITY_TEST,
         "fixture": GENERATED_API_FIXTURE,
-        "dependency_graph": preview_cargo(offline, "tree", GENERATED_API_TREE_ARGS),
+        "dependency_graph": preview_cargo(offline, "tree", &api_tree_args(GENERATED_API_OWNER, "graphql,rest")),
         "positive": command,
         "negative": { "command": command, "expected_failure": "response field mismatch" },
         "restored": command,
@@ -1528,7 +1528,7 @@ impl Matrix {
     fn generated_postgres_parity(&self) -> Result<()> {
         self.generate_with_matching_previews(GENERATED_API_FIXTURE)?;
         self.generated_api_graph(
-            GENERATED_API_TREE_ARGS,
+            &api_tree_args(GENERATED_API_OWNER, "graphql,rest"),
             &[
                 "rustok-scaffold-matrix-localized-admin",
                 "rustok-scaffold-matrix-localized-storefront",
