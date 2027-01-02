@@ -157,7 +157,12 @@ passed 19/19 Next Admin cases; [Storefront CI 53221530869](https://github.com/Ru
 passed 98/98 before PR #4969 merged. The authenticated module-navigation
 fixture now runs the enforced policy for real browser login, module admission
 and sidebar disclosure interactions. The shell disclosure no longer measures
-dimensions or writes style attributes through Radix Collapsible. Other
+dimensions or writes style attributes through Radix Collapsible. The first authenticated run
+found blocked script and style-element dependencies, while all 19 public
+and policy cases passed. Radix ScrollArea injects an unnonced scrollbar
+stylesheet on page mount; the shared viewport now uses native overflow,
+with a keyboard-scroll regression. The remaining script dependency and
+scoped rerun are pending. Other
 authenticated overlays, default enforcement and real-service/deployed
 acceptance remain open; the fixture is not deployed evidence.
 

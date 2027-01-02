@@ -12,7 +12,11 @@ const brandId = 'a4444444-4444-4444-8444-444444444444';
 // from Auth.js sign-in to the authenticated dashboard. No URL query, CSS
 // value, script sample or user data is retained.
 async function observeStrictPolicy(page: Page) {
-  const violations: { directive: string; tag: string; slot: string }[] = [];
+  type Violation = {
+    directive: string; tag: string; slot: string;
+    blockedKind: string; source: string; line: number; column: number;
+  };
+  const violations: Violation[] = [];
   const documents: { status: number; nonce: boolean; strict: boolean; noStore: boolean }[] = [];
   await page.exposeBinding('__navigationCspViolation', (_source, violation) => {
     if (violations.length < 40) violations.push(violation);
@@ -22,11 +26,22 @@ async function observeStrictPolicy(page: Page) {
       if (event.disposition !== 'enforce') return;
       const target = event.target instanceof Element ? event.target : null;
       void (window as unknown as {
-        __navigationCspViolation: (value: { directive: string; tag: string; slot: string }) => Promise<void>
+        __navigationCspViolation: (value: Violation) => Promise<void>
       }).__navigationCspViolation({
         directive: event.effectiveDirective,
         tag: target?.tagName ?? 'document',
-        slot: target?.getAttribute('data-slot')?.slice(0, 64) ?? ''
+        slot: target?.getAttribute('data-slot')?.slice(0, 64) ?? '',
+        blockedKind: ['eval', 'wasm-eval', 'inline'].includes(event.blockedURI) ? event.blockedURI : 'resource',
+        source: (() => {
+          try {
+            const url = new URL(event.sourceFile);
+            return url.origin === location.origin && /^\/_next\/static\/chunks\/[a-zA-Z0-9._/-]+$/.test(url.pathname)
+              ? url.pathname.slice(0, 160)
+              : 'other';
+          } catch { return 'other'; }
+        })(),
+        line: event.lineNumber,
+        column: event.columnNumber
       });
     });
   });
@@ -259,7 +274,7 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
     if (scenario === 'login') {
       loginMode = 'unavailable';
       await page.reload();
-      await expect(page.getByRole('alert')).toContainText('Sign-in settings');
+      await expect(page.getByRole('alert').filter({ hasText: 'Sign-in settings' })).toBeVisible();
       await expect(page.locator('#tenant, #password')).toHaveCount(0);
       loginMode = 'fixed';
       await page.reload();
@@ -297,7 +312,7 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
       await expect(modules).toBeVisible();
       const controlledId = await platform.getAttribute('aria-controls');
       if (!controlledId) throw new Error('Missing disclosure ARIA association');
-      const controlled = sidebar.locator('[data-slot="collapsible-content"]').filter({ has: modules });
+      const controlled = sidebar.locator('[data-slot="collapsible-content"]').filter({ has: page.getByRole('link', { name: 'Modules', exact: true }) });
       await expect(controlled).toHaveAttribute('id', controlledId);
       await expect(controlled).not.toHaveAttribute('style', /.+/);
       await platform.press('Space');
@@ -306,6 +321,17 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
       await expect(sidebar.locator('[data-slot="collapsible-content"][style]')).toHaveCount(0);
       await toggle.click();
       await expect(sidebar).toHaveAttribute('data-state', 'collapsed');
+
+      // Shrink the real authenticated page so its contents overflow, then
+      // scroll using native keyboard semantics rather than measured thumb CSS.
+      await page.setViewportSize({ width: 1280, height: 220 });
+      const viewport = page.locator('[data-slot="scroll-area"]');
+      await expect(viewport).toHaveCount(1);
+      await expect(viewport).not.toHaveAttribute('style', /.+/);
+      await expect.poll(() => viewport.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0);
+      await viewport.focus();
+      await viewport.press('End');
+      await expect.poll(() => viewport.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
       return;
     }
 
