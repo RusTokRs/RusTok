@@ -1029,7 +1029,7 @@ pub fn router() -> crate::routes::ServerRouter {
 
 #[cfg(test)]
 mod tests {
-    use super::{CurrentUser, Permission, map_channel_error};
+    use super::{CurrentTenant, CurrentUser, Permission, map_channel_error};
     use axum::{http::StatusCode, response::IntoResponse};
     use rustok_channel::ChannelError;
     use uuid::Uuid;
@@ -1072,6 +1072,334 @@ mod tests {
             futures_util::poll!(&mut second).is_pending(),
             "REST mutation must not publish twice"
         );
+    }
+
+    // Exercise the host's real Channel/locale middleware, not an injected
+    // SiteLocaleAdmission. The mutation invokes the REST handler with an
+    // already admitted operator; credential extraction is not under test.
+    #[tokio::test]
+    async fn channel_locale_rest_update_reopens_warm_host_admission_and_fences_ws() {
+        use crate::{
+            context::TenantContextExtension,
+            middleware::{channel, locale},
+            models::{tenants, users},
+            services::{
+                cache_runtime::ensure_cache_service,
+                channel_cache_invalidation::CHANNEL_RESOLUTION_INVALIDATION_CHANNEL,
+                server_runtime_context::ServerRuntimeContext,
+            },
+        };
+        use axum::{
+            Extension, Json, Router,
+            body::{Body, to_bytes},
+            extract::{Path, State},
+            http::Request,
+            middleware as axum_middleware,
+            routing::get,
+        };
+        use rustok_api::{
+            AuthPrincipalKind, ChannelContext, ChannelResolutionSource, PortActor, PortContext,
+            RuntimeLocale, SiteLocaleAdmission, TenantContext, locale::RuntimeLocalePreferences,
+            request::ResolvedRequestLocale,
+        };
+        use rustok_channel::{ChannelService, CreateChannelInput, CreateChannelTargetInput};
+        use rustok_channel_ports::{
+            CHANNEL_LOCALE_POLICY_WRITE_CLAIM, ChannelLocalePolicy, ChannelLocaleProjection,
+            ReplaceChannelLocalePolicy, SharedChannelLocalePolicyPort,
+        };
+        use rustok_core::{SecurityActorKind, UserRole};
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_tenant_ports::TenantLocalePolicyPort;
+        use sea_orm::{ActiveModelTrait, Set};
+        use std::{sync::Arc, time::Duration};
+        use tower::ServiceExt;
+
+        async fn probe(
+            Extension(channel): Extension<crate::context::ChannelContextExtension>,
+            Extension(resolved): Extension<ResolvedRequestLocale>,
+            Extension(admission): Extension<SiteLocaleAdmission>,
+            Extension(proof): Extension<ChannelLocaleProjection>,
+        ) -> Json<(
+            ChannelContext,
+            String,
+            String,
+            Vec<String>,
+            ChannelLocaleProjection,
+        )> {
+            let scope = admission.channel_scope().expect("Channel-bound admission");
+            assert_eq!(scope.tenant_id, channel.0.tenant_id);
+            assert_eq!(scope.channel_id, channel.0.id);
+            assert_eq!(scope.slug, channel.0.slug);
+            assert_eq!(scope.revision, proof.configuration.revision);
+            let candidates = admission.exact_candidates(&resolved.effective_locale);
+            Json((
+                channel.0,
+                resolved.effective_locale,
+                admission.default_locale().to_owned(),
+                candidates,
+                proof,
+            ))
+        }
+        let db = rustok_test_utils::db::setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant_id = Uuid::new_v4();
+        let now = chrono::Utc::now();
+        let row = tenants::ActiveModel {
+            id: Set(tenant_id),
+            slug: Set(format!("warm-host-{tenant_id}")),
+            name: Set("Warm host locale".into()),
+            domain: Set(None),
+            settings: Set(serde_json::json!({})),
+            default_locale: Set("en".into()),
+            is_active: Set(true),
+            created_at: Set(now.into()),
+            updated_at: Set(now.into()),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let tenant = TenantContext {
+            id: row.id,
+            slug: row.slug,
+            name: row.name,
+            domain: row.domain,
+            settings: row.settings,
+            default_locale: row.default_locale,
+            is_active: row.is_active,
+        };
+        let operator = || CurrentUser {
+            user: users::Model::default_service_user(Uuid::new_v4(), tenant_id),
+            session_id: Uuid::new_v4(),
+            permissions: vec![Permission::SETTINGS_MANAGE],
+            inferred_role: UserRole::SuperAdmin,
+            actor_kind: SecurityActorKind::User,
+            principal_kind: AuthPrincipalKind::DirectUser,
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".into(),
+            access_token_expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            rbac_epoch: 0,
+            static_authority_revision: None,
+            oauth_credential: None,
+            module_policy_authority: None,
+        };
+        let owner = ChannelService::new(db.clone());
+        let port =
+            rustok_channel::locale_policy::in_process_channel_locale_policy_port(db.clone(), None);
+        let mut initial = Vec::new();
+        let tag = |raw| RuntimeLocale::new(raw).unwrap();
+        for (slug, host, language) in [
+            ("web-fr", "fr.example.test", "fr-FR"),
+            ("web-sr", "sr.example.test", "sr-Latn-RS"),
+        ] {
+            let channel = owner
+                .create_channel(CreateChannelInput {
+                    tenant_id,
+                    slug: slug.into(),
+                    name: slug.into(),
+                    settings: None,
+                })
+                .await
+                .unwrap();
+            owner
+                .add_target(
+                    channel.id,
+                    CreateChannelTargetInput {
+                        target_type: "web_domain".into(),
+                        value: host.into(),
+                        is_primary: true,
+                        settings: None,
+                    },
+                )
+                .await
+                .unwrap();
+            initial.push(
+                port.replace_publication_locale_policy(
+                    PortContext::new(
+                        tenant_id.to_string(),
+                        PortActor::user(operator().user.id.to_string()),
+                        "en",
+                        "warm-host-fixture",
+                    )
+                    .with_claim(CHANNEL_LOCALE_POLICY_WRITE_CLAIM)
+                    .with_deadline(Duration::from_secs(3)),
+                    channel.id,
+                    ReplaceChannelLocalePolicy {
+                        expected_revision: 0,
+                        policy: ChannelLocalePolicy::single(tag(language)),
+                    },
+                )
+                .await
+                .unwrap(),
+            );
+        }
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.cache.mode = rustok_cache::CacheDeploymentMode::Memory;
+        let ctx = ServerRuntimeContext::new(db, settings);
+        ctx.shared_insert::<Option<Arc<dyn TenantLocalePolicyPort>>>(None);
+        ctx.shared_insert::<Option<SharedChannelLocalePolicyPort>>(Some(port));
+        let cache = ensure_cache_service(&ctx);
+        let mut subscriber = cache
+            .invalidations()
+            .subscribe_local_channel(CHANNEL_RESOLUTION_INVALIDATION_CHANNEL);
+        let router = Router::new()
+            .route("/probe", get(probe))
+            .layer(axum_middleware::from_fn_with_state(
+                ctx.clone(),
+                locale::resolve_locale,
+            ))
+            .layer(axum_middleware::from_fn_with_state(
+                ctx.clone(),
+                channel::resolve,
+            ))
+            .layer(axum_middleware::from_fn(locale::prepare_locale));
+        let request = |host: &str| {
+            let mut req = Request::builder()
+                .uri("/probe")
+                .header("host", host)
+                .header("accept-language", "fr-FR")
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut()
+                .insert(TenantContextExtension(tenant.clone()));
+            req
+        };
+        let read = |host: &'static str, expected: &'static str, proof: ChannelLocaleProjection| {
+            let router = router.clone();
+            let req = request(host);
+            async move {
+                let response = router.oneshot(req).await.unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                assert_eq!(
+                    response.headers()["content-language"],
+                    expected,
+                    "HTTP Content-Language must use the current selected policy"
+                );
+                let (channel, effective, default, candidates, received): (
+                    ChannelContext,
+                    String,
+                    String,
+                    Vec<String>,
+                    ChannelLocaleProjection,
+                ) = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap())
+                    .unwrap();
+                assert_eq!(channel.resolution_source, ChannelResolutionSource::Host);
+                assert_eq!(channel.target_value.as_deref(), Some(host));
+                assert_eq!(channel.id, proof.channel_id);
+                assert_eq!(effective, expected);
+                assert_eq!(default, expected);
+                assert_eq!(candidates, vec![expected.to_owned()]);
+                assert_eq!(received, proof);
+                channel
+            }
+        };
+        let fr = read("fr.example.test", "fr-FR", initial[0].clone()).await;
+        let sr = read("sr.example.test", "sr-Latn-RS", initial[1].clone()).await;
+        // Identical requests reuse the warm host-resolution keys.
+        read("fr.example.test", "fr-FR", initial[0].clone()).await;
+        read("sr.example.test", "sr-Latn-RS", initial[1].clone()).await;
+        let preferences = RuntimeLocalePreferences::explicit(Some("fr-FR"));
+        let (_, _, old_fr) = locale::resolve_ws_channel_locale_policy(&ctx, &fr, &preferences)
+            .await
+            .unwrap();
+        let (_, _, old_sr) = locale::resolve_ws_channel_locale_policy(&ctx, &sr, &preferences)
+            .await
+            .unwrap();
+        assert_eq!(old_fr.channel_projection(), Some(&initial[0]));
+        assert_eq!(old_sr.channel_projection(), Some(&initial[1]));
+        let old_generation = rustok_channel::read_resolution_invalidation_generation(ctx.db())
+            .await
+            .unwrap();
+        let replacement = ReplaceChannelLocalePolicy {
+            expected_revision: initial[0].configuration.revision,
+            policy: ChannelLocalePolicy::single(tag("ja")),
+        };
+        let response = super::replace_channel_locale_policy(
+            State(ctx.clone()),
+            CurrentTenant(tenant.clone()),
+            operator(),
+            Path(fr.id),
+            Json(replacement.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let changed: ChannelLocaleProjection =
+            serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+        changed
+            .verify_replacement(tenant_id, fr.id, &replacement)
+            .unwrap();
+        assert_eq!(
+            changed.configuration.revision,
+            initial[0].configuration.revision + 1
+        );
+        assert!(
+            rustok_channel::read_resolution_invalidation_generation(ctx.db())
+                .await
+                .unwrap()
+                > old_generation
+        );
+        let invalidation = tokio::time::timeout(Duration::from_secs(1), subscriber.recv())
+            .await
+            .expect("REST locale mutation must publish durable invalidation")
+            .unwrap();
+        assert_eq!(
+            invalidation.channel,
+            CHANNEL_RESOLUTION_INVALIDATION_CHANNEL
+        );
+
+        // A stale cached context must not be reused after the successful REST response.
+        let fresh_fr = read("fr.example.test", "ja", changed.clone()).await;
+        read("sr.example.test", "sr-Latn-RS", initial[1].clone()).await;
+        assert!(
+            !old_fr.is_current_locally(&ctx),
+            "REST write must fence the old WS lease"
+        );
+        assert!(
+            !old_sr.is_current_locally(&ctx),
+            "tenant-wide routing fence requires re-admission"
+        );
+        assert!(
+            old_fr
+                .revalidate(&ctx, Duration::from_secs(2))
+                .await
+                .is_err()
+        );
+        let (effective, _, new_fr) =
+            locale::resolve_ws_channel_locale_policy(&ctx, &fresh_fr, &preferences)
+                .await
+                .unwrap();
+        assert_eq!(effective, "ja");
+        assert_eq!(new_fr.channel_projection(), Some(&changed));
+        assert!(
+            new_fr
+                .revalidate(&ctx, Duration::from_secs(2))
+                .await
+                .is_ok()
+        );
+        let (effective, _, new_sr) =
+            locale::resolve_ws_channel_locale_policy(&ctx, &sr, &preferences)
+                .await
+                .unwrap();
+        assert_eq!(effective, "sr-Latn-RS");
+        assert_eq!(new_sr.channel_projection(), Some(&initial[1]));
+
+        // A rejected CAS cannot mutate or invalidate the newly admitted policy.
+        let stale = super::replace_channel_locale_policy(
+            State(ctx.clone()),
+            CurrentTenant(tenant.clone()),
+            operator(),
+            Path(fr.id),
+            Json(replacement),
+        )
+        .await;
+        assert_eq!(
+            stale.unwrap_err().into_response().status(),
+            StatusCode::CONFLICT
+        );
+        assert!(new_fr.is_current_locally(&ctx));
+        assert!(new_sr.is_current_locally(&ctx));
+        read("fr.example.test", "ja", changed).await;
+        assert_eq!(locale::tenant_locale_cache_stats(&ctx).await.db_queries, 0);
     }
 
     #[test]
