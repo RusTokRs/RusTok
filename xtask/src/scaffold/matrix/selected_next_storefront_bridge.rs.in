@@ -8,6 +8,8 @@ struct PublicBridge {
     alternate: Uuid,
     foreign: Uuid,
     foreign_channel: Uuid,
+    // Test-only owner projection switch; shared with the running bridge.
+    primary_english_only: Arc<std::sync::atomic::AtomicBool>,
 }
 
 async fn bridge(
@@ -37,11 +39,22 @@ async fn bridge(
     let Some(query) = body["query"].as_str() else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    // Change only this Channel's trusted projection, not request headers,
+    // tenant identity, negotiated locale or the client's display preference.
+    let admission = if required == "primary.store.invalid"
+        && state
+            .primary_english_only
+            .load(std::sync::atomic::Ordering::SeqCst)
+    {
+        site_admission_for(tenant, channel, &["en"])
+    } else {
+        site_admission(tenant, channel)
+    };
     let request = GraphqlRequest::new(query)
         .variables(Variables::from_json(body["variables"].clone()))
         .data(tenant_context(tenant))
         .data(context(tenant, Some(channel)))
-        .data(site_admission(tenant, channel));
+        .data(admission);
     Json(state.schema.execute(request).await).into_response()
 }
 

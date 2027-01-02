@@ -67,6 +67,7 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         alternate,
         foreign,
         foreign_channel,
+        primary_english_only: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     let (server, url) = Server::start(routes(bridge.clone())).await;
 
@@ -88,12 +89,35 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     let draft = remote.create(&writer, tenant, "Magnolia draft").await;
     let other = remote.create(&writer, foreign, "Foreign Magnolia").await;
     let other = remote.publish(&writer, foreign, &other, true).await;
-    let ids = json!({"a":a.id,"b":b.id,"draft":draft.id,"foreign":other.id});
-    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 28);
+    let english = writer
+        .execute(
+            remote.context(tenant),
+            RecordOperation::Create(SaveTitle {
+                locale: "en".into(),
+                title: "English Magnolia".into(),
+            }),
+        )
+        .await
+        .unwrap();
+    writer
+        .execute(
+            remote.context(tenant),
+            RecordOperation::SetPublication {
+                id: english.id,
+                revision: english.revision,
+                published: true,
+                locale: "en".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let mut ids =
+        json!({"a":a.id,"b":b.id,"draft":draft.id,"foreign":other.id,"english":english.id});
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 29);
     next_phase(&owner, &url, "before", &bridge, &expected, &ids).await;
-    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 28);
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 29);
     let delivery = Delivery::new(&owner_db, &index, &search);
-    drain_unfailed(&delivery, &owner_db, 28, 28).await;
+    drain_unfailed(&delivery, &owner_db, 29, 29).await;
     let pages = next_phase(&owner, &url, "after", &bridge, &expected, &ids).await;
     // Compare actual Next first pages to separately mounted Leptos calls.
     // Encrypted continuation bytes are independently minted, so compare the
@@ -114,7 +138,48 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
         );
         assert_eq!(next_titles(page), title_map(mounted));
     }
-    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 28);
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 29);
+
+    // The browser-facing Node client keeps requesting French, while only the
+    // primary Channel projection now admits English. Both channels still
+    // share the tenant, actual Index/Search and the remote owner.
+    ids["cursor"] = pages["first"]["nextCursor"].clone();
+    assert!(ids["cursor"].is_string());
+    let projected = projection_rows(&db).await;
+    bridge
+        .primary_english_only
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let narrowed = next_phase(&owner, &url, "locale", &bridge, &expected, &ids).await;
+    let english_admission = site_admission_for(tenant, channel, &["en"]);
+    for (name, route) in [
+        ("first", json!({"Browse":{"after":null}})),
+        (
+            "firstSearch",
+            json!({"Search":{"term":"Magnolia","page":1}}),
+        ),
+    ] {
+        let mounted = http_with_admission(
+            host.clone(),
+            tenant,
+            Some(channel),
+            route,
+            StatusCode::OK,
+            Some(english_admission.clone()),
+        )
+        .await;
+        let WireView::List(mounted) = mounted.check().json().unwrap() else {
+            panic!("expected narrowed mounted page");
+        };
+        assert_eq!(next_titles(&narrowed[name]), title_map(mounted));
+        assert_eq!(narrowed[name]["hasMore"], false);
+        assert!(narrowed[name]["nextCursor"].is_null());
+    }
+    bridge
+        .primary_english_only
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    next_phase(&owner, &url, "restored", &bridge, &expected, &ids).await;
+    assert_eq!(projection_rows(&db).await, projected);
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 29);
 
     writer
         .execute(
@@ -134,8 +199,8 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     expected.remove(&a.id);
     expected.remove(&b.id);
     next_phase(&owner, &url, "stale", &bridge, &expected, &ids).await;
-    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 30);
-    drain_unfailed(&delivery, &owner_db, 2, 30).await;
+    assert_eq!(SysEvents::find().count(&owner_db).await.unwrap(), 31);
+    drain_unfailed(&delivery, &owner_db, 2, 31).await;
     expected.insert(a.id, "Magnolia Updated".into());
     next_phase(&owner, &url, "refreshed", &bridge, &expected, &ids).await;
 
@@ -149,7 +214,7 @@ async fn contract(owner: PostgresDatabase, host_db: PostgresDatabase) {
     next_phase(&owner, &url, "revoked", &bridge, &expected, &ids).await;
     assert_eq!(
         SysEvents::find().count(&owner_db).await.unwrap(),
-        30,
+        31,
         "client reads never append owner facts"
     );
     server.stop().await;
