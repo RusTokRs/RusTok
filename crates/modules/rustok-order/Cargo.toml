@@ -95,3 +95,7 @@ required-features = ["server"]
 [[test]]
 name = "order_lifecycle_serialization_test"
 required-features = ["server"]
+
+[[test]]
+name = "channel_authoring_postgres"
+required-features = ["server"]
