@@ -693,6 +693,28 @@ actual `next` frame for `after-cas` with stale `fr-FR`. Restoring the
 original source yielded 1/1 again. No general suite, full deployment,
 HTTP credential middleware, or cross-replica listener acceptance claimed.
 
+**Executed cross-runtime Channel locale Redis evidence, 2027-01-02.**
+PR [#4978](https://github.com/RusTokRs/RusTok/pull/4978), tested code head
+`29544d56e1baa2c950b1eb7cfe5e98dd3930ddbe` (tree
+`2a463389a2ac08e0067f12bffd4111a7ac1a1e71`), passed the
+[exact Redis CI](https://github.com/RusTokRs/RusTok/actions/runs/53293212404)
+on Rust 1.100.1, real Redis and shared migrated SQLite. The exact
+`services::channel_cache_invalidation_resolved_value_tests::redis_channel_locale_cas_refreshes_two_warm_hosts_and_recovers_missed_publication`
+case passed 1/1 with `rustok-server --no-default-features --lib` and
+`--exact --ignored`. Two independent runtime caches and local buses
+warm selected French and Serbian-Latin host keys after the actual Redis
+subscribers become ready. Native Channel CAS and the production local
+invalidation/durable publication path refresh the remote HTTP language,
+exact admission candidates and revision to Japanese before the first
+five-second durable reconciliation poll; the neighboring Channel stays
+unchanged. A second actual CAS with publication omitted converges to German
+on both runtimes through durable polling, with zero Tenant language reads
+and bounded listener shutdown. Disposable omission of the Redis delivery
+handler caused the identical case to fail at the intended assertion, with
+actual remote `fr-FR` revision 1 instead of `ja` revision 2. Restoring the
+handler passed the same case 1/1. No general suite, multi-process
+deployment, or PostgreSQL acceptance is claimed.
+
 **Generated mounted native HTTP increment.** The generated Leptos admin
 SSR tests use the registered server function handler, real owner migrations,
 explicit injected fixture tenant and actor, and the shared bounded Axum
