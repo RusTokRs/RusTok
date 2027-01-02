@@ -50,7 +50,25 @@ Local documentation for `apps/next-admin`.
   Production uses report-only delivery pending authenticated interaction
   acceptance; `RUSTOK_STRICT_CSP=1` enforces the identical production target.
   The isolated richtext frame and reserved Auth.js API retain their owner
-  boundaries. Default enforcement and deployed evidence remain open;
+  boundaries. The authenticated module-navigation browser fixture runs the
+  same enforced target; shell disclosures use native button/hidden semantics
+  with stable ARIA associations rather than runtime-measured styles. The
+  shared page and upload scroll container uses native overflow/scrollbars
+  and keyboard scrolling instead of Radix viewport-injected styles. Admin
+  schema consumers use the host Zod facade with jitless validation configured
+  before construction, preventing dynamic JavaScript compilation without
+  relaxing validation. Header and sidebar share a class-positioned account
+  menu instead of the Radix popup: keyboard navigation, outside dismissal,
+  focus return, profile navigation and the existing confirmed logout
+  boundary are preserved. The native command dialog owns keyboard focus,
+  background inertness and modal dismissal; the existing root shell owns
+  the static document scroll lock. Local navigation commands are derived
+  from the current filtered registry, retain the locked Fuse matcher and refuse
+  ambiguous shortcut sequences; remote search uses the existing session-bound
+  GraphQL gateway and query/generation-fenced responses and click tracking.
+  KBar and its runtime-positioned virtual rows are removed.
+  Default enforcement, remaining overlay interactions and deployed evidence
+  remain open;
 
 - the host notification store (`@/shared/ui/toast/store`) owns transient
   success, error, warning and upload promise notifications for all mounted

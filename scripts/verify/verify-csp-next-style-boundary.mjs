@@ -352,6 +352,54 @@ if (exists("apps/next-admin/src/shared/ui/shadcn/sonner.tsx")) {
 for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/"))) {
   forbidMarkers(file, ["from 'sonner'", 'from "sonner"', "@/shared/ui/shadcn/sonner"]);
 }
+requireMarkers("apps/next-admin/src/shared/ui/shadcn/collapsible.tsx", [
+  "aria-controls={contentId}",
+  "aria-expanded={open}",
+  "hidden={!open}",
+]);
+requireMarkers("apps/next-admin/src/shared/ui/shadcn/scroll-area.tsx", [
+  "tabIndex={tabIndex}",
+  "overflow-auto",
+]);
+forbidMarkers("apps/next-admin/package.json", [
+  '"@radix-ui/react-collapsible"',
+  '"@radix-ui/react-scroll-area"',
+]);
+forbidMarkers("apps/next-admin/package-lock.json", ['"node_modules/@radix-ui/react-scroll-area"']);
+for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/"))) {
+  forbidMarkers(file, ["from '@radix-ui/react-scroll-area'", 'from "@radix-ui/react-scroll-area"', "from '@radix-ui/react-collapsible'", 'from "@radix-ui/react-collapsible"']);
+}
+requireMarkers("apps/next-admin/src/shared/lib/zod.ts", ["z.config({ jitless: true })"]);
+for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/") && file !== "apps/next-admin/src/shared/lib/zod.ts")) {
+  forbidMarkers(file, ["from 'zod'", 'from "zod"', "from 'zod/v4", 'from "zod/v4']);
+}
+requireMarkers("apps/next-admin/src/widgets/app-shell/account-menu.tsx", [
+  "aria-expanded",
+  "aria-controls",
+  "role='menu'",
+  "role='menuitem'",
+  "hidden={!open}",
+  "useConfirmedSignOut",
+]);
+for (const file of [
+  "apps/next-admin/src/widgets/app-shell/account-menu.tsx",
+  "apps/next-admin/src/widgets/app-shell/header.tsx",
+  "apps/next-admin/src/widgets/app-shell/app-sidebar.tsx",
+]) {
+  forbidMarkers(file, ["@/shared/ui/shadcn/dropdown-menu", "DropdownMenuContent"]);
+}
+if (exists("apps/next-admin/src/widgets/app-shell/header-user-menu.tsx")) {
+  failures.push("Legacy independent header account menu still exists");
+}
+requireMarkers("apps/next-admin/src/widgets/command-palette/index.tsx", [
+  "<dialog", ".showModal()", "aria-activedescendant", "role='listbox'",
+  "role='option'", "advanceShortcut", "useFilteredNavItems",
+]);
+forbidMarkers("apps/next-admin/package.json", ['"kbar"']);
+forbidMarkers("apps/next-admin/package-lock.json", ['"node_modules/kbar"']);
+for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/"))) {
+  forbidMarkers(file, ["from 'kbar'", 'from "kbar"', "KBarPositioner", "KBarAnimator", "KBarResults"]);
+}
 requireMarkers("apps/next-admin/src/shared/ui/shadcn/progress.tsx", [
   "const progressValue = Math.min(100, Math.max(0, numericValue))",
   "viewBox='0 0 100 2'",

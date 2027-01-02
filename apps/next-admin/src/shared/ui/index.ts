@@ -1,6 +1,5 @@
 export * from './breadcrumbs';
 export * from './file-uploader';
-export * from './search-input';
 export * from './icons';
 export * from './form-card-skeleton';
 export * from './shadcn/button';

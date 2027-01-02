@@ -1,4 +1,4 @@
-import * as z from 'zod';
+import { z } from '@/shared/lib/zod';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ import {
 
 const source = readFileSync(new URL('./editor.ts', import.meta.url), 'utf8')
   .replace(/^import type.*;$/gm, '')
-  .replace("import * as z from 'zod';", '')
+  .replace("import { z } from '@/shared/lib/zod';", '')
   .replaceAll('export ', '');
 const {
   buildPostCommand,

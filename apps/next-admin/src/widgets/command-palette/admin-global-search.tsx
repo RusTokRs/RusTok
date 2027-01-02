@@ -2,7 +2,8 @@
 
 import { useDeferredValue, useEffectEvent } from 'react';
 import * as React from 'react';
-import { useKBar, useRegisterActions } from 'kbar';
+import { useTranslations } from '@rustok/next-fluent/client';
+import type { PaletteAction } from './model';
 import { useRouter } from 'next/navigation';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { graphqlRequest } from '@/shared/api/graphql';
@@ -138,24 +139,29 @@ function resolveAdminHref(query: string, item: AdminGlobalSearchItem): string {
   return buildSearchFallbackHref(query, item);
 }
 
-export default function AdminGlobalSearchActions() {
+export default function useAdminGlobalSearchActions(
+  searchQuery: string,
+  open: boolean,
+  generation: number
+): PaletteAction[] {
   const router = useRouter();
   const { scope } = useDashboardSessionScope();
-  const { searchQuery, currentRootActionId } = useKBar((state) => ({
-    searchQuery: state.searchQuery,
-    currentRootActionId: state.currentRootActionId
-  }));
-  const deferredSearch = useDeferredValue(searchQuery.trim());
+  const t = useTranslations('app.command');
+  const normalizedSearch = searchQuery.trim();
+  const deferredSearch = useDeferredValue(normalizedSearch);
 
   const [response, setResponse] = React.useState<{
     scopeKey: string;
+    generation: number;
     query: string;
     data: AdminGlobalSearchResponse['adminGlobalSearch'];
   } | null>(null);
   const searchResult =
+    open &&
     response &&
     response.scopeKey === scope?.key &&
-    response.query === deferredSearch
+    response.generation === generation &&
+    response.query === normalizedSearch
       ? response.data
       : null;
 
@@ -229,7 +235,12 @@ export default function AdminGlobalSearchActions() {
   );
 
   React.useEffect(() => {
-    if (!scope || currentRootActionId || deferredSearch.length < 2) {
+    if (
+      !scope ||
+      !open ||
+      deferredSearch.length < 2 ||
+      deferredSearch !== normalizedSearch
+    ) {
       return;
     }
     let active = true;
@@ -243,6 +254,7 @@ export default function AdminGlobalSearchActions() {
 
         setResponse({
           scopeKey: scope.key,
+          generation,
           query: deferredSearch,
           data: data.adminGlobalSearch
         });
@@ -253,15 +265,15 @@ export default function AdminGlobalSearchActions() {
     return () => {
       active = false;
     };
-  }, [currentRootActionId, deferredSearch, scope]);
+  }, [open, generation, deferredSearch, normalizedSearch, scope]);
 
-  const actions = React.useMemo(() => {
-    if (currentRootActionId || deferredSearch.length < 2) {
+  return React.useMemo(() => {
+    if (!open || !scope || searchQuery.trim().length < 2) {
       return [];
     }
 
     const dynamicActions = (searchResult?.items ?? []).map((item) => {
-      const href = resolveAdminHref(deferredSearch, item);
+      const href = resolveAdminHref(searchQuery.trim(), item);
 
       return {
         id: `admin-search-${item.sourceModule}-${item.entityType}-${item.id}-${item.locale ?? 'default'}`,
@@ -274,7 +286,7 @@ export default function AdminGlobalSearchActions() {
         ]
           .filter(Boolean)
           .join(' '),
-        section: 'Search',
+        section: t('search'),
         subtitle:
           item.snippet ??
           `${item.sourceModule} | ${item.entityType}${item.locale ? ` | ${item.locale}` : ''}`,
@@ -287,18 +299,14 @@ export default function AdminGlobalSearchActions() {
 
     return [
       {
-        id: `open-search-control-plane-${deferredSearch}`,
-        name: `Open Search for "${deferredSearch}"`,
-        keywords: `${deferredSearch} search control plane`,
-        section: 'Search',
-        subtitle: 'Open the full search control plane with this query',
-        perform: () => router.push(buildSearchFallbackHref(deferredSearch))
+        id: `open-search-control-plane-${searchQuery.trim()}`,
+        name: t('openSearch', { query: searchQuery.trim() }),
+        keywords: searchQuery.trim(),
+        section: t('search'),
+        subtitle: t('openSearchDescription'),
+        perform: () => router.push(buildSearchFallbackHref(searchQuery.trim()))
       },
       ...dynamicActions
     ];
-  }, [currentRootActionId, deferredSearch, searchResult, router, trackClick]);
-
-  useRegisterActions(actions, [actions]);
-
-  return null;
+  }, [open, scope, searchQuery, searchResult, router, trackClick, t]);
 }

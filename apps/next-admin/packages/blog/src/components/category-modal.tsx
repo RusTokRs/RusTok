@@ -14,7 +14,7 @@ import {
 } from '../model/editor';
 import { useForm, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import * as z from 'zod';
+import { z } from '@/shared/lib/zod';
 import { toast } from '@/shared/ui/toast/store';
 
 import {

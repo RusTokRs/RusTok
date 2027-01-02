@@ -152,8 +152,31 @@ The scoped browser test verifies the actual locale switch and persistence.
 The next focused fixture runs the actual enforced target on public auth
 documents, including nonce rotation, real browser refusal, redirects and
 isolated frame; a separate production HTTP run checks default report-only
-delivery. Authenticated dashboard interactions and default enforcement
-remain open; a passing fixture is not deployed evidence.
+delivery. [Scoped CI 53221530993](https://github.com/RusTokRs/RusTok/actions/runs/53221530993)
+passed 19/19 Next Admin cases; [Storefront CI 53221530869](https://github.com/RusTokRs/RusTok/actions/runs/53221530869)
+passed 98/98 before PR #4969 merged. The authenticated module-navigation
+fixture now runs the enforced policy for real browser login, module admission
+and sidebar disclosure interactions. The shell disclosure no longer measures
+dimensions or writes style attributes through Radix Collapsible. The first authenticated run
+found blocked script and style-element dependencies, while all 19 public
+and policy cases passed. Radix ScrollArea injects an unnonced scrollbar
+stylesheet on page mount; the shared viewport now uses native overflow,
+with a keyboard-scroll regression. The production client bundle contains Zod’s default Function() capability
+probe on construction of object schemas (including shared table parsers).
+The host facade configures jitless mode before schema construction; all
+admin-owned schema imports are migrated, preserving validation rules. A
+unit regression rejects even attempted dynamic JavaScript compilation.
+[Admin CI 53271355963](https://github.com/RusTokRs/RusTok/actions/runs/53271355963)
+passed all 46 focused cases including the three authenticated Chromium
+scenarios; [Storefront CI 53271356006](https://github.com/RusTokRs/RusTok/actions/runs/53271356006)
+passed 98/98. Header and sidebar now share a static-positioned account
+menu: native buttons, hidden state and ARIA association, keyboard navigation,
+outside dismissal, and the original confirmed logout action. New Chromium
+evidence checks both menus, profile navigation, an unconfirmed owner
+logout and confirmed retry. [Admin CI 53283393526](https://github.com/RusTokRs/RusTok/actions/runs/53283393526) passed 47/47 and [Storefront CI 53283393472](https://github.com/RusTokRs/RusTok/actions/runs/53283393472) passed 98/98 before #4971 merged.
+KBar 1.0.0 owns body style locking and runtime positioner, animator and virtual row style props. The native command dialog removes these sources, preserving filtered navigation, localized fuzzy matching, keyboard shortcuts, theme actions and session-scoped owner search/click tracking. Source-gate and targeted authenticated interaction evidence are extended. [First Admin CI 53287240093](https://github.com/RusTokRs/RusTok/actions/runs/53287240093) passed 50/51 tests; the new modal case found a fixture assumption that the document must scroll after closing. The root shell already owns static overflow-hidden; the fixture now verifies the original overflow, no style mutation and native inert focus rather than changing the host layout. Redundant CSS lock removed. [Second Admin CI 53289449490](https://github.com/RusTokRs/RusTok/actions/runs/53289449490) passed the corrected focus/inertness/scroll assertions, then found that the theme locator matched both the exact theme command and the intentionally available full-search fallback. Use exact accessible command names, restrict synthetic search results to the two explicit race queries, and split modal/theme, owner search and admitted navigation into three independent strict-CSP cases so each boundary reports its outcome. Targeted rerun pending. Other
+authenticated overlays, default enforcement and real-service/deployed
+acceptance remain open; the fixture is not deployed evidence.
 
 ### Classic admin boundary
 

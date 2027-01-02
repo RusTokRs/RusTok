@@ -1,4 +1,4 @@
-import * as z from 'zod';
+import { z } from '@/shared/lib/zod';
 import type { RichTextDocument } from '@rustok/richtext';
 import type { CreatePostInput, UpdatePostInput } from '../api/posts';
 import type { ModerationInput } from '../api/moderation';

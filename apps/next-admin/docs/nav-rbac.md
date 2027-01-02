@@ -104,9 +104,13 @@ The shell groups already-filtered items via the `group` field, falling back to
 - `Account` — `Profile`; `Sign Out` remains in the footer user menu.
 
 Core Next Admin navigation uses `i18nKey` for all host-owned labels.
-The sidebar and command palette take localized labels from `messages/en.json` and
-`messages/ru.json`. Module-owned items may pass `i18nKey`, but must not
+The sidebar and command palette take localized labels from `messages/en.ftl` and
+`messages/ru.ftl`. Module-owned items may pass `i18nKey`, but must not
 introduce their own locale fallback-chain above the host/runtime locale.
+The command dialog derives its local commands from this same current filtered
+registry, not a separately initialized action store. It uses native modal
+focus and static CSS, keeps fuzzy local matching and the existing scoped
+search gateway. Duplicate key sequences are not dispatched ambiguously.
 
 Active state is computed recursively from the current pathname, so detail routes like
 `/dashboard/product/:id` highlight the parent item `/dashboard/product`.
