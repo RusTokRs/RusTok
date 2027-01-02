@@ -95,7 +95,25 @@ test('both account menus support keyboard dismissal and confirmed logout under s
   await checkPolicy();
 });
 
-async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'shell' | 'account') {
+test('authenticated command palette modal, focus and theme shortcuts under strict CSP', async ({ page }) => {
+  const checkPolicy = await observeStrictPolicy(page);
+  await runWithFixture(page, 'palette-modal');
+  await checkPolicy();
+});
+
+test('authenticated command palette fences delayed owner search and tracks selection under strict CSP', async ({ page }) => {
+  const checkPolicy = await observeStrictPolicy(page);
+  await runWithFixture(page, 'palette-search');
+  await checkPolicy();
+});
+
+test('authenticated command palette navigates admitted commands only under strict CSP', async ({ page }) => {
+  const checkPolicy = await observeStrictPolicy(page);
+  await runWithFixture(page, 'palette-navigation');
+  await checkPolicy();
+});
+
+async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'shell' | 'account' | 'palette-modal' | 'palette-search' | 'palette-navigation') {
   let loginMode: 'select' | 'fixed' | 'unavailable' = 'select';
   let brandEnabled = true;
   let mcpAllowed = false;
@@ -103,6 +121,10 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
   let logoutRequests = 0;
   let allowLogout = false;
   const mcpReads = new Set<string>();
+  const searchReads: string[] = [];
+  const searchClicks: unknown[] = [];
+  const searchLogId = 'a5555555-5555-4555-8555-555555555555';
+  let releaseSlowSearch: (() => void) | undefined;
   const fixture = createServer(async (request, response) => {
     const json = (body: unknown, status = 200) => {
       response.writeHead(status, { 'content-type': 'application/json' });
@@ -124,6 +146,7 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
       variables?: {
         pagination?: { offset: number; limit: number };
         snapshot?: string | null;
+        input?: { query?: string; limit?: number; offset?: number };
       };
     };
     if (
@@ -238,6 +261,42 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
       return json({ data: { rbacReadAllowed: false } });
     if (query.includes('mcpAdminAvailable'))
       return json({ data: { mcpAdminAvailable: mcpAllowed } });
+    if (query.includes('AdminGlobalSearch(') || query.includes('TrackSearchClick(')) {
+      const claims = request.headers.authorization?.split('.')[1];
+      const identity = claims ? JSON.parse(Buffer.from(claims, 'base64url').toString()) : null;
+      if (identity?.session_id !== sessionId || identity?.sub !== actorId ||
+          request.headers['x-tenant-id'] !== tenantId ||
+          request.headers['x-tenant-slug'] !== 'navigation-fixture') {
+        return json({ errors: [{ message: 'Unexpected search session scope' }] });
+      }
+      const input = body.variables?.input;
+      if (query.includes('TrackSearchClick(')) {
+        searchClicks.push(input);
+        return json({ data: { trackSearchClick: { success: true, tracked: true } } });
+      }
+      if (!input?.query || input.limit !== 8 || input.offset !== 0) {
+        return json({ errors: [{ message: 'Unexpected search input' }] });
+      }
+      searchReads.push(input.query);
+      if (input.query === 'slow') {
+        await new Promise<void>(resolve => { releaseSlowSearch = resolve; });
+      }
+      // Only the two search-race terms have fixture matches. Local command
+      // queries still get the real full-search fallback but no invented hits.
+      const matchingQuery = input.query === 'slow' || input.query === 'fresh';
+      const title = input.query === 'slow' ? 'Stale search result' : 'Owner ranked brand';
+      return json({
+        data: { adminGlobalSearch: {
+          queryLogId: input.query === 'slow' ? 'a6666666-6666-4666-8666-666666666666' : input.query === 'fresh' ? searchLogId : null,
+          total: matchingQuery ? 1 : 0, tookMs: 1, engine: 'fixture',
+          items: matchingQuery ? [{
+            id: brandId, entityType: 'brand', sourceModule: 'brand',
+            title, snippet: 'Ranked by the owner', score: 1, locale: 'en',
+            url: '/dashboard/brands', payload: '{}'
+          }] : []
+        } }
+      });
+    }
     if (query.includes('ProductAdminBrands')) {
       brandReads++;
       const stamp = '2026-01-01T00:00:00Z';
@@ -320,6 +379,127 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
     await expect(
       page.getByText('Fixture Brand', { exact: true })
     ).toBeVisible();
+
+    const trigger = page.locator('header button[aria-haspopup="dialog"]');
+    const dialog = page.getByRole('dialog', { name: 'Command palette' });
+    const input = dialog.getByRole('combobox');
+    const options = dialog.getByRole('option');
+
+    if (scenario === 'palette-modal') {
+      // The host root already owns a fixed, overflow-hidden document.
+      // The native dialog must leave that policy and the original styles intact.
+      const body = page.locator('body');
+      const originalOverflow = await body.evaluate(node => getComputedStyle(node).overflow);
+      expect(originalOverflow).toBe('hidden');
+      await expect(body).not.toHaveAttribute('style', /.+/);
+      await trigger.click();
+      await expect(dialog).toBeVisible();
+      await expect(input).toBeFocused();
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await expect(dialog.getByRole('option').filter({ hasText: 'Brands' })).toBeVisible();
+      await expect(dialog.getByRole('option').filter({ hasText: 'MCP administration' })).toHaveCount(0);
+      await expect(dialog.locator('[style]')).toHaveCount(0);
+      await expect(dialog).not.toHaveAttribute('style', /.+/);
+      await expect(body).not.toHaveAttribute('style', /.+/);
+      await expect(body).toHaveCSS('overflow', originalOverflow);
+      // The modal top layer makes the background inert, even if code attempts
+      // to focus the still-mounted trigger.
+      await trigger.evaluate(node => (node as HTMLElement).focus());
+      await expect(input).toBeFocused();
+      await input.press('ArrowDown');
+      const active = await input.getAttribute('aria-activedescendant');
+      expect(active).toBeTruthy();
+      await expect(dialog.getByRole('option', { selected: true })).toHaveAttribute('id', active!);
+      await input.press('ArrowUp');
+      await input.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      await expect(body).toHaveCSS('overflow', originalOverflow);
+      await expect(body).not.toHaveAttribute('style', /.+/);
+      await trigger.click();
+      await input.press('Tab');
+      const dismiss = dialog.getByRole('button', { name: 'Close command palette' });
+      await expect(dismiss).toBeFocused();
+      await dismiss.press('Enter');
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+
+      // Native modal also opens with the global shortcut and dismisses via
+      // the backdrop, without intercepting unrelated page interactions.
+      await page.keyboard.press('Control+k');
+      await expect(input).toBeFocused();
+      await page.mouse.click(4, 4);
+      await expect(dialog).toHaveCount(0);
+      await trigger.click();
+      await input.fill('Set Dark Theme');
+      const dark = dialog.getByRole('option', { name: 'Set Dark Theme', exact: true });
+      await expect(dialog.getByRole('option', { name: /^Open Search for/ })).toBeVisible();
+      await expect(dark).toBeVisible();
+      await dark.click();
+      await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+      await expect(dialog).toHaveCount(0);
+
+      // Use a non-editable focus target to exercise the registered sequence.
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+      await page.keyboard.press('t');
+      await page.keyboard.press('t');
+      await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
+      return;
+    }
+
+    if (scenario === 'palette-search') {
+      // Exercise the real session-scoped gateway and retain owner-ranked
+      // results even when their display title does not contain the query.
+      await trigger.click();
+      await input.fill('slow');
+      await expect.poll(() => searchReads.includes('slow')).toBe(true);
+      await input.fill('fresh');
+      const ownerResult = dialog.getByRole('option', { name: 'Owner ranked brand Ranked by the owner', exact: true });
+      await expect(ownerResult).toBeVisible();
+      const lateResponse = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/rustok/graphql' &&
+        response.request().postData()?.includes('"slow"') === true
+      );
+      releaseSlowSearch?.();
+      expect((await lateResponse).status()).toBe(200);
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await expect(options.filter({ hasText: 'Stale search result' })).toHaveCount(0);
+      await expect(ownerResult).toBeVisible();
+      await ownerResult.click();
+      await expect(dialog).toHaveCount(0);
+      await expect.poll(() => searchClicks).toEqual([{
+        queryLogId: searchLogId, documentId: brandId, position: 1, href: '/dashboard/brands'
+      }]);
+      await expect(page).toHaveURL(/\/dashboard\/brands(?:[?]|$)/);
+      return;
+    }
+
+    if (scenario === 'palette-navigation') {
+      // Actual current admission is the sole source of local commands.
+      // Keyboard selection navigates to the same current owner route.
+      await page.locator('header').getByRole('button', { name: 'User', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Profile', exact: true }).click();
+      await expect(page).toHaveURL(/\/dashboard\/profile(?:[?]|$)/);
+      await trigger.click();
+      await input.fill('Brands');
+      const brandCommand = dialog.getByRole('option', { name: 'Brands Go to Brands', exact: true });
+      await expect(brandCommand).toBeVisible();
+      await expect(brandCommand).toHaveAttribute('aria-selected', 'true');
+      await input.press('Enter');
+      await expect(page).toHaveURL(/\/dashboard\/brands(?:[?]|$)/);
+      await expect(page.getByText('Fixture Brand', { exact: true })).toBeVisible();
+      brandEnabled = false;
+      await page.reload();
+      await expect(page.getByRole('heading', { name: 'Brand module is disabled' })).toBeVisible();
+      await trigger.click();
+      await expect(dialog.getByRole('option').filter({ hasText: 'Go to Modules' })).toBeVisible();
+      await expect(dialog.getByRole('option').filter({ hasText: 'Brands' })).toHaveCount(0);
+      await input.press('Escape');
+      return;
+    }
 
     if (scenario === 'account') {
       const header = page.locator('header').getByRole('button', { name: 'User', exact: true });
@@ -496,6 +676,7 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
       page.getByText('Fixture Brand', { exact: true })
     ).toBeVisible();
   } finally {
+    releaseSlowSearch?.();
     fixture.closeAllConnections();
     await new Promise<void>((resolve) => fixture.close(() => resolve()));
   }
