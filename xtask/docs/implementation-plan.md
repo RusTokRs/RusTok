@@ -639,6 +639,30 @@ positive, and two existing targeted SQLite authoring/replay cases. The
 records the actual same-Channel CAS blocking, independent Channel, rollback
 and historical copy results. Production host admission remains separate.
 
+**Executed selected host Channel locale and cache evidence, 2027-01-02.** PR
+[#4975](https://github.com/RusTokRs/RusTok/pull/4975), code head
+`36d07ac8105a9ebc030d7f0c2bddb33f931184a5` (tree
+`66efec910e2b8eb03e313ddc4d940c39ca77ac4d`), passed the
+[exact host evidence CI](https://github.com/RusTokRs/RusTok/actions/runs/53276674333)
+on SQLite and Rust 1.100.1. Two exact `rustok-server --no-default-features --lib`
+cases passed independently (1/1 each):
+`controllers::channel::tests::channel_locale_rest_update_reopens_warm_host_admission_and_fences_ws`
+and `middleware::locale::tests::selected_channel_locale_runtime_avoids_tenant_language_reads_and_binds_ws_lease`.
+The real Channel and locale HTTP middleware resolves two native web-domain
+targets in one tenant without an injected admission, warms their resolution
+keys, and then uses the actual REST locale-policy handler with an already
+admitted test operator. Successful CAS advances the durable generation and
+publishes invalidation; an unchanged French request now delivers exact
+Japanese admission for the changed host, while the Serbian-Latin neighbor
+retains its own projection. Old WS policy leases are locally fenced; fresh
+authoritative re-admission and stale CAS rejection preserve the respective
+scopes. Tenant language reads remain zero. The disposable negative control
+removed only the local fence, retaining publication, and failed at
+`HTTP Content-Language must use the current selected policy` (actual
+`fr-FR`, expected `ja`); restoring the original source yielded 1/1 again.
+No general test suite, credential extraction, actual WebSocket socket,
+remote replica, or PostgreSQL deployment acceptance is claimed.
+
 **Generated mounted native HTTP increment.** The generated Leptos admin
 SSR tests use the registered server function handler, real owner migrations,
 explicit injected fixture tenant and actor, and the shared bounded Axum

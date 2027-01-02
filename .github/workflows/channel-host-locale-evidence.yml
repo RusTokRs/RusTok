@@ -1,0 +1,83 @@
+name: Channel host locale evidence
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/channel-host-locale-evidence.yml"
+      - "apps/server/src/controllers/channel.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selected-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "4"
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: channel-host-locale-evidence
+          cache-on-failure: true
+      - name: Run only the two exact host locale contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git rev-parse HEAD)" = "$expected"
+          args=(--locked -p rustok-server --no-default-features --lib)
+          for case in \
+            'controllers::channel::tests::channel_locale_rest_update_reopens_warm_host_admission_and_fences_ws' \
+            'middleware::locale::tests::selected_channel_locale_runtime_avoids_tenant_language_reads_and_binds_ws_lease'; do
+            cargo test "${args[@]}" "$case" -- --exact 2>&1 | tee "$RUNNER_TEMP/host-locale.log"
+            grep -F "test $case ... ok" "$RUNNER_TEMP/host-locale.log"
+            grep -F "1 passed; 0 failed" "$RUNNER_TEMP/host-locale.log"
+          done
+      - name: Prove missing local cache fence is rejected
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=apps/server/src/controllers/channel.rs
+          trap 'git restore -- "$source"' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("apps/server/src/controllers/channel.rs")
+          text = path.read_text()
+          old = "    invalidate_channel_resolution_cache(&ctx, tenant.id).await;\n    Ok(json_response(proof))"
+          new = ("    crate::services::channel_cache_invalidation::"
+                 "publish_channel_resolution_invalidation(&ctx, tenant.id).await;\n"
+                 "    Ok(json_response(proof))")
+          assert text.count(old) == 1
+          path.write_text(text.replace(old, new))
+          PY
+          case='controllers::channel::tests::channel_locale_rest_update_reopens_warm_host_admission_and_fences_ws'
+          args=(--locked -p rustok-server --no-default-features --lib)
+          if cargo test "${args[@]}" "$case" -- --exact 2>&1 | tee "$RUNNER_TEMP/host-locale-negative.log"; then
+            echo "Expected the stale HTTP admission to be rejected" >&2
+            exit 1
+          fi
+          grep -F "test $case ... FAILED" "$RUNNER_TEMP/host-locale-negative.log"
+          grep -F "HTTP Content-Language must use the current selected policy" "$RUNNER_TEMP/host-locale-negative.log"
+          git restore -- "$source"
+          cargo test "${args[@]}" "$case" -- --exact 2>&1 | tee "$RUNNER_TEMP/host-locale-restored.log"
+          grep -F "test $case ... ok" "$RUNNER_TEMP/host-locale-restored.log"
+          grep -F "1 passed; 0 failed" "$RUNNER_TEMP/host-locale-restored.log"
+          git diff --exit-code
