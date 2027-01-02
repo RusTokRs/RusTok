@@ -187,7 +187,7 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
 
     ForumCategoryAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin,
             SetForumCategoryAudiencePolicyInput {

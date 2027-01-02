@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::RichTextDocument;
@@ -116,7 +117,7 @@ pub struct ForumPreparedImportReply {
 
 #[derive(Clone, Debug)]
 pub struct ForumPreparedImportWriteBatch {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub locale: String,
     pub event_mode: ForumImportWriteEventMode,
     pub categories: Vec<ForumPreparedImportCategory>,
@@ -126,8 +127,6 @@ pub struct ForumPreparedImportWriteBatch {
 
 #[derive(Debug, Error)]
 pub enum ForumImportWritePreparationError {
-    #[error("Forum import write preparation requires a non-nil tenant id")]
-    NilTenantId,
     #[error("Forum import write preparation requires at least one resolved record")]
     EmptyBatch,
     #[error("Forum import write preparation exceeds {max} resolved records: {actual}")]
@@ -310,7 +309,7 @@ impl ForumImportWritePreparer {
         validate_prepared_reply_parents(&replies)?;
 
         Ok(ForumPreparedImportWriteBatch {
-            tenant_id: request.resolved.tenant_id,
+            storage: request.resolved.storage,
             locale,
             event_mode: request.event_mode,
             categories,
@@ -402,9 +401,6 @@ impl<'a, T: DecisionSource> DecisionIndex<'a, T> {
 fn validate_batch(
     batch: &ForumResolvedImportApplicationBatch,
 ) -> Result<String, ForumImportWritePreparationError> {
-    if batch.tenant_id.is_nil() {
-        return Err(ForumImportWritePreparationError::NilTenantId);
-    }
     let actual = batch
         .categories
         .len()

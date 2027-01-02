@@ -347,7 +347,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
         )
         .await;
     assert!(
-        matches!(archived_topic_vote, Err(ForumError::TopicArchived)),
+        matches!(archived_topic_vote, Err(ForumError::TopicNotFound(id)) if id == topic.id),
         "archived topic must reject new topic votes"
     );
     let archived_reply_vote = vote_service
@@ -360,7 +360,7 @@ async fn topic_and_reply_votes_round_trip_through_read_paths() {
         )
         .await;
     assert!(
-        matches!(archived_reply_vote, Err(ForumError::TopicArchived)),
+        matches!(archived_reply_vote, Err(ForumError::ReplyNotFound(id)) if id == reply.id),
         "archived topic must reject new reply votes as well as topic votes"
     );
 }
@@ -687,6 +687,7 @@ fn write_context(tenant_id: Uuid, security: &SecurityContext) -> PortContext {
         "en",
         "test-audience-write",
     )
+    .with_deadline(std::time::Duration::from_secs(5))
 }
 
 /// Trust facts for the write-audience tests: one low-trust user, everyone else trusted.
@@ -730,6 +731,9 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     // Content is created before the trust layer is attached, so the restriction is applied
     // to already-persisted topics and replies, which is the case the write gate must cover.
     let category = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
@@ -780,8 +784,11 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
         .await
         .expect("restricted reply should be created");
     ForumCategoryAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {
@@ -795,6 +802,9 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
         .expect("restricted category trust layer should persist");
 
     let vote_service = VoteService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(test_settings_providers(db.clone()))
         .with_audience_facts(Arc::new(WriteTrustFactsPort {
             low_trust_user_id: low_trust_id,
@@ -813,7 +823,7 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
         .await;
     assert!(
         matches!(low_topic_vote, Err(ForumError::TopicNotFound(id)) if id == topic.id),
-        "restricted topic vote must be denied as not found"
+        "restricted topic vote must be denied as not found: {low_topic_vote:?}"
     );
     let low_reply_vote = vote_service
         .set_reply_vote(
@@ -904,8 +914,11 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
         Err(ForumError::TopicNotFound(_))
     ));
 
-    let subscription_service =
-        SubscriptionService::new(db.clone()).with_audience_facts(Arc::new(WriteTrustFactsPort {
+    let subscription_service = SubscriptionService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .with_audience_facts(Arc::new(WriteTrustFactsPort {
             low_trust_user_id: low_trust_id,
         }));
     let low_subscription = subscription_service
@@ -942,8 +955,11 @@ async fn vote_and_subscription_writes_require_owner_audience_and_reject_self_vot
     // A committed Forum policy revocation takes effect on all subsequent
     // write attempts, including replacement of existing vote/subscription rows.
     ForumCategoryAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {

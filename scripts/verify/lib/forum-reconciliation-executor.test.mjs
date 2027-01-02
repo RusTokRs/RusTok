@@ -20,6 +20,7 @@ const REPORTS = {
   counter: `${SERVICES}/counter_reconciliation.rs`,
   solution: `${SERVICES}/solution_reconciliation.rs`,
   mention: `${SERVICES}/mention_reconciliation.rs`,
+  attachment_hold: `${SERVICES}/attachment_hold_reconciliation.rs`,
   subscription: `${SERVICES}/subscription/reconciliation.rs`,
 };
 
@@ -93,4 +94,17 @@ test("a report that keeps its own page clamp or its own fence is rejected", () =
 test("a rule used only by a report's test module does not count as a second copy", () => {
   const withTestOnlyClamp = `${report("counter")}\n#[cfg(test)]\nmod extra { fn c() { 1u64.clamp(1, 2); } }\n`;
   assert.deepEqual(reconciliationReportFindings(withTestOnlyClamp, "counter"), []);
+});
+
+test("read-only snapshot and awaited settlement cannot be weakened", () => {
+  for (const [marker, weakened] of [
+    ["Some(IsolationLevel::RepeatableRead)", "None"],
+    ["Some(AccessMode::ReadOnly)", "None"],
+    ["transaction.rollback().await", "drop(transaction)"],
+    ["transaction.commit().await?", "drop(transaction)"],
+  ]) assert.ok(reconciliationExecutorFindings(mutate(executor, marker, weakened)).length > 0);
+  for (const name of Object.keys(REPORTS)) {
+    const bypass = mutate(report(name), "EXECUTOR.begin_snapshot(&self.db).await?", "self.db.begin().await?");
+    assert.match(reconciliationReportFindings(bypass, name).join("\n"), /begin_snapshot/);
+  }
 });

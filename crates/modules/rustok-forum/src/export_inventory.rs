@@ -1,4 +1,4 @@
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope};
 use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use thiserror::Error;
@@ -14,7 +14,7 @@ pub const MAX_FORUM_EXPORT_SOURCE_INVENTORY_LIMIT: u64 =
 
 #[derive(Clone, Debug)]
 pub struct ForumExportSourceInventoryRequest {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub kind: ForumExportReadTargetKind,
     pub after_id: Option<Uuid>,
     pub limit: u64,
@@ -22,7 +22,7 @@ pub struct ForumExportSourceInventoryRequest {
 
 #[derive(Clone, Debug)]
 pub struct ForumExportSourceInventoryPage {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub kind: ForumExportReadTargetKind,
     pub ids: Vec<Uuid>,
     pub cursor: Option<Uuid>,
@@ -36,7 +36,7 @@ impl ForumExportSourceInventoryPage {
         }
 
         let mut request = ForumExportTargetPlanRequest {
-            tenant_id: self.tenant_id,
+            storage: self.storage,
             category_ids: Vec::new(),
             topic_ids: Vec::new(),
             reply_ids: Vec::new(),
@@ -56,8 +56,6 @@ pub enum ForumExportSourceInventoryError {
     OperatorContextRequired,
     #[error("Forum export source inventory requires all-scope {resource}:manage")]
     AllManagePermissionRequired { resource: &'static str },
-    #[error("Forum export source inventory requires a non-nil tenant id")]
-    NilTenantId,
     #[error("Forum export source inventory cursor id must be non-nil")]
     NilCursorId,
     #[error("Forum export source inventory limit must be between 1 and {max}: {actual}")]
@@ -91,7 +89,7 @@ impl ForumExportSourceInventoryService {
             .query_all_raw(inventory_statement(
                 self.db.get_database_backend(),
                 request.kind,
-                request.tenant_id,
+                request.storage,
                 request.after_id,
                 fetch_limit,
             )?)
@@ -104,7 +102,7 @@ impl ForumExportSourceInventoryService {
         let cursor = ids.last().copied().or(request.after_id);
 
         Ok(ForumExportSourceInventoryPage {
-            tenant_id: request.tenant_id,
+            storage: request.storage,
             kind: request.kind,
             ids,
             cursor,
@@ -119,9 +117,6 @@ fn validate_inventory_request(
 ) -> Result<(), ForumExportSourceInventoryError> {
     if security.is_public_read() {
         return Err(ForumExportSourceInventoryError::OperatorContextRequired);
-    }
-    if request.tenant_id.is_nil() {
-        return Err(ForumExportSourceInventoryError::NilTenantId);
     }
     if request.after_id.is_some_and(|id| id.is_nil()) {
         return Err(ForumExportSourceInventoryError::NilCursorId);
@@ -152,7 +147,7 @@ fn validate_inventory_request(
 fn inventory_statement(
     backend: DatabaseBackend,
     kind: ForumExportReadTargetKind,
-    tenant_id: Uuid,
+    storage: StorageScope,
     after_id: Option<Uuid>,
     limit: u64,
 ) -> Result<Statement, ForumExportSourceInventoryError> {
@@ -181,22 +176,30 @@ fn inventory_statement(
         (DatabaseBackend::Sqlite, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             initial_sqlite,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Sqlite, Some(after_id)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             after_sqlite,
-            vec![tenant_id.into(), after_id.into(), (limit as i64).into()],
+            vec![
+                storage.for_adapter().into(),
+                after_id.into(),
+                (limit as i64).into(),
+            ],
         )),
         (DatabaseBackend::Postgres, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             initial_postgres,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Postgres, Some(after_id)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             after_postgres,
-            vec![tenant_id.into(), after_id.into(), (limit as i64).into()],
+            vec![
+                storage.for_adapter().into(),
+                after_id.into(),
+                (limit as i64).into(),
+            ],
         )),
         (backend, _) => Err(ForumExportSourceInventoryError::UnsupportedBackend {
             backend: format!("{backend:?}"),

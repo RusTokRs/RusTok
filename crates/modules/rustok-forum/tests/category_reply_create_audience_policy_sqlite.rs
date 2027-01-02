@@ -159,7 +159,11 @@ async fn category_reply_create_audience_is_separate_inherited_and_database_bound
         .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
             db.clone(),
         ))
-        .get(tenant_id, root, admin.clone())
+        .get(
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
+            root,
+            admin.clone(),
+        )
         .await
         .expect("visibility audience policy should remain readable");
     assert!(visibility_policy.configured_constraints.is_none());

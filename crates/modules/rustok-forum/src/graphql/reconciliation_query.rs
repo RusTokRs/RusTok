@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use async_graphql::{Context, ErrorExtensions, FieldError, Object, Result, SimpleObject};
 use rustok_api::{
-    AuthContext, Permission, PortActor, PortContext, RequestContext, TenantContext,
+    AuthContext, Permission, PortActor, RequestContext, StorageScope,
     graphql::{GraphQLError, require_module_enabled},
     has_any_effective_permission,
 };
@@ -134,10 +134,10 @@ impl ForumReconciliationQuery {
         topic_after: Option<Uuid>,
         category_after: Option<Uuid>,
     ) -> Result<GqlForumCounterReconciliationReport> {
-        let (tenant_id, security, requested_limit, db) = reconciliation_context(ctx, limit).await?;
+        let (storage, security, requested_limit, db) = reconciliation_context(ctx, limit).await?;
         let report = ForumCounterReconciliationService::new(db)
             .report_page(
-                tenant_id,
+                storage,
                 &security,
                 requested_limit,
                 topic_after,
@@ -158,7 +158,7 @@ impl ForumReconciliationQuery {
         media_after: Option<Uuid>,
         relation_after: Option<Uuid>,
     ) -> Result<GqlForumAttachmentHoldReconciliationReport> {
-        let (tenant_id, security, requested_limit, db) = reconciliation_context(ctx, limit).await?;
+        let (storage, security, requested_limit, db) = reconciliation_context(ctx, limit).await?;
         let runtime = forum_graphql_runtime(ctx);
         let media = runtime
             .attachment_hold_reconciliation_media()
@@ -171,24 +171,23 @@ impl ForumReconciliationQuery {
         let auth = ctx
             .data::<AuthContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-        let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data_opt::<RequestContext>();
         let locale = request_context
             .map(|request| request.locale.clone())
-            .unwrap_or_else(|| tenant.default_locale.clone());
+            .unwrap_or_else(|| rustok_api::PLATFORM_FALLBACK_LOCALE.to_string());
         let correlation_id = request_context
             .map(|request| request.correlation_id.clone())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let media_context = PortContext::new(
-            tenant_id.to_string(),
-            PortActor::user(auth.user_id.to_string()),
-            locale,
-            correlation_id,
-        )
-        .with_deadline(Duration::from_secs(5));
+        let media_context = storage
+            .port_context(
+                PortActor::user(auth.user_id.to_string()),
+                locale,
+                correlation_id,
+            )
+            .with_deadline(Duration::from_secs(5));
         let report = ForumAttachmentHoldReconciliationService::new(db, media)
             .report_page(
-                tenant_id,
+                storage,
                 &security,
                 media_context,
                 requested_limit,
@@ -216,12 +215,7 @@ impl ForumReconciliationQuery {
         let auth = ctx
             .data::<AuthContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-        let tenant = ctx.data::<TenantContext>()?;
-        if auth.tenant_id != tenant.id {
-            return Err(<FieldError as GraphQLError>::permission_denied(
-                "Permission denied: tenant scope mismatch",
-            ));
-        }
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
         require_operations_permissions(auth)?;
         if recipient_id.is_nil() {
             return Err(<FieldError as GraphQLError>::bad_user_input(
@@ -239,18 +233,18 @@ impl ForumReconciliationQuery {
         let request_context = ctx.data_opt::<RequestContext>();
         let locale = request_context
             .map(|request| request.locale.clone())
-            .unwrap_or_else(|| tenant.default_locale.clone());
+            .unwrap_or_else(|| rustok_api::PLATFORM_FALLBACK_LOCALE.to_string());
         let correlation_id = request_context
             .map(|request| request.correlation_id.clone())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let mut port_context = PortContext::new(
-            tenant.id.to_string(),
-            PortActor::user(auth.user_id.to_string()),
-            locale,
-            correlation_id,
-        )
-        .with_deadline(Duration::from_secs(5))
-        .with_channel("operator");
+        let mut port_context = storage
+            .port_context(
+                PortActor::user(auth.user_id.to_string()),
+                locale,
+                correlation_id,
+            )
+            .with_deadline(Duration::from_secs(5))
+            .with_channel("operator");
         for permission in &auth.permissions {
             port_context = port_context.with_claim(permission.to_string());
         }
@@ -307,10 +301,10 @@ impl ForumReconciliationQuery {
         solution_after: Option<Uuid>,
         solution_stat_after: Option<Uuid>,
     ) -> Result<GqlForumSolutionReconciliationReport> {
-        let (tenant_id, security, requested_limit, db) = reconciliation_context(ctx, limit).await?;
+        let (storage, security, requested_limit, db) = reconciliation_context(ctx, limit).await?;
         let report = ForumSolutionReconciliationService::new(db)
             .report_page(
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 &security,
                 requested_limit,
                 solution_after,
@@ -321,28 +315,28 @@ impl ForumReconciliationQuery {
     }
 }
 
-async fn reconciliation_context(
+pub(super) async fn reconciliation_context(
     ctx: &Context<'_>,
     limit: Option<i32>,
-) -> Result<(Uuid, SecurityContext, Option<u64>, DatabaseConnection)> {
+) -> Result<(
+    StorageScope,
+    SecurityContext,
+    Option<u64>,
+    DatabaseConnection,
+)> {
     require_module_enabled(ctx, MODULE_SLUG).await?;
     let auth = ctx
         .data::<AuthContext>()
         .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
     require_operations_permissions(auth)?;
-    let tenant = ctx.data::<TenantContext>()?;
-    if auth.tenant_id != tenant.id {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Permission denied: tenant scope mismatch",
-        ));
-    }
+    let (storage, _) = StorageScope::graphql(ctx, None)?;
     let requested_limit = normalize_limit(limit)?;
     let db = ctx.data::<DatabaseConnection>()?.clone();
     let security = SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
-    Ok((tenant.id, security, requested_limit, db))
+    Ok((storage, security, requested_limit, db))
 }
 
-fn require_operations_permissions(auth: &AuthContext) -> Result<()> {
+pub(super) fn require_operations_permissions(auth: &AuthContext) -> Result<()> {
     let categories_manage =
         has_any_effective_permission(&auth.permissions, &[Permission::FORUM_CATEGORIES_MANAGE]);
     let topics_manage =

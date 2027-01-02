@@ -83,8 +83,6 @@ pub struct ForumPreparedImportRelationBatch {
 
 #[derive(Debug, Error)]
 pub enum ForumImportRelationPreparationError {
-    #[error("Forum import relation preparation requires a non-nil tenant id")]
-    NilTenantId,
     #[error("Forum import relation preparation exceeds {max} content targets: {actual}")]
     TooManyTargets { max: usize, actual: usize },
     #[error("Forum import relation preparation locale is invalid: {locale}")]
@@ -306,9 +304,6 @@ impl<'a, T: DecisionSource> DecisionIndex<'a, T> {
 fn validate_batch(
     batch: &ForumPreparedImportWriteBatch,
 ) -> Result<(), ForumImportRelationPreparationError> {
-    if batch.tenant_id.is_nil() {
-        return Err(ForumImportRelationPreparationError::NilTenantId);
-    }
     let actual = batch.topics.len().saturating_add(batch.replies.len());
     if actual > MAX_FORUM_IMPORT_RELATION_TARGETS_PER_BATCH {
         return Err(ForumImportRelationPreparationError::TooManyTargets {

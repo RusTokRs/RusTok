@@ -2,16 +2,17 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    Statement, TransactionTrait,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Statement,
+    TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource, StorageScope};
+use rustok_api::{Action, Resource, StorageScope, bound_table::begin_storage_write};
 use rustok_core::SecurityContext;
+use tracing::instrument;
 
 use crate::audience::ForumAudienceConstraints;
 use crate::dto::{MAX_FORUM_CATEGORY_TREE_DEPTH, MAX_FORUM_CATEGORY_TREE_NODES};
@@ -47,10 +48,11 @@ pub struct SetForumCategoryAudiencePolicyInput {
 ///
 /// Each category contributes at most one normalized local layer. Layers inherit
 /// root-to-leaf as a conjunction, so a child layer can narrow but never broaden
-/// an ancestor. Evaluation and owner-read composition remain separate slices.
+/// an ancestor. Managed reads and replacement share the selected hierarchy and storage binding.
 pub struct ForumCategoryAudiencePolicyService {
     db: DatabaseConnection,
     taxonomy_port: std::sync::Arc<dyn ForumTaxonomyPort>,
+    event_bus: Option<rustok_core::events::TransactionalEventBus>,
 }
 
 impl ForumCategoryAudiencePolicyService {
@@ -58,7 +60,13 @@ impl ForumCategoryAudiencePolicyService {
         Self {
             db,
             taxonomy_port: std::sync::Arc::new(NoopForumTaxonomyPort),
+            event_bus: None,
         }
+    }
+
+    pub fn with_event_bus(mut self, event_bus: rustok_core::events::TransactionalEventBus) -> Self {
+        self.event_bus = Some(event_bus);
+        self
     }
 
     pub fn with_taxonomy_port(
@@ -73,111 +81,93 @@ impl ForumCategoryAudiencePolicyService {
     /// therefore restricted to category managers rather than public readers.
     pub async fn get(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         category_id: Uuid,
         security: SecurityContext,
     ) -> ForumResult<ForumCategoryAudiencePolicy> {
         enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
         let txn = self.db.begin().await?;
-        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         let result = load_category_audience_policy_with_port(
             self.taxonomy_port.as_ref(),
             &txn,
             (&txn).into(),
-            super::storage_scope(tenant_id)?,
+            storage,
             category_id,
         )
         .await?;
         txn.commit().await?;
         Ok(result)
     }
-}
 
-pub(super) async fn insert_roles(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    category_id: Uuid,
-    constraints: &ForumAudienceConstraints,
-) -> ForumResult<()> {
-    // Ideal: single generic helper replaces 4× copy-paste across
-    // category/topic audience services (P2#2). String conversion matches
-    // `UserRole::Display` ("admin", "customer", etc.) as stored in
-    // `forum_category_audience_roles.role`.
-    crate::services::audience_storage::insert_roles_raw(
-        txn,
-        "forum_category_audience_roles",
-        tenant_id,
-        category_id,
-        "category_id",
-        &constraints
-            .roles_any
-            .iter()
-            .map(|r| r.to_string())
-            .collect::<Vec<_>>(),
-    )
-    .await
-}
+    #[instrument(skip_all)]
+    pub async fn set(
+        &self,
+        storage: StorageScope,
+        category_id: Uuid,
+        security: SecurityContext,
+        input: SetForumCategoryAudiencePolicyInput,
+    ) -> ForumResult<ForumCategoryAudiencePolicy> {
+        enforce_scope(&security, Resource::ForumCategories, Action::Manage)?;
+        let constraints = input.constraints.normalize()?;
 
-pub(super) async fn insert_channels(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    category_id: Uuid,
-    constraints: &ForumAudienceConstraints,
-) -> ForumResult<()> {
-    crate::services::audience_storage::insert_channels_raw(
-        txn,
-        "forum_category_audience_channels",
-        tenant_id,
-        category_id,
-        "category_id",
-        &constraints.channel_members_any,
-    )
-    .await
-}
+        let txn = begin_storage_write(&self.db).await?;
+        lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
+        load_category_ancestor_ids_with_port(
+            self.taxonomy_port.as_ref(),
+            &txn,
+            (&txn).into(),
+            storage,
+            category_id,
+        )
+        .await?;
 
-pub(super) async fn insert_groups(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    category_id: Uuid,
-    constraints: &ForumAudienceConstraints,
-) -> ForumResult<()> {
-    crate::services::audience_storage::insert_groups_raw(
-        txn,
-        "forum_category_audience_groups",
-        tenant_id,
-        category_id,
-        "category_id",
-        &constraints.group_members_any,
-    )
-    .await
-}
+        forum_category_audience_policy::Entity::delete_many()
+            .filter(storage.predicate::<forum_category_audience_policy::Entity>())
+            .filter(forum_category_audience_policy::Column::CategoryId.eq(category_id))
+            .exec(&txn)
+            .await?;
 
-pub(super) async fn insert_users(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    category_id: Uuid,
-    constraints: &ForumAudienceConstraints,
-) -> ForumResult<()> {
-    crate::services::audience_storage::insert_users_raw(
-        txn,
-        "forum_category_audience_users",
-        tenant_id,
-        category_id,
-        "category_id",
-        &constraints.allow_user_ids,
-        "allow",
-    )
-    .await?;
-    crate::services::audience_storage::insert_users_raw(
-        txn,
-        "forum_category_audience_users",
-        tenant_id,
-        category_id,
-        "category_id",
-        &constraints.deny_user_ids,
-        "deny",
-    )
-    .await
+        if !constraints_are_empty(&constraints) {
+            storage
+                .insert_legacy_on::<forum_category_audience_policy::Entity>(
+                    &txn,
+                    forum_category_audience_policy::ActiveModel {
+                        category_id: Set(category_id),
+                        minimum_trust_level: Set(constraints.minimum_trust_level.map(i16::from)),
+                        updated_at: Set(Utc::now().into()),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            super::audience_storage::insert_audience_selectors_in_tx::<CategoryScope>(
+                &txn,
+                storage,
+                category_id,
+                "category_id",
+                &constraints,
+            )
+            .await?;
+        }
+
+        let result = load_category_audience_policy_with_port(
+            self.taxonomy_port.as_ref(),
+            &txn,
+            (&txn).into(),
+            storage,
+            category_id,
+        )
+        .await?;
+        crate::services::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
+            self.event_bus.as_ref(),
+            &txn,
+            storage,
+            security.user_id,
+        )
+        .await?;
+        txn.commit().await?;
+        Ok(result)
+    }
 }
 
 pub(crate) async fn load_category_audience_policy_with_port<C: ConnectionTrait>(
@@ -350,7 +340,3 @@ pub(crate) async fn lock_category_tree_in_tx(
         ))),
     }
 }
-
-#[path = "category_audience_owner.rs"]
-pub mod owner;
-pub use owner::ForumCategoryAudiencePolicyOwnerService;

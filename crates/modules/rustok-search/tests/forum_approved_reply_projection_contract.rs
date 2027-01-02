@@ -25,7 +25,7 @@ fn reject(source: &str, marker: &str) {
 fn forum_source_publishes_only_exact_public_approved_reply_documents() {
     for marker in [
         "const FORUM_REPLY_ENTITY_TYPE: &str = \"forum_reply\"",
-        "forum_reply_body::Entity::find()",
+        ".rows::<forum_reply_body::Entity>()",
         "ProjectionCandidate::Reply",
         "ProjectionCursor::Reply",
         ".get_public_reply_with_locale_fallback(",
@@ -34,7 +34,7 @@ fn forum_source_publishes_only_exact_public_approved_reply_documents() {
         ".get_public_topic_with_locale_fallback(",
         "if topic.effective_locale != locale",
         ".get_public_category_with_locale_fallback(",
-        "exact_topic_route(&self.db, tenant_id, topic.id, locale)",
+        "exact_topic_route(&self.db, storage, topic.id, locale)",
         "document_key: format!(\"forum_reply:{reply_id}:{locale}\")",
         "\"kind\": \"forum_reply\"",
         "\"reply_id\": reply_id",
@@ -46,7 +46,7 @@ fn forum_source_publishes_only_exact_public_approved_reply_documents() {
     }
     for marker in [
         "async fn list_projection_child_ids(",
-        "forum_reply::Column::TenantId.eq(tenant_id)",
+        ".rows::<forum_reply::Entity>()",
         "forum_reply::Column::TopicId.eq(topic_id)",
         "forum_reply::Column::Status.eq(ReplyStatus::Approved)",
         "forum_reply::Column::Id.gt(after)",
@@ -65,7 +65,8 @@ fn forum_source_publishes_only_exact_public_approved_reply_documents() {
     for marker in [
         "pub async fn get_public_storefront_visible_with_locale_fallback",
         "statuses.is_some_and(|allowed| !allowed.contains(&reply.status))",
-        ".is_topic_visible(tenant_id, reply.topic_id, channel_slug, &viewer)",
+        ".admit_exact_read(storage, reply.topic_id, Some(&scope), &viewer)",
+        ".exact_read_still_current(storage, &admission, Some(&scope), &viewer)",
         ".get_with_locale_fallback(",
     ] {
         require(REPLY_AUDIENCE_READ, marker);

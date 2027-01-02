@@ -25,7 +25,6 @@ const files = {
   relationPreparation: "crates/modules/rustok-forum/src/import_relation_preparation.rs",
   mentions: "crates/modules/rustok-forum/src/mentions.rs",
   relationOwner: "crates/modules/rustok-forum/src/services/mention_relation.rs",
-  categoryProjectionOwner: "crates/modules/rustok-forum/src/services/category_projection_owner.rs",
 };
 
 const source = Object.fromEntries(
@@ -58,7 +57,8 @@ for (const marker of [
   "pub fn prepare(",
   "normalize_locale_code(&batch.locale)",
   "extract_forum_mention_candidates(document, policy)",
-  "ProfileService::normalize_handle",
+  "normalize_profile_handle(&binding.handle)",
+  "use rustok_profiles_ports::normalize_profile_handle;",
   "FORUM_MAX_MENTION_TARGETS_PER_REVISION",
   "FORUM_MAX_QUOTE_REFERENCES_PER_REVISION",
   "QuoteRelationsUnsupported",

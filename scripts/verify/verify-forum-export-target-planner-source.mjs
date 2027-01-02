@@ -17,8 +17,8 @@ function forbid(text, marker, label) {
 const files = {
   mapping: "crates/modules/rustok-forum/src/export_mapping.rs",
   planner: "crates/modules/rustok-forum/src/export_planner.rs",
-  categoryLocales: "crates/modules/rustok-forum/src/services/category_owner_locale_enumeration.rs",
-  topicLocales: "crates/modules/rustok-forum/src/services/topic_facade_locale_enumeration.rs",
+  categoryLocales: "crates/modules/rustok-forum/src/services/category_owner.rs",
+  topicLocales: "crates/modules/rustok-forum/src/services/topic_facade.rs",
   replyLocales: "crates/modules/rustok-forum/src/services/reply_facade.rs",
 };
 
@@ -40,6 +40,8 @@ for (const marker of [
   "pub const MAX_FORUM_EXPORT_PLAN_SOURCE_IDS_PER_FRAGMENT: usize =",
   "MAX_FORUM_EXPORT_READ_TARGETS_PER_FRAGMENT;",
   "pub struct ForumExportTargetPlanRequest",
+  "pub storage: StorageScope,",
+  "let storage = request.storage;",
   "pub enum ForumExportTargetPlanError",
   "pub struct ForumExportTargetPlanner;",
   "pub async fn plan_fragment(",

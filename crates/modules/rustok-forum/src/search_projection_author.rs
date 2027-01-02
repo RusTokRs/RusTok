@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use rustok_core::{Error, Result};
 use rustok_profiles_ports::{ProfileSummary, ProfileSummaryAudience, ProfileSummaryReader};
 use serde_json::{Value, json};
@@ -5,7 +6,7 @@ use uuid::Uuid;
 
 pub(super) async fn load_public_author_summary(
     reader: Option<&dyn ProfileSummaryReader>,
-    tenant_id: Uuid,
+    storage: StorageScope,
     author_id: Option<Uuid>,
     locale: &str,
 ) -> Result<Option<ProfileSummary>> {
@@ -15,8 +16,7 @@ pub(super) async fn load_public_author_summary(
 
     let mut summaries = reader
         .find_profile_summaries(
-            rustok_api::StorageScope::try_from(tenant_id)
-                .map_err(|_| Error::External("Invalid author binding".into()))?,
+            storage,
             &[author_id],
             Some(locale),
             None,
@@ -28,11 +28,16 @@ pub(super) async fn load_public_author_summary(
                 "Forum Search public author summary failed: {error}"
             ))
         })?;
+    if summaries.keys().any(|id| *id != author_id) {
+        return Err(Error::External(
+            "Forum Search public author summary returned foreign identity".into(),
+        ));
+    }
     let summary = summaries.remove(&author_id);
-    if summary
-        .as_ref()
-        .is_some_and(|summary| summary.user_id != author_id)
-    {
+    if summary.as_ref().is_some_and(|summary| {
+        summary.user_id != author_id
+            || summary.visibility != rustok_profiles_ports::ProfileSummaryVisibility::Public
+    }) {
         return Err(Error::External(
             "Forum Search public author summary returned an inconsistent user ID".into(),
         ));
@@ -120,14 +125,16 @@ mod tests {
         let mut reader = Reader {
             tenant_id,
             author_id: person,
-            result: Ok(HashMap::from([
-                (other, summary(other, avatar)),
-                (person, summary(person, avatar)),
-            ])),
+            result: Ok(HashMap::from([(person, summary(person, avatar))])),
         };
-        let found = load_public_author_summary(Some(&reader), tenant_id, Some(person), "de")
-            .await?
-            .expect("owner admitted the requested author");
+        let found = load_public_author_summary(
+            Some(&reader),
+            StorageScope::try_from(tenant_id).unwrap(),
+            Some(person),
+            "de",
+        )
+        .await?
+        .expect("owner admitted the requested author");
         assert_eq!(found.user_id, person);
         assert_eq!(
             public_author_handle(Some(&found)).as_deref(),
@@ -140,9 +147,38 @@ mod tests {
 
         reader.result = Ok(HashMap::from([(other, summary(other, avatar))]));
         assert!(
-            load_public_author_summary(Some(&reader), tenant_id, Some(person), "de")
-                .await?
-                .is_none()
+            load_public_author_summary(
+                Some(&reader),
+                StorageScope::try_from(tenant_id).unwrap(),
+                Some(person),
+                "de"
+            )
+            .await
+            .is_err()
+        );
+        let mut hidden = summary(person, avatar);
+        hidden.visibility = ProfileSummaryVisibility::Private;
+        reader.result = Ok(HashMap::from([(person, hidden)]));
+        assert!(
+            load_public_author_summary(
+                Some(&reader),
+                StorageScope::try_from(tenant_id).unwrap(),
+                Some(person),
+                "de"
+            )
+            .await
+            .is_err()
+        );
+        reader.result = Ok(HashMap::new());
+        assert!(
+            load_public_author_summary(
+                Some(&reader),
+                StorageScope::try_from(tenant_id).unwrap(),
+                Some(person),
+                "de"
+            )
+            .await?
+            .is_none()
         );
         Ok(())
     }
@@ -157,14 +193,24 @@ mod tests {
             result: Err(ProfileSummaryReadError::Unavailable),
         };
         assert!(
-            load_public_author_summary(None, tenant_id, Some(author_id), "de")
-                .await?
-                .is_none()
+            load_public_author_summary(
+                None,
+                StorageScope::try_from(tenant_id).unwrap(),
+                Some(author_id),
+                "de"
+            )
+            .await?
+            .is_none()
         );
         assert!(
-            load_public_author_summary(Some(&reader), tenant_id, None, "de")
-                .await?
-                .is_none()
+            load_public_author_summary(
+                Some(&reader),
+                StorageScope::try_from(tenant_id).unwrap(),
+                None,
+                "de"
+            )
+            .await?
+            .is_none()
         );
         Ok(())
     }
@@ -179,7 +225,13 @@ mod tests {
             result: Err(ProfileSummaryReadError::Unavailable),
         };
         assert!(matches!(
-            load_public_author_summary(Some(&reader), tenant_id, Some(author_id), "de").await,
+            load_public_author_summary(
+                Some(&reader),
+                StorageScope::try_from(tenant_id).unwrap(),
+                Some(author_id),
+                "de"
+            )
+            .await,
             Err(Error::External(_))
         ));
 
@@ -188,7 +240,13 @@ mod tests {
             summary(Uuid::new_v4(), Uuid::new_v4()),
         )]));
         assert!(matches!(
-            load_public_author_summary(Some(&reader), tenant_id, Some(author_id), "de").await,
+            load_public_author_summary(
+                Some(&reader),
+                StorageScope::try_from(tenant_id).unwrap(),
+                Some(author_id),
+                "de"
+            )
+            .await,
             Err(Error::External(_))
         ));
     }

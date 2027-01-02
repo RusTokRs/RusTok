@@ -195,7 +195,7 @@ async fn saved_private_tenant_denies_all_public_owner_shapes_before_loading_cand
         ForumSearchResultEligibilityService::new(db.clone()).with_settings_providers(settings);
     let allowed = eligibility
         .filter_public_storefront_visible(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).unwrap(),
             None,
             &[
                 ForumSearchResultCandidate {

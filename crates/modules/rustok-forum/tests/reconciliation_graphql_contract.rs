@@ -76,20 +76,29 @@ fn graphql_reconciliation_adapters_enforce_security_scope_and_isolation() {
         ("mention", MENTION_GRAPHQL),
         ("attachment-hold", ATTACHMENT_HOLD_GRAPHQL),
     ] {
-        for marker in [
-            "require_module_enabled(ctx, MODULE_SLUG).await?",
-            "Permission::FORUM_CATEGORIES_MANAGE",
-            "Permission::FORUM_TOPICS_MANAGE",
-            "auth.tenant_id != tenant.id",
-            "Permission denied: tenant scope mismatch",
-            "SecurityContext::from_permission_snapshot",
-        ] {
+        if source_name == "counter/solution" || source_name == "attachment-hold" {
+            for marker in [
+                "require_module_enabled(ctx, MODULE_SLUG).await?",
+                "Permission::FORUM_CATEGORIES_MANAGE",
+                "Permission::FORUM_TOPICS_MANAGE",
+                "StorageScope::graphql(ctx, None)?",
+                "SecurityContext::from_permission_snapshot",
+            ] {
+                assert!(
+                    source.contains(marker),
+                    "{source_name} adapter missing security marker {marker}"
+                );
+            }
+        } else {
             assert!(
-                source.contains(marker),
-                "{source_name} adapter missing security marker {marker}"
+                source.contains(
+                    "super::reconciliation_query::reconciliation_context(ctx, limit).await?"
+                ),
+                "{source_name} must use the same bound operator admission"
             );
+            assert!(!source.contains("fn reconciliation_context("));
         }
-
+        assert!(!source.contains("tenant.default_locale"));
         for forbidden in [
             "UPDATE forum_",
             "DELETE FROM forum_",
@@ -262,8 +271,8 @@ async fn graphql_reconciliation_execution_rejects_unauthenticated_and_unauthoriz
     let res = schema.execute(req).await;
     assert!(!res.errors.is_empty(), "expected tenant mismatch error");
     assert!(
-        res.errors[0].message.contains("tenant scope mismatch"),
-        "expected tenant scope mismatch message, got: {}",
+        res.errors[0].message.contains("Storage admission changed"),
+        "expected storage admission mismatch message, got: {}",
         res.errors[0].message
     );
 }

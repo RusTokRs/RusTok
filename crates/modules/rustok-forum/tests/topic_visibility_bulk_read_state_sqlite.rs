@@ -249,7 +249,7 @@ async fn visible_bulk_read_advances_raw_cursor_without_marking_denied_topics() {
 
     ForumCategoryAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category,
             admin,
             SetForumCategoryAudiencePolicyInput {

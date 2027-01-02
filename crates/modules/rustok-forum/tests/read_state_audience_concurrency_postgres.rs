@@ -159,7 +159,12 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
         },
     };
     policy_service
-        .set(tenant, category.id, admin.clone(), policy(5))
+        .set(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            category.id,
+            admin.clone(),
+            policy(5),
+        )
         .await?;
 
     // The owner-visible single-topic path must wait for a revocation and then
@@ -203,7 +208,12 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     // The storefront current-position path also checks route visibility and
     // the richer audience policy inside the write transaction.
     policy_service
-        .set(tenant, category.id, admin.clone(), policy(5))
+        .set(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            category.id,
+            admin.clone(),
+            policy(5),
+        )
         .await?;
     let holder = database.db.begin().await?;
     lock_policy_scope(&holder, tenant).await?;
@@ -240,7 +250,12 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     // Tenant-wide bulk marking must not trust a visibility result obtained
     // before the category-tree lock and its transaction were acquired.
     policy_service
-        .set(tenant, category.id, admin.clone(), policy(5))
+        .set(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            category.id,
+            admin.clone(),
+            policy(5),
+        )
         .await?;
     let holder = database.db.begin().await?;
     lock_policy_scope(&holder, tenant).await?;
@@ -281,7 +296,12 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     // Category-wide marking must recheck the category itself under the same
     // lock, rather than returning a page from a stale category authorization.
     policy_service
-        .set(tenant, category.id, admin, policy(5))
+        .set(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            category.id,
+            admin,
+            policy(5),
+        )
         .await?;
     let holder = database.db.begin().await?;
     lock_policy_scope(&holder, tenant).await?;

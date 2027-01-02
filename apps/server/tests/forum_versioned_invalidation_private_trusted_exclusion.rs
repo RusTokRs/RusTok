@@ -366,7 +366,11 @@ impl SearchAudiencePolicyPort for ExactForumEligibilityPort {
         let allowed = match &self.mode {
             ViewerMode::Public => {
                 forum_public_settings::eligibility_service(self.db.clone())
-                    .filter_public_storefront_visible(request.tenant_id, channel_slug, &candidates)
+                    .filter_public_storefront_visible(
+                        rustok_api::StorageScope::try_from(request.tenant_id).unwrap(),
+                        channel_slug,
+                        &candidates,
+                    )
                     .await
             }
             ViewerMode::Authenticated { user_id, facts } => {
@@ -386,7 +390,7 @@ impl SearchAudiencePolicyPort for ExactForumEligibilityPort {
                 )
                 .with_settings_providers(forum_public_settings::default_settings())
                 .filter_authenticated_storefront_visible(
-                    request.tenant_id,
+                    rustok_api::StorageScope::try_from(request.tenant_id).unwrap(),
                     SecurityContext::new(UserRole::Customer, Some(*user_id)),
                     context,
                     &candidates,
@@ -882,7 +886,7 @@ async fn create_forum_fixture(db: &DatabaseConnection) -> TestResult<ForumFixtur
     ForumCategoryAudiencePolicyService::new(db.clone())
         .with_event_bus(event_bus(db.clone()))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             trusted_category.id,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {

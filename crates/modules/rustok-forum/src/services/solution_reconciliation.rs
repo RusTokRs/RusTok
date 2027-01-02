@@ -3,8 +3,7 @@ use std::collections::HashSet;
 
 use rustok_core::SecurityContext;
 use sea_orm::{
-    AccessMode, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    IsolationLevel, Statement, TransactionTrait,
+    ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, Statement,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -124,22 +123,7 @@ impl ForumSolutionReconciliationService {
         solution_stat_after: Option<Uuid>,
     ) -> ForumResult<ForumSolutionReconciliationReport> {
         let backend = self.db.get_database_backend();
-        let transaction = match backend {
-            DatabaseBackend::Postgres => {
-                self.db
-                    .begin_with_config(
-                        Some(IsolationLevel::RepeatableRead),
-                        Some(AccessMode::ReadOnly),
-                    )
-                    .await?
-            }
-            DatabaseBackend::Sqlite => self.db.begin().await?,
-            other => {
-                return Err(ForumError::Validation(format!(
-                    "Forum solution reconciliation does not support database backend {other:?}"
-                )));
-            }
-        };
+        let transaction = EXECUTOR.begin_snapshot(&self.db).await?;
 
         let report = self
             .report_in_transaction(
@@ -151,21 +135,7 @@ impl ForumSolutionReconciliationService {
                 solution_stat_after,
             )
             .await;
-        match report {
-            Ok(report) => {
-                transaction.commit().await?;
-                Ok(report)
-            }
-            Err(error) => {
-                if let Err(rollback_err) = transaction.rollback().await {
-                    tracing::warn!(
-                        error = %rollback_err,
-                        "forum reconciliation rollback failed; transaction will be dropped"
-                    );
-                }
-                Err(error)
-            }
-        }
+        EXECUTOR.finish_snapshot(transaction, report).await
     }
 
     async fn report_in_transaction(

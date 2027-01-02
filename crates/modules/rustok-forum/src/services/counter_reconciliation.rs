@@ -1,7 +1,7 @@
+use rustok_api::StorageScope;
 use rustok_core::SecurityContext;
 use sea_orm::{
-    AccessMode, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    IsolationLevel, Statement, TransactionTrait,
+    ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, Statement,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -100,17 +100,6 @@ impl ForumCounterReconciliationService {
         Self { db }
     }
 
-    /// Compatibility first-page entrypoint.
-    pub async fn report(
-        &self,
-        tenant_id: Uuid,
-        security: &SecurityContext,
-        requested_limit: Option<u64>,
-    ) -> ForumResult<ForumCounterReconciliationReport> {
-        self.report_page(tenant_id, security, requested_limit, None, None)
-            .await
-    }
-
     /// Bounded independent keyset page for topic and category counter reconciliation.
     ///
     /// `topic_after` and `category_after` are independent. A caller that has exhausted one shape
@@ -118,7 +107,7 @@ impl ForumCounterReconciliationService {
     /// exhausted side is not rescanned from the beginning.
     pub async fn report_page(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: &SecurityContext,
         requested_limit: Option<u64>,
         topic_after: Option<Uuid>,
@@ -126,7 +115,7 @@ impl ForumCounterReconciliationService {
     ) -> ForumResult<ForumCounterReconciliationReport> {
         EXECUTOR
             .execute(security, || async {
-                self.report_inner(tenant_id, requested_limit, topic_after, category_after)
+                self.report_inner(storage, requested_limit, topic_after, category_after)
                     .await
             })
             .await
@@ -134,61 +123,32 @@ impl ForumCounterReconciliationService {
 
     async fn report_inner(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_limit: Option<u64>,
         topic_after: Option<Uuid>,
         category_after: Option<Uuid>,
     ) -> ForumResult<ForumCounterReconciliationReport> {
         let backend = self.db.get_database_backend();
-        let transaction = match backend {
-            DatabaseBackend::Postgres => {
-                self.db
-                    .begin_with_config(
-                        Some(IsolationLevel::RepeatableRead),
-                        Some(AccessMode::ReadOnly),
-                    )
-                    .await?
-            }
-            DatabaseBackend::Sqlite => self.db.begin().await?,
-            other => {
-                return Err(ForumError::Validation(format!(
-                    "Forum counter reconciliation does not support database backend {other:?}"
-                )));
-            }
-        };
+        let transaction = EXECUTOR.begin_snapshot(&self.db).await?;
 
         let report = self
             .report_in_transaction(
                 &transaction,
                 backend,
-                tenant_id,
+                storage,
                 requested_limit,
                 topic_after,
                 category_after,
             )
             .await;
-        match report {
-            Ok(report) => {
-                transaction.commit().await?;
-                Ok(report)
-            }
-            Err(error) => {
-                if let Err(rollback_err) = transaction.rollback().await {
-                    tracing::warn!(
-                        error = %rollback_err,
-                        "forum reconciliation rollback failed; transaction will be dropped"
-                    );
-                }
-                Err(error)
-            }
-        }
+        EXECUTOR.finish_snapshot(transaction, report).await
     }
 
     async fn report_in_transaction(
         &self,
         transaction: &DatabaseTransaction,
         backend: DatabaseBackend,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_limit: Option<u64>,
         topic_after: Option<Uuid>,
         category_after: Option<Uuid>,
@@ -204,7 +164,7 @@ impl ForumCounterReconciliationService {
                     initial_postgres: TOPIC_COUNTER_POSTGRES,
                     after_postgres: TOPIC_COUNTER_AFTER_POSTGRES,
                 },
-                tenant_id,
+                storage,
                 topic_after,
                 fetch_limit,
             )?)
@@ -218,7 +178,7 @@ impl ForumCounterReconciliationService {
                     initial_postgres: CATEGORY_COUNTER_POSTGRES,
                     after_postgres: CATEGORY_COUNTER_AFTER_POSTGRES,
                 },
-                tenant_id,
+                storage,
                 category_after,
                 fetch_limit,
             )?)
@@ -294,7 +254,7 @@ struct CounterQueryDialects<'a> {
 fn counter_statement(
     backend: DatabaseBackend,
     dialects: CounterQueryDialects<'_>,
-    tenant_id: Uuid,
+    storage: StorageScope,
     after: Option<Uuid>,
     limit: u64,
 ) -> ForumResult<Statement> {
@@ -302,22 +262,30 @@ fn counter_statement(
         (DatabaseBackend::Sqlite, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             dialects.initial_sqlite,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Sqlite, Some(after)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             dialects.after_sqlite,
-            vec![tenant_id.into(), after.into(), (limit as i64).into()],
+            vec![
+                storage.for_adapter().into(),
+                after.into(),
+                (limit as i64).into(),
+            ],
         )),
         (DatabaseBackend::Postgres, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             dialects.initial_postgres,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Postgres, Some(after)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             dialects.after_postgres,
-            vec![tenant_id.into(), after.into(), (limit as i64).into()],
+            vec![
+                storage.for_adapter().into(),
+                after.into(),
+                (limit as i64).into(),
+            ],
         )),
         (other, _) => Err(ForumError::Validation(format!(
             "Forum counter reconciliation does not support database backend {other:?}"

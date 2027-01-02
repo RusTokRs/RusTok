@@ -164,7 +164,7 @@ async fn inherited_base_floor_hides_descendant_topic_across_read_and_discovery_o
     assert!(
         search
             .filter_public_storefront_visible(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).unwrap(),
                 None,
                 &[rustok_forum::ForumSearchResultCandidate {
                     document_id: topic,

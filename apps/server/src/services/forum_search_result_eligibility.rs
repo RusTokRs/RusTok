@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use rustok_api::{
-    PortError, PortErrorKind, SharedStaticModuleSettingsReader,
+    PortError, PortErrorKind, SharedStaticModuleSettingsReader, StorageScope,
     module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_core::SecurityContext;
@@ -62,9 +62,10 @@ impl ServerForumSearchResultEligibilityPort {
         &self,
         tenant_id: uuid::Uuid,
     ) -> Result<bool, PortError> {
+        let storage = StorageScope::try_from(tenant_id)?;
         ensure_forum_enabled(&self.module_policy, tenant_id).await?;
         self.service()
-            .public_discovery_allowed(tenant_id)
+            .public_discovery_allowed(storage)
             .await
             .map_err(map_forum_error)
     }
@@ -73,6 +74,7 @@ impl ServerForumSearchResultEligibilityPort {
         &self,
         request: SearchAudienceRequest,
     ) -> Result<Vec<uuid::Uuid>, PortError> {
+        let storage = StorageScope::try_from(request.tenant_id)?;
         if request.candidates.is_empty() {
             return Ok(Vec::new());
         }
@@ -136,7 +138,7 @@ impl ServerForumSearchResultEligibilityPort {
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
             service
                 .filter_authenticated_storefront_visible(
-                    request.tenant_id,
+                    storage,
                     security,
                     context,
                     &forum_candidates,
@@ -148,11 +150,7 @@ impl ServerForumSearchResultEligibilityPort {
                 .as_ref()
                 .and_then(|context| context.channel_slug.as_deref());
             service
-                .filter_public_storefront_visible(
-                    request.tenant_id,
-                    channel_slug,
-                    &forum_candidates,
-                )
+                .filter_public_storefront_visible(storage, channel_slug, &forum_candidates)
                 .await
         }
         .map_err(map_forum_error)?;

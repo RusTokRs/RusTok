@@ -157,7 +157,12 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
         },
     };
     policy_service
-        .set(tenant, category.id, admin.clone(), input(5))
+        .set(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            category.id,
+            admin.clone(),
+            input(5),
+        )
         .await?;
 
     // Hold the policy writer scope before starting the vote. The vote's
@@ -209,7 +214,12 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
     // Repeat with the subscription writer: it must honor the same policy
     // lock and must not persist a watching subscription after revocation.
     policy_service
-        .set(tenant, category.id, admin, input(5))
+        .set(
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
+            category.id,
+            admin,
+            input(5),
+        )
         .await?;
     let holder = database.db.begin().await?;
     lock_policy_scope(&holder, tenant).await?;

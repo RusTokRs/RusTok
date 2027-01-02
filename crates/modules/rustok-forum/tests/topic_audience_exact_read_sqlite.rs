@@ -231,7 +231,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
     let category_policy = ForumCategoryAudiencePolicyService::new(db.clone());
     category_policy
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             root,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {
@@ -245,7 +245,7 @@ async fn exact_topic_read_enforces_inherited_and_topic_audience_before_hydration
         .expect("root role layer should persist");
     category_policy
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             child,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {
@@ -797,7 +797,7 @@ async fn selected_topic_read_rejects_close_policy_revocation_and_canonical_chang
     }
     ForumCategoryAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {

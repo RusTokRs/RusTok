@@ -35,7 +35,7 @@ const categoryProjectionPath = "crates/modules/rustok-forum/src/services/categor
 const categoryCommandPath = "crates/modules/rustok-forum/src/services/category_command.rs";
 const categoryLifecyclePath = "crates/modules/rustok-forum/src/services/category_lifecycle.rs";
 const categoryVisibilityPath = "crates/modules/rustok-forum/src/services/category_visibility.rs";
-const categoryAudiencePath = "crates/modules/rustok-forum/src/services/category_audience_owner.rs";
+const categoryAudiencePath = "crates/modules/rustok-forum/src/services/category_audience.rs";
 const topicAudiencePath = "crates/modules/rustok-forum/src/services/topic_audience.rs";
 const topicInlinePath = "crates/modules/rustok-forum/src/services/topic.rs";
 const topicOwnerPath = "crates/modules/rustok-forum/src/services/topic_owner.rs";
@@ -157,7 +157,7 @@ for (const [source, label, markers] of [
     "publish_forum_projection_scope_on_postgres_in_tx",
   ]],
   [categoryAudience, categoryAudiencePath, [
-    "ForumCategoryAudiencePolicyOwnerService",
+    "ForumCategoryAudiencePolicyService",
     "load_category_audience_policy",
     "publish_forum_projection_scope_on_postgres_in_tx",
   ]],
@@ -218,7 +218,7 @@ for (const marker of [
   "pub mod moderation {",
   "pub use super::moderation_owner::ModerationService;",
   "pub use moderation::ModerationService;",
-  "ForumCategoryAudiencePolicyOwnerService as ForumCategoryAudiencePolicyService",
+  "ForumCategoryAudiencePolicyService",
   "ForumTopicAudiencePolicyOwnerService as ForumTopicAudiencePolicyService",
   "mod category;",
   "mod category_command;",

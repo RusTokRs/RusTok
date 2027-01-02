@@ -40,6 +40,8 @@ for (const marker of [
   "Some(request)",
   "pub enum ForumExportSourceInventoryError",
   "pub struct ForumExportSourceInventoryService",
+  "pub storage: StorageScope,",
+  "storage.for_adapter().into()",
   "pub async fn list_page(",
   "if security.is_public_read()",
   "PermissionScope::All",

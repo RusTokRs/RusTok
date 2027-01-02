@@ -124,8 +124,7 @@ pub use attachment_relation::{
 };
 pub use category_audience::{
     ForumCategoryAudiencePolicy, ForumCategoryAudiencePolicyLayer,
-    ForumCategoryAudiencePolicyOwnerService as ForumCategoryAudiencePolicyService,
-    SetForumCategoryAudiencePolicyInput,
+    ForumCategoryAudiencePolicyService, SetForumCategoryAudiencePolicyInput,
 };
 pub use category_audience_read::{ForumCategoryAudiencePage, ForumCategoryAudienceReadService};
 pub use category_audience_visibility::{
@@ -147,7 +146,7 @@ pub use category_route::{
 };
 pub use category_search_audience_scope::ForumSearchCategoryAudienceScopeService;
 pub use category_search_scope::{
-    ForumSearchCategoryScope, ForumSearchCategoryScopeService, MAX_FORUM_SEARCH_CATEGORY_ROOTS,
+    ForumSearchCategoryScope, MAX_FORUM_SEARCH_CATEGORY_ROOTS,
 };
 pub use category_topic_create_audience::{
     ForumCategoryTopicCreateAudiencePolicy, ForumCategoryTopicCreateAudiencePolicyLayer,

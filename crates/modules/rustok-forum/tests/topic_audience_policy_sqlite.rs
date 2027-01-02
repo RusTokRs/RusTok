@@ -172,7 +172,7 @@ async fn topic_audience_layer_narrows_inherited_category_layers_and_remains_boun
     );
     category_policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             root,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {
@@ -186,7 +186,7 @@ async fn topic_audience_layer_narrows_inherited_category_layers_and_remains_boun
         .expect("root category audience layer should persist");
     category_policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             child,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {

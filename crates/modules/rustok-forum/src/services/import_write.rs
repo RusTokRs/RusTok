@@ -14,31 +14,38 @@ use crate::import_write_preparation::{
 use crate::state_machine::ReplyStatus;
 use chrono::{DateTime, Utc};
 use rustok_api::locale::normalize_locale_code;
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope, bound_table::begin_storage_write};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::field_schema::generation::FieldSchemaGeneration;
 use rustok_core::{PermissionScope, SecurityContext};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 impl ForumImportWriteService {
-    /// Applies one already-admitted 34P tombstone batch in exactly one
-    /// Forum-owned transaction.
-    ///
-    /// The legacy `apply_prepared_batch` entrypoint remains unchanged and
-    /// therefore keeps deleted replies fail-closed. Shared migration execution
-    /// should use this entrypoint only after 34P tombstone admission.
-    pub async fn apply_prepared_tombstone_batch(
+    /// Apply one bounded, admitted batch (including zero or more exact deleted
+    /// reply tombstones) in a single owner transaction.
+    pub async fn apply_prepared_batch(
         &self,
+        storage: StorageScope,
         security: &SecurityContext,
         batch: &crate::import_tombstone_preparation::ForumPreparedImportTombstoneBatch,
     ) -> ForumResult<ForumImportWriteResult> {
+        if batch.relations.writes.storage != storage {
+            return Err(ForumError::Validation(
+                "Forum import prepared storage does not match admitted storage".to_owned(),
+            ));
+        }
         let batch = revalidate_prepared_tombstone_batch(batch)?;
         let relations = &batch.relations;
-        validate_tombstone_apply_shape(security, relations)?;
+        validate_batch_shape(security, relations)?;
         validate_relation_alignment(relations)?;
-        let storage = super::storage_scope(relations.writes.tenant_id)?;
+        let taxonomy = self.taxonomy_port.as_ref().ok_or_else(|| {
+            ForumError::capability_unavailable(
+                "forum.taxonomy",
+                "FORUM_TAXONOMY_CAPABILITY_UNAVAILABLE",
+            )
+        })?;
         let category_order = ordered_category_indices(&relations.writes.categories)?;
         let reply_order = ordered_reply_indices(&relations.writes.replies)?;
         let tombstones = batch
@@ -49,9 +56,11 @@ impl ForumImportWriteService {
 
         let topic_service =
             super::topic::TopicService::new(self.db.clone(), self.event_bus.clone())
-                .with_flex_runtime(self.flex_runtime.clone());
+                .with_flex_runtime(self.flex_runtime.clone())
+                .with_taxonomy_port(taxonomy.clone());
         let reply_service =
-            super::reply_owner::ReplyService::new(self.db.clone(), self.event_bus.clone());
+            super::reply_owner::ReplyService::new(self.db.clone(), self.event_bus.clone())
+                .with_taxonomy_port(taxonomy.clone());
         let relation_service = super::mention_relation::MentionRelationService::new(
             self.db.clone(),
             Some(self.event_bus.clone()),
@@ -70,16 +79,18 @@ impl ForumImportWriteService {
             )?);
         }
 
-        let txn = self.db.begin().await?;
+        let txn = begin_storage_write(&self.db).await?;
+        super::category_audience::lock_category_tree_in_tx(&txn, storage.for_adapter()).await?;
         let flex_fence = if prepared_topics.is_empty() {
             None
         } else {
             Some(FieldSchemaGeneration::observe_in_tx(&txn).await?)
         };
-        ensure_target_ids_absent_in_tx(&txn, relations).await?;
+        ensure_target_ids_absent_in_tx(&txn, storage, relations).await?;
 
         for index in category_order {
-            super::category::CategoryService::insert_import_category_in_tx(
+            super::category::CategoryService::insert_import_category_with_port_in_tx(
+                taxonomy.as_ref(),
                 &txn,
                 storage,
                 &relations.writes.categories[index],
@@ -150,7 +161,7 @@ impl ForumImportWriteService {
         txn.commit().await?;
 
         Ok(ForumImportWriteResult {
-            tenant_id: relations.writes.tenant_id,
+            storage,
             category_ids: relations
                 .writes
                 .categories
@@ -206,15 +217,10 @@ fn revalidate_prepared_tombstone_batch(
     Ok(checked)
 }
 
-fn validate_tombstone_apply_shape(
+fn validate_batch_shape(
     security: &SecurityContext,
     batch: &ForumPreparedImportRelationBatch,
 ) -> ForumResult<()> {
-    if batch.writes.tenant_id.is_nil() {
-        return Err(ForumError::Validation(
-            "Forum import application requires a non-nil tenant ID".to_string(),
-        ));
-    }
     let total = batch
         .writes
         .categories
@@ -318,7 +324,7 @@ pub const MAX_FORUM_IMPORT_APPLY_RECORDS_PER_BATCH: usize =
 /// migration runner remains responsible for durable execution semantics.
 #[derive(Clone, Debug)]
 pub struct ForumImportWriteResult {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub category_ids: Vec<Uuid>,
     pub topic_ids: Vec<Uuid>,
     pub reply_ids: Vec<Uuid>,
@@ -330,6 +336,7 @@ pub struct ForumImportWriteService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     mention_reader: Option<crate::SharedForumMentionReader>,
+    taxonomy_port: Option<std::sync::Arc<dyn crate::ForumTaxonomyPort>>,
 }
 
 impl ForumImportWriteService {
@@ -344,256 +351,22 @@ impl ForumImportWriteService {
             db,
             event_bus,
             mention_reader: None,
+            taxonomy_port: None,
         }
+    }
+
+    pub fn with_taxonomy_port(
+        mut self,
+        port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
+    ) -> Self {
+        self.taxonomy_port = Some(port);
+        self
     }
 
     pub fn with_mention_reader(mut self, reader: Option<crate::SharedForumMentionReader>) -> Self {
         self.mention_reader = reader;
         self
     }
-
-    /// Applies one bounded, self-contained 34M relation batch in exactly one
-    /// Forum-owned transaction.
-    ///
-    /// Historical source authors are data, not authorization identities. The
-    /// importing operator therefore needs tenant-wide Manage scope for every
-    /// owner kind present in the batch.
-    pub async fn apply_prepared_batch(
-        &self,
-        security: &SecurityContext,
-        batch: &ForumPreparedImportRelationBatch,
-    ) -> ForumResult<ForumImportWriteResult> {
-        validate_batch_shape(security, batch)?;
-        validate_relation_alignment(batch)?;
-        let storage = super::storage_scope(batch.writes.tenant_id)?;
-        let category_order = ordered_category_indices(&batch.writes.categories)?;
-        let reply_order = ordered_reply_indices(&batch.writes.replies)?;
-
-        let topic_service =
-            super::topic::TopicService::new(self.db.clone(), self.event_bus.clone())
-                .with_flex_runtime(self.flex_runtime.clone());
-        let reply_service =
-            super::reply_owner::ReplyService::new(self.db.clone(), self.event_bus.clone());
-        let relation_service = super::mention_relation::MentionRelationService::new(
-            self.db.clone(),
-            Some(self.event_bus.clone()),
-        )
-        .with_mention_reader(self.mention_reader.clone());
-
-        // Re-run pure owner content admission before opening the transaction.
-        // Custom-field schema and exact value preparation belongs to the
-        // admitted donor transaction, not this preflight.
-        let mut prepared_topics = Vec::with_capacity(batch.writes.topics.len());
-        for record in &batch.writes.topics {
-            prepared_topics.push(topic_service.prepare_import_topic(record).await?);
-        }
-        let mut prepared_replies = Vec::with_capacity(batch.writes.replies.len());
-        for record in &batch.writes.replies {
-            prepared_replies.push(reply_service.prepare_import_reply(record)?);
-        }
-
-        let txn = self.db.begin().await?;
-        let flex_fence = if prepared_topics.is_empty() {
-            None
-        } else {
-            Some(FieldSchemaGeneration::observe_in_tx(&txn).await?)
-        };
-        ensure_target_ids_absent_in_tx(&txn, batch).await?;
-
-        for index in category_order {
-            super::category::CategoryService::insert_import_category_in_tx(
-                &txn,
-                storage,
-                &batch.writes.categories[index],
-            )
-            .await?;
-        }
-
-        for (index, prepared) in prepared_topics.iter().enumerate() {
-            topic_service
-                .insert_import_topic_in_tx(
-                    &txn,
-                    storage,
-                    prepared,
-                    &batch.topics[index],
-                    &relation_service,
-                    batch.relation_event_mode,
-                    batch.writes.event_mode,
-                )
-                .await?;
-        }
-
-        for index in reply_order {
-            reply_service
-                .insert_import_reply_in_tx(
-                    &txn,
-                    storage,
-                    &prepared_replies[index],
-                    &batch.replies[index],
-                    batch.relation_event_mode,
-                    batch.writes.event_mode,
-                )
-                .await?;
-        }
-
-        let reply_aggregates = approved_reply_aggregates(&prepared_replies)?;
-        for prepared in &prepared_topics {
-            let (count, last_reply_at) = reply_aggregates
-                .get(&prepared.id())
-                .cloned()
-                .unwrap_or((0, None));
-            super::topic::TopicService::finalize_import_topic_in_tx(
-                &txn,
-                storage,
-                prepared,
-                count,
-                last_reply_at,
-            )
-            .await?;
-        }
-
-        // Projection invalidation is a consistency signal, not an interactive
-        // historical event. It is always emitted even when import events are
-        // suppressed, and it is attributed to the importing operator.
-        super::projection_invalidation::publish_forum_projection_scope_on_postgres_in_tx(
-            Some(&self.event_bus),
-            &txn,
-            storage,
-            security.user_id,
-        )
-        .await?;
-
-        if let Some(fence) = flex_fence {
-            fence.verify_before_commit(&txn).await?;
-        }
-        txn.commit().await?;
-
-        Ok(ForumImportWriteResult {
-            tenant_id: batch.writes.tenant_id,
-            category_ids: batch
-                .writes
-                .categories
-                .iter()
-                .map(|record| record.id)
-                .collect(),
-            topic_ids: batch.writes.topics.iter().map(|record| record.id).collect(),
-            reply_ids: batch
-                .writes
-                .replies
-                .iter()
-                .map(|record| record.id)
-                .collect(),
-        })
-    }
-}
-
-fn validate_batch_shape(
-    security: &SecurityContext,
-    batch: &ForumPreparedImportRelationBatch,
-) -> ForumResult<()> {
-    if batch.writes.tenant_id.is_nil() {
-        return Err(ForumError::Validation(
-            "Forum import application requires a non-nil tenant ID".to_string(),
-        ));
-    }
-    let total = batch
-        .writes
-        .categories
-        .len()
-        .saturating_add(batch.writes.topics.len())
-        .saturating_add(batch.writes.replies.len());
-    if total == 0 || total > MAX_FORUM_IMPORT_APPLY_RECORDS_PER_BATCH {
-        return Err(ForumError::Validation(format!(
-            "Forum import application requires 1..={MAX_FORUM_IMPORT_APPLY_RECORDS_PER_BATCH} owner records"
-        )));
-    }
-
-    let locale = normalize_locale_code(&batch.writes.locale).ok_or_else(|| {
-        ForumError::Validation("Forum import application requires a valid locale".to_string())
-    })?;
-    if locale != batch.writes.locale {
-        return Err(ForumError::Validation(
-            "Forum import application locale must already be normalized".to_string(),
-        ));
-    }
-
-    if !batch.writes.categories.is_empty() {
-        require_all_manage(security, Resource::ForumCategories)?;
-    }
-    if !batch.writes.topics.is_empty() {
-        require_all_manage(security, Resource::ForumTopics)?;
-    }
-    if !batch.writes.replies.is_empty() {
-        require_all_manage(security, Resource::ForumReplies)?;
-    }
-
-    let expected_relation_event_mode = match batch.writes.event_mode {
-        ForumImportWriteEventMode::SuppressInteractiveEvents => {
-            ForumImportRelationEventMode::SuppressAddedTargetEvents
-        }
-        ForumImportWriteEventMode::EmitDomainEvents => {
-            ForumImportRelationEventMode::EmitAddedTargetEvents
-        }
-    };
-    if batch.relation_event_mode != expected_relation_event_mode {
-        return Err(ForumError::Validation(
-            "Forum import relation event mode differs from prepared write event mode".to_string(),
-        ));
-    }
-
-    let category_ids = unique_ids(
-        "category",
-        batch.writes.categories.iter().map(|record| record.id),
-    )?;
-    let topic_ids = unique_ids("topic", batch.writes.topics.iter().map(|record| record.id))?;
-    let reply_ids = unique_ids("reply", batch.writes.replies.iter().map(|record| record.id))?;
-
-    for category in &batch.writes.categories {
-        validate_source_ref(&category.source, ForumImportEntityKind::Category)?;
-        validate_record_locale(&batch.writes.locale, &category.source, &category.locale)?;
-        validate_timestamp("category", &category.source, category.created_at_ms)?;
-    }
-
-    for topic in &batch.writes.topics {
-        validate_source_ref(&topic.source, ForumImportEntityKind::Topic)?;
-        validate_source_ref(&topic.body_source, ForumImportEntityKind::Post)?;
-        validate_record_locale(&batch.writes.locale, &topic.source, &topic.locale)?;
-        validate_author(topic.author.as_ref())?;
-        validate_timestamp("topic", &topic.source, topic.created_at_ms)?;
-        if !category_ids.contains(&topic.category_id) {
-            return Err(ForumError::Validation(
-                "Forum import topic category must be inside the bounded batch".to_string(),
-            ));
-        }
-    }
-
-    for reply in &batch.writes.replies {
-        validate_source_ref(&reply.source, ForumImportEntityKind::Post)?;
-        validate_record_locale(&batch.writes.locale, &reply.source, &reply.locale)?;
-        validate_author(reply.author.as_ref())?;
-        validate_timestamp("reply", &reply.source, reply.created_at_ms)?;
-        if reply.status == ReplyStatus::Deleted {
-            return Err(ForumError::Validation(
-                "Forum import deleted replies remain blocked until a tombstone timestamp is admitted"
-                    .to_string(),
-            ));
-        }
-        if !topic_ids.contains(&reply.topic_id) {
-            return Err(ForumError::Validation(
-                "Forum import reply topic must be inside the bounded batch".to_string(),
-            ));
-        }
-        if reply
-            .parent_reply_id
-            .is_some_and(|parent_reply_id| !reply_ids.contains(&parent_reply_id))
-        {
-            return Err(ForumError::Validation(
-                "Forum import reply parent must be inside the bounded batch".to_string(),
-            ));
-        }
-    }
-
-    Ok(())
 }
 
 fn validate_relation_alignment(batch: &ForumPreparedImportRelationBatch) -> ForumResult<()> {
@@ -798,15 +571,9 @@ fn ordered_reply_indices(records: &[ForumPreparedImportReply]) -> ForumResult<Ve
 
 async fn ensure_target_ids_absent_in_tx(
     txn: &sea_orm::DatabaseTransaction,
+    storage: StorageScope,
     batch: &ForumPreparedImportRelationBatch,
 ) -> ForumResult<()> {
-    let tenant_id = batch.writes.tenant_id;
-    if tenant_id.is_nil() {
-        return Err(ForumError::Validation(
-            "Forum import tenant ID must not be nil".to_string(),
-        ));
-    }
-
     let category_ids = batch
         .writes
         .categories
@@ -819,7 +586,7 @@ async fn ensure_target_ids_absent_in_tx(
                 "Forum import category target ID must not be nil".to_string(),
             ));
         }
-        if crate::services::storage_scope(tenant_id)?
+        if storage
             .rows::<forum_category::Entity>()
             .filter(forum_category::Column::Id.is_in(category_ids))
             .one(txn)
@@ -844,8 +611,8 @@ async fn ensure_target_ids_absent_in_tx(
                 "Forum import topic target ID must not be nil".to_string(),
             ));
         }
-        if forum_topic::Entity::find()
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        if storage
+            .rows::<forum_topic::Entity>()
             .filter(forum_topic::Column::Id.is_in(topic_ids))
             .one(txn)
             .await?
@@ -869,8 +636,8 @@ async fn ensure_target_ids_absent_in_tx(
                 "Forum import reply target ID must not be nil".to_string(),
             ));
         }
-        if forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        if storage
+            .rows::<forum_reply::Entity>()
             .filter(forum_reply::Column::Id.is_in(reply_ids))
             .one(txn)
             .await?

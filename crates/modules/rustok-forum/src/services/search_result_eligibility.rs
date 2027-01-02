@@ -1,8 +1,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::{Action, PortContext, Resource, StorageScope};
 use rustok_core::{PermissionScope, SecurityContext};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter};
 use uuid::Uuid;
 
 use crate::audience::SharedForumAudienceFactsPort;
@@ -87,24 +87,22 @@ impl ForumSearchResultEligibilityService {
         self
     }
 
-    pub async fn public_discovery_allowed(&self, tenant_id: Uuid) -> ForumResult<bool> {
-        self.visibility
-            .anonymous_reading_allowed(crate::services::storage_scope(tenant_id)?)
-            .await
+    pub async fn public_discovery_allowed(&self, storage: StorageScope) -> ForumResult<bool> {
+        self.visibility.anonymous_reading_allowed(storage).await
     }
 
     pub async fn filter_public_storefront_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         channel_slug: Option<&str>,
         candidates: &[ForumSearchResultCandidate],
     ) -> ForumResult<Vec<ForumSearchResultCandidate>> {
-        validate_candidates(tenant_id, candidates)?;
-        if !self.public_discovery_allowed(tenant_id).await? {
+        validate_candidates(candidates)?;
+        if !self.public_discovery_allowed(storage).await? {
             return Ok(Vec::new());
         }
         self.filter_visible(
-            tenant_id,
+            storage,
             ForumTopicAudienceViewer::public(),
             ForumCategoryAudienceViewer::public(),
             channel_slug,
@@ -115,15 +113,15 @@ impl ForumSearchResultEligibilityService {
 
     pub async fn filter_authenticated_storefront_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         context: PortContext,
         candidates: &[ForumSearchResultCandidate],
     ) -> ForumResult<Vec<ForumSearchResultCandidate>> {
-        validate_candidates(tenant_id, candidates)?;
-        if Uuid::parse_str(&context.tenant_id).ok() != Some(tenant_id) {
+        validate_candidates(candidates)?;
+        if StorageScope::from_port(&context).ok() != Some(storage) {
             return Err(ForumError::Validation(
-                "Forum Search result eligibility context tenant does not match the request"
+                "Forum Search result eligibility context storage does not match the request"
                     .to_string(),
             ));
         }
@@ -132,7 +130,7 @@ impl ForumSearchResultEligibilityService {
             ForumCategoryAudienceViewer::authenticated(security.clone(), context.clone())?;
         let viewer = ForumTopicAudienceViewer::authenticated(security, context)?;
         self.filter_visible(
-            tenant_id,
+            storage,
             viewer,
             category_viewer,
             channel_slug.as_deref(),
@@ -143,7 +141,7 @@ impl ForumSearchResultEligibilityService {
 
     async fn filter_visible(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         viewer: ForumTopicAudienceViewer,
         category_viewer: ForumCategoryAudienceViewer,
         channel_slug: Option<&str>,
@@ -168,9 +166,7 @@ impl ForumSearchResultEligibilityService {
                 | ForumSearchResultCandidateKind::Category => None,
             })
             .collect::<HashSet<_>>();
-        let reply_topics = self
-            .load_approved_reply_topics(tenant_id, &reply_ids)
-            .await?;
+        let reply_topics = self.load_approved_reply_topics(storage, &reply_ids).await?;
 
         let mut topic_ids = candidates
             .iter()
@@ -190,12 +186,7 @@ impl ForumSearchResultEligibilityService {
         for topic_id in topic_ids {
             if self
                 .visibility
-                .is_topic_visible(
-                    crate::services::storage_scope(tenant_id)?,
-                    topic_id,
-                    channel_slug,
-                    &viewer,
-                )
+                .is_topic_visible(storage, topic_id, channel_slug, &viewer)
                 .await?
             {
                 visible_topics.insert(topic_id);
@@ -216,11 +207,7 @@ impl ForumSearchResultEligibilityService {
         {
             if self
                 .category_visibility
-                .is_category_visible(
-                    crate::services::storage_scope(tenant_id)?,
-                    category_id,
-                    &category_viewer,
-                )
+                .is_category_visible(storage, category_id, &category_viewer)
                 .await?
             {
                 visible_categories.insert(category_id);
@@ -250,14 +237,14 @@ impl ForumSearchResultEligibilityService {
 
     async fn load_approved_reply_topics(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_ids: &HashSet<Uuid>,
     ) -> ForumResult<HashMap<Uuid, Uuid>> {
         if reply_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        let rows = storage
+            .rows::<forum_reply::Entity>()
             .filter(forum_reply::Column::Id.is_in(reply_ids.iter().copied()))
             .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
             .all(&self.db)
@@ -283,15 +270,7 @@ fn candidate_read_allowed(
     security.get_scope(resource, Action::Read) != PermissionScope::None
 }
 
-fn validate_candidates(
-    tenant_id: Uuid,
-    candidates: &[ForumSearchResultCandidate],
-) -> ForumResult<()> {
-    if tenant_id.is_nil() {
-        return Err(ForumError::Validation(
-            "Forum Search result eligibility requires a tenant".to_string(),
-        ));
-    }
+fn validate_candidates(candidates: &[ForumSearchResultCandidate]) -> ForumResult<()> {
     if candidates.len() > MAX_FORUM_SEARCH_RESULT_ELIGIBILITY_CANDIDATES {
         return Err(ForumError::Validation(format!(
             "Forum Search result eligibility accepts at most {MAX_FORUM_SEARCH_RESULT_ELIGIBILITY_CANDIDATES} candidates"
@@ -377,7 +356,12 @@ mod tests {
         });
 
         let allowed = service
-            .filter_authenticated_storefront_visible(tenant_id, security, context, &candidates)
+            .filter_authenticated_storefront_visible(
+                StorageScope::try_from(tenant_id).unwrap(),
+                security,
+                context,
+                &candidates,
+            )
             .await
             .expect("denied candidates must not access the database");
         assert!(allowed.is_empty());
@@ -398,7 +382,12 @@ mod tests {
 
         assert!(matches!(
             service
-                .filter_authenticated_storefront_visible(Uuid::new_v4(), security, context, &[])
+                .filter_authenticated_storefront_visible(
+                    StorageScope::try_from(Uuid::new_v4()).unwrap(),
+                    security,
+                    context,
+                    &[]
+                )
                 .await,
             Err(ForumError::Validation(_))
         ));

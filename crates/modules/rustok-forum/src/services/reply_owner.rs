@@ -144,6 +144,9 @@ impl ReplyService {
             allocate_reply_position_in_tx(txn, storage, prepared.record.topic_id).await?;
         let author_id = prepared.record.author.as_ref().map(|author| author.user_id);
 
+        // The private provisional row is non-public and never counted. Its
+        // exact tombstone is installed after the body/relation snapshot. Do not
+        // insert Deleted with a null timestamp: the DB rejects that state.
         storage
             .insert_legacy_on::<forum_reply::Entity>(
                 txn,
@@ -152,7 +155,7 @@ impl ReplyService {
                     topic_id: Set(prepared.record.topic_id),
                     author_id: Set(author_id),
                     parent_reply_id: Set(prepared.record.parent_reply_id),
-                    status: Set(ReplyStatus::Deleted),
+                    status: Set(ReplyStatus::Pending),
                     position: Set(position),
                     created_at: Set(prepared.created_at.into()),
                     updated_at: Set(prepared.created_at.into()),
@@ -241,8 +244,8 @@ async fn persist_import_reply_tombstone_in_tx(
             DatabaseBackend::Postgres,
             format!(
                 "UPDATE forum_replies \
-             SET deleted_at = $1, updated_at = $1 \
-             WHERE {PARTITION} = $2 AND id = $3 AND status = 'deleted' AND deleted_at IS NULL"
+             SET status = 'deleted', deleted_at = $1, updated_at = $1 \
+             WHERE {PARTITION} = $2 AND id = $3 AND status = 'pending' AND deleted_at IS NULL"
             ),
             vec![
                 deleted_at.into(),
@@ -254,8 +257,8 @@ async fn persist_import_reply_tombstone_in_tx(
             DatabaseBackend::Sqlite,
             format!(
                 "UPDATE forum_replies \
-             SET deleted_at = ?, updated_at = ? \
-             WHERE {PARTITION} = ? AND id = ? AND status = 'deleted' AND deleted_at IS NULL"
+             SET status = 'deleted', deleted_at = ?, updated_at = ? \
+             WHERE {PARTITION} = ? AND id = ? AND status = 'pending' AND deleted_at IS NULL"
             ),
             vec![
                 deleted_at.into(),

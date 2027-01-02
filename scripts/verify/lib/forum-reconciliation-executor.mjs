@@ -14,6 +14,13 @@ export const RECONCILIATION_EXECUTOR_PATH =
 
 const EXECUTOR_MARKERS = [
   "pub struct ReconciliationExecutor",
+  "pub async fn begin_snapshot",
+  "Some(IsolationLevel::RepeatableRead)",
+  "Some(AccessMode::ReadOnly)",
+  "DatabaseBackend::Sqlite => Ok(db.begin().await?)",
+  "pub async fn finish_snapshot",
+  "transaction.commit().await?",
+  "transaction.rollback().await",
   "pub operation: &'static str",
   "pub entrypoint: &'static str",
   "pub error_type: &'static str",
@@ -36,6 +43,9 @@ const REPORT_FORBIDDEN = [
   "record_span_duration(",
   "record_module_error(",
   ".clamp(",
+  ".begin_with_config(",
+  "transaction.commit().await?",
+  "transaction.rollback().await",
 ];
 
 /** Findings for the executor source itself; empty when the contract holds. */
@@ -58,6 +68,10 @@ export function reconciliationReportFindings(serviceSource, name) {
     `error_type: "${name}_reconciliation",`,
     "EXECUTOR.execute(security, || async {",
     "EXECUTOR.effective_limit(requested_limit)",
+    "storage: StorageScope",
+    "EXECUTOR.begin_snapshot(&self.db).await?",
+    "EXECUTOR.finish_snapshot(transaction,",
+
   ];
   const findings = required
     .filter((marker) => !containsMarker(production, marker))

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use rustok_api::locale::normalize_locale_code;
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope};
 use rustok_core::{PermissionScope, SecurityContext};
 use thiserror::Error;
 use uuid::Uuid;
@@ -19,7 +19,7 @@ pub const MAX_FORUM_EXPORT_PLAN_SOURCE_IDS_PER_FRAGMENT: usize =
 
 #[derive(Clone, Debug)]
 pub struct ForumExportTargetPlanRequest {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub category_ids: Vec<Uuid>,
     pub topic_ids: Vec<Uuid>,
     pub reply_ids: Vec<Uuid>,
@@ -31,8 +31,6 @@ pub enum ForumExportTargetPlanError {
     OperatorContextRequired,
     #[error("Forum export target planning requires {resource}:manage")]
     ManagePermissionRequired { resource: &'static str },
-    #[error("Forum export target planning requires a non-nil tenant id")]
-    NilTenantId,
     #[error("Forum export target planning requires at least one source id")]
     EmptySources,
     #[error("Forum export target planning exceeds {max} source ids: {actual}")]
@@ -92,7 +90,7 @@ impl ForumExportTargetPlanner {
         validate_plan_request(security, request)?;
         require_requested_manage_scopes(security, request)?;
 
-        let storage = crate::services::storage_scope(request.tenant_id)?;
+        let storage = request.storage;
 
         let mut targets = Vec::new();
         if !request.category_ids.is_empty() {
@@ -130,7 +128,7 @@ impl ForumExportTargetPlanner {
         }
 
         Ok(ForumExportReadBatch {
-            tenant_id: request.tenant_id,
+            storage: request.storage,
             targets,
         })
     }
@@ -142,9 +140,6 @@ fn validate_plan_request(
 ) -> Result<(), ForumExportTargetPlanError> {
     if security.is_public_read() {
         return Err(ForumExportTargetPlanError::OperatorContextRequired);
-    }
-    if request.tenant_id.is_nil() {
-        return Err(ForumExportTargetPlanError::NilTenantId);
     }
 
     let source_count = request

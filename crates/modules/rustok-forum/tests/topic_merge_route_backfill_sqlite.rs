@@ -69,6 +69,9 @@ async fn create_category(
     security: SecurityContext,
 ) -> TestResult<Uuid> {
     Ok(CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             security,
@@ -98,6 +101,9 @@ async fn create_topic(
     slug: &str,
 ) -> TestResult<Uuid> {
     Ok(TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -131,6 +137,9 @@ async fn merge_topic(
         event_bus.clone(),
         rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
     )
+    .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+        db.clone(),
+    ))
     .merge_topic(
         target_topic_id,
         security,
@@ -245,12 +254,27 @@ async fn historical_merge_aliases_backfill_in_bounded_replay_safe_pages() -> Tes
     assert_eq!(alias_count(&db, tenant_id).await?, 0);
 
     let service = ForumTopicMergeRouteBackfillService::new(db.clone());
+    let foreign = rustok_api::StorageScope::try_from(Uuid::new_v4())?;
+    let empty = service
+        .backfill_merge_route_aliases(
+            foreign,
+            admin.clone(),
+            BackfillForumTopicMergeRouteAliasesInput {
+                cursor: None,
+                limit: 1,
+            },
+        )
+        .await?;
+    assert!(empty.exhausted);
+    assert_eq!(empty.processed_operation_count, 0);
+    assert_eq!(alias_count(&db, tenant_id).await?, 0);
+
     let first_input = BackfillForumTopicMergeRouteAliasesInput {
         cursor: None,
         limit: 1,
     };
     let first = service
-        .backfill_merge_route_aliases(tenant_id, admin.clone(), first_input.clone())
+        .backfill_merge_route_aliases(storage, admin.clone(), first_input.clone())
         .await?;
     assert_eq!(first.processed_operation_count, 1);
     assert_eq!(first.ensured_alias_count, 1);
@@ -259,14 +283,14 @@ async fn historical_merge_aliases_backfill_in_bounded_replay_safe_pages() -> Tes
     assert_eq!(alias_count(&db, tenant_id).await?, 1);
 
     let replay = service
-        .backfill_merge_route_aliases(tenant_id, admin.clone(), first_input)
+        .backfill_merge_route_aliases(storage, admin.clone(), first_input)
         .await?;
     assert_eq!(replay, first);
     assert_eq!(alias_count(&db, tenant_id).await?, 1);
 
     let second = service
         .backfill_merge_route_aliases(
-            tenant_id,
+            storage,
             admin,
             BackfillForumTopicMergeRouteAliasesInput {
                 cursor: first.next_cursor,

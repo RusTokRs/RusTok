@@ -276,10 +276,7 @@ pub use reply_read_transport::{
     ForumReplyReadOperation, ForumReplyReadTransport, reply_read_audience_port_context,
 };
 #[cfg(feature = "server")]
-pub use search_projection::{
-    ForumSearchProjectionSourceFactory, load_topic_tags_for_topics,
-    load_topic_tags_for_topics_with_port,
-};
+pub use search_projection::ForumSearchProjectionSourceFactory;
 #[cfg(feature = "server")]
 pub use services::moderation_report::ForumModerationReportService;
 #[cfg(feature = "server")]

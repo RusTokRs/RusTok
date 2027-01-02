@@ -190,7 +190,7 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
     );
     category_policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             root,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {
@@ -204,7 +204,7 @@ async fn exact_topic_visibility_conjoins_base_category_and_topic_audience_layers
         .expect("root role layer should persist");
     category_policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             child,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {

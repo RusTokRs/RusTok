@@ -439,7 +439,20 @@ async fn subscription_reconciliation_pagination_and_composite_cursors_sqlite() {
         let user_id = Uuid::new_v4();
         let top_id = Uuid::new_v4();
         seed_topic(&db, tenant_id, cat_id, top_id, user_id).await;
-        // topic auto-subscribes user_id.
+        // Raw SQL seed does not run the Rust auto-subscribe owner.
+        seed_topic_subscription(
+            &db,
+            tenant_id,
+            top_id,
+            user_id,
+            "watching",
+            1,
+            1,
+            1,
+            "immediate",
+            1,
+        )
+        .await;
         seed_category_subscription(
             &db,
             tenant_id,

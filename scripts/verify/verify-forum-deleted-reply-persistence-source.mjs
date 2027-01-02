@@ -17,12 +17,12 @@ function forbid(text, marker, label) {
 const files = {
   services: "crates/modules/rustok-forum/src/services/mod.rs",
   tombstoneAdmission: "crates/modules/rustok-forum/src/import_tombstone_preparation.rs",
-  writer: "crates/modules/rustok-forum/src/services/import_tombstone_write.rs",
+  writer: "crates/modules/rustok-forum/src/services/import_write.rs",
   legacyWriter: "crates/modules/rustok-forum/src/services/import_write.rs",
-  replyImport: "crates/modules/rustok-forum/src/services/reply_owner_tombstone_import.rs",
-  legacyReplyImport: "crates/modules/rustok-forum/src/services/reply_owner_import.rs",
+  replyImport: "crates/modules/rustok-forum/src/services/reply_owner.rs",
+  legacyReplyImport: "crates/modules/rustok-forum/src/services/reply_owner.rs",
   replyOwner: "crates/modules/rustok-forum/src/services/reply_owner.rs",
-  relationImport: "crates/modules/rustok-forum/src/services/mention_relation_import.rs",
+  relationImport: "crates/modules/rustok-forum/src/services/mention_relation.rs",
   relationOwner: "crates/modules/rustok-forum/src/services/mention_relation.rs",
   postgres: "crates/modules/rustok-forum/src/migrations/m20260713_000009_add_forum_soft_delete_revisions/postgres_up.rs",
   sqlite: "crates/modules/rustok-forum/src/migrations/m20260713_000009_add_forum_soft_delete_revisions/sqlite_revisions.rs",
@@ -32,31 +32,23 @@ const source = Object.fromEntries(
   Object.entries(files).map(([key, path]) => [key, read(path)]),
 );
 
+for (const marker of ["mod import_write;", "mod reply_owner;"]) need(source.services, marker, "Forum canonical owner wiring");
 for (const marker of [
-  'include!("import_tombstone_write.rs");',
-  'include!("import_write.rs");',
-  'include!("reply_owner_tombstone_import.rs");',
-  'include!("reply_owner_import.rs");',
-]) need(source.services, marker, "FORUM-34Q include wiring");
-
-for (const marker of [
-  "pub async fn apply_prepared_tombstone_batch",
+  "pub async fn apply_prepared_batch",
   "ForumPreparedImportTombstoneBatch",
   "revalidate_prepared_tombstone_batch",
   "ForumImportTombstonePreparer",
-  "validate_tombstone_apply_shape",
+  "validate_batch_shape",
   "prepare_import_reply_with_tombstone",
   "insert_import_reply_with_tombstone_in_tx",
   "approved_reply_aggregates",
   "publish_forum_projection_scope_on_postgres_in_tx",
+  "begin_storage_write(&self.db)",
   "txn.commit().await?",
-]) need(source.writer, marker, "FORUM-34Q atomic tombstone writer");
-
-for (const marker of [
-  "pub async fn apply_prepared_batch",
-  "Forum import deleted replies remain blocked until a tombstone timestamp is admitted",
-]) need(source.legacyWriter, marker, "FORUM-34O legacy fail-closed entrypoint");
-
+]) need(source.writer, marker, "atomic admitted import writer");
+forbid(source.writer, "pub async fn apply_prepared_tombstone_batch", "single import writer");
+if ((source.writer.match(/pub async fn apply_prepared_batch/g) || []).length !== 1) throw new Error("expected exactly one import command");
+const tombstoneOwner = source.replyImport.slice(0, source.replyImport.indexOf("pub(crate) struct PreparedImportReplyInsert"));
 for (const marker of [
   "pub struct ForumPreparedImportTombstoneBatch",
   "pub struct ForumPreparedDeletedReplyTombstone",
@@ -72,15 +64,16 @@ for (const marker of [
   "SuppressAddedTargetEvents",
   "persist_import_reply_tombstone_in_tx",
   "count_import_delete_revisions_in_tx",
-  "SET deleted_at = $1, updated_at = $1",
-  "SET deleted_at = ?, updated_at = ?",
-  "status = 'deleted' AND deleted_at IS NULL",
+  "status: Set(ReplyStatus::Pending)",
+  "SET status = 'deleted', deleted_at = $1, updated_at = $1",
+  "SET status = 'deleted', deleted_at = ?, updated_at = ?",
+  "status = 'pending' AND deleted_at IS NULL",
   "revision_reason = 'delete'",
   "SET created_at = $1",
   "SET created_at = ?",
   "Forum import reply tombstone must create exactly one delete revision",
   "Historical reconstruction differs from interactive create",
-]) need(source.replyImport, marker, "FORUM-34Q deleted reply owner primitive");
+]) need(tombstoneOwner, marker, "FORUM-34Q deleted reply owner primitive");
 
 for (const marker of [
   "pub(crate) fn prepare_import_reply",
@@ -100,10 +93,10 @@ for (const marker of [
   "UserStatsService::adjust_reply_count_in_tx",
   ".begin(",
   ".commit(",
-]) forbid(source.replyImport, marker, "deleted reply historical owner primitive");
+]) forbid(tombstoneOwner, marker, "deleted reply historical owner primitive");
 
 forbid(
-  source.replyImport,
+  tombstoneOwner,
   "parent.status == ReplyStatus::Deleted",
   "historical deleted-parent reconstruction",
 );

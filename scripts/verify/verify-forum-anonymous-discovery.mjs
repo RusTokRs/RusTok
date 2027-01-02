@@ -28,7 +28,7 @@ includes(`${forum}/services/engagement_mode.rs`,
 includes(`${forum}/services/topic_audience_visibility.rs`,
   'storage: StorageScope', 'anonymous_reading_allowed(storage.for_adapter())');
 includes(`${forum}/services/search_result_eligibility.rs`,
-  'anonymous_reading_allowed(crate::services::storage_scope(tenant_id)?)');
+  'anonymous_reading_allowed(storage)');
 includes(`${forum}/services/topic_audience_list.rs`,
   'storage: StorageScope', 'anonymous_reading_allowed(storage)');
 includes(`${forum}/services/category_audience_visibility.rs`,
@@ -126,7 +126,7 @@ includes('crates/modules/rustok-search/src/dictionaries.rs',
   'if !allow_extra_pins || has_catalog_filters(query)',
   'storefront_payload_visible_for_channel(&payload, &source_module, &entity_type, channel)');
 includes('apps/server/src/services/forum_search_result_eligibility.rs',
-  'async fn public_forum_discovery_allowed(', '.public_discovery_allowed(tenant_id)');
+  'async fn public_forum_discovery_allowed(', '.public_discovery_allowed(storage)');
 includes(`${forum}/search_projection.rs`,
   'fn build_with_extensions(', 'anonymous_reading_allowed(storage)');
 includes('crates/modules/rustok-seo/src/services/targets.rs',

@@ -1,3 +1,4 @@
+use rustok_api::StorageScope;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::locale::normalize_locale_code;
@@ -34,7 +35,7 @@ pub struct ForumImportIdentityBinding {
 
 #[derive(Clone, Debug)]
 pub struct ForumImportApplicationResolutionRequest {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub locale: String,
     pub inspection: NodebbForumImportInspection,
     pub bindings: Vec<ForumImportIdentityBinding>,
@@ -84,7 +85,7 @@ pub struct ForumResolvedImportReply {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ForumResolvedImportApplicationBatch {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub locale: String,
     pub categories: Vec<ForumResolvedImportCategory>,
     pub topics: Vec<ForumResolvedImportTopic>,
@@ -93,8 +94,6 @@ pub struct ForumResolvedImportApplicationBatch {
 
 #[derive(Debug, Error)]
 pub enum ForumImportResolutionError {
-    #[error("Forum import resolution requires a non-nil tenant id")]
-    NilTenantId,
     #[error("Forum import resolution locale is invalid: {locale}")]
     InvalidLocale { locale: String },
     #[error("Forum import resolution exceeds {max} source candidates: {actual}")]
@@ -210,7 +209,7 @@ impl ForumImportApplicationResolver {
         bindings.reject_unused()?;
 
         Ok(ForumResolvedImportApplicationBatch {
-            tenant_id: request.tenant_id,
+            storage: request.storage,
             locale,
             categories,
             topics,
@@ -303,9 +302,6 @@ impl BindingIndex {
 fn validate_request(
     request: &ForumImportApplicationResolutionRequest,
 ) -> Result<String, ForumImportResolutionError> {
-    if request.tenant_id.is_nil() {
-        return Err(ForumImportResolutionError::NilTenantId);
-    }
     let locale = normalize_locale_code(&request.locale).ok_or_else(|| {
         ForumImportResolutionError::InvalidLocale {
             locale: request.locale.clone(),

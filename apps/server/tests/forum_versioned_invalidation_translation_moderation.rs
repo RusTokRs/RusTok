@@ -261,7 +261,11 @@ impl SearchAudiencePolicyPort for RealForumPublicEligibilityPort {
             .as_ref()
             .and_then(|context| context.channel_slug.as_deref());
         let allowed = forum_public_settings::eligibility_service(self.db.clone())
-            .filter_public_storefront_visible(request.tenant_id, channel_slug, &candidates)
+            .filter_public_storefront_visible(
+                rustok_api::StorageScope::try_from(request.tenant_id).unwrap(),
+                channel_slug,
+                &candidates,
+            )
             .await
             .map_err(|_| {
                 PortError::unavailable(

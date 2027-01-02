@@ -48,6 +48,8 @@ for (const marker of [
   "pub struct ForumPreparedImportTopic",
   "pub struct ForumPreparedImportReply",
   "pub struct ForumPreparedImportWriteBatch",
+  "pub storage: StorageScope,",
+  "storage: request.resolved.storage,",
   "pub enum ForumImportWritePreparationError",
   "pub struct ForumImportWritePreparer",
   "pub fn prepare(",

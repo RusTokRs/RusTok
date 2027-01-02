@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use rustok_api::{
-    PortError, PortErrorKind, SharedStaticModuleSettingsReader,
+    PortError, PortErrorKind, SharedStaticModuleSettingsReader, StorageScope,
     module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_core::SecurityContext;
@@ -73,12 +73,7 @@ impl StorefrontSearchCategoryScopePort for ServerForumSearchCategoryScopePort {
         &self,
         request: StorefrontSearchCategoryScopeRequest,
     ) -> Result<Vec<uuid::Uuid>, PortError> {
-        if request.tenant_id.is_nil() {
-            return Err(PortError::validation(
-                "forum.search_category_scope.tenant_required",
-                "Forum Search category scope requires a tenant",
-            ));
-        }
+        let storage = StorageScope::try_from(request.tenant_id)?;
         // The resolver only consults a port when the request scope is exactly the
         // module the port declares; enforcing the same rule here keeps a direct caller
         // from expanding Forum's tree into a mixed or foreign search.
@@ -145,7 +140,7 @@ impl StorefrontSearchCategoryScopePort for ServerForumSearchCategoryScopePort {
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
             service
                 .expand_authenticated_visible_subtrees(
-                    request.tenant_id,
+                    storage,
                     security,
                     context,
                     fallback_locale,
@@ -155,7 +150,7 @@ impl StorefrontSearchCategoryScopePort for ServerForumSearchCategoryScopePort {
         } else {
             service
                 .expand_public_visible_subtrees(
-                    request.tenant_id,
+                    storage,
                     locale,
                     fallback_locale,
                     &request.category_ids,

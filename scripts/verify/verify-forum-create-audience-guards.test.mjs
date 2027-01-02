@@ -9,7 +9,7 @@ import test from 'node:test';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const forum = 'crates/modules/rustok-forum';
 const cases = [
-  ['category-audience-policy', 'category_audience_owner.rs', 'self.inner.taxonomy_port.as_ref(),'],
+  ['category-audience-policy', 'category_audience.rs', 'self.taxonomy_port.as_ref(),'],
   ['topic-audience-policy', 'topic_audience.rs', 'self.inner.taxonomy_port.as_ref(),'],
   ['moderation-audience-policy', 'moderation_audience_authorization.rs', 'self.taxonomy_port.as_ref(),'],
   ['topic-create-audience-transport-composition', '../controllers/content_commands.rs', '.create_command_with_audience_context('],

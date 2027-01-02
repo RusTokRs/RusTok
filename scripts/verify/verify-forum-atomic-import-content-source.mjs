@@ -57,8 +57,10 @@ for (const marker of [
   "ordered_category_indices",
   "ordered_reply_indices",
   "ensure_target_ids_absent_in_tx",
-  "reply.status == ReplyStatus::Deleted",
-  "let txn = self.db.begin().await?;",
+  "revalidate_prepared_tombstone_batch(batch)?",
+  "batch.relations.writes.storage != storage",
+  "taxonomy_port.as_ref()",
+  "let txn = begin_storage_write(&self.db).await?;",
   "publish_forum_projection_scope_on_postgres_in_tx(",
   "txn.commit().await?;",
 ]) need(source.importWrite, marker, "FORUM-34O atomic import adapter");
@@ -66,11 +68,31 @@ for (const marker of [
 const importCommands = source.importWrite
   .split(/pub async fn apply_prepared_(?:tombstone_)?batch\(/)
   .slice(1);
-if (importCommands.length !== 2) {
-  failures.push("expected prepared and tombstone import commands");
+if (importCommands.length !== 1) {
+  failures.push("expected exactly one admitted import command");
 }
 for (const command of importCommands) {
-  const beginCount = command.split("self.db.begin().await?").length - 1;
+  let cursor = -1;
+  for (const marker of [
+    "batch.relations.writes.storage != storage",
+    "revalidate_prepared_tombstone_batch(batch)?",
+    "validate_batch_shape(security, relations)?",
+    "taxonomy_port.as_ref()",
+    "begin_storage_write(&self.db)",
+    "lock_category_tree_in_tx(&txn, storage.for_adapter())",
+    "ensure_target_ids_absent_in_tx(&txn, storage, relations)",
+    "insert_import_category_with_port_in_tx",
+    "insert_import_topic_in_tx",
+    "insert_import_reply_with_tombstone_in_tx",
+    "finalize_import_topic_in_tx",
+    "publish_forum_projection_scope_on_postgres_in_tx",
+    "verify_before_commit(&txn)",
+    "txn.commit().await?",
+  ]) {
+    cursor = command.indexOf(marker, cursor + 1);
+    if (cursor < 0) { failures.push(`bound import order: missing or out of order ${marker}`); break; }
+  }
+  const beginCount = command.split("begin_storage_write(&self.db).await?").length - 1;
   const commitCount = command.split("txn.commit().await?").length - 1;
   if (beginCount !== 1 || commitCount !== 1) {
     failures.push(`atomic adapter transaction count begin=${beginCount} commit=${commitCount}`);
@@ -78,7 +100,7 @@ for (const command of importCommands) {
 }
 
 for (const marker of [
-  "insert_import_category_in_tx(",
+  "insert_import_category_with_port_in_tx(",
   "id: record.id",
   "port.lock_category_hierarchy_writer_in_tx(txn, storage.for_adapter())",
   "shift_category_siblings_for_insert_in_tx(",

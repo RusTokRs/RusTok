@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -11,8 +14,8 @@ use rustok_search_embedded::{
     SearchProjectionRefreshScope, SearchProjectionSource, SearchProjectionSourceFactory,
 };
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -20,7 +23,9 @@ use uuid::Uuid;
 use crate::entities::{
     forum_category, forum_reply, forum_reply_body, forum_topic_tag, forum_topic_translation,
 };
-use crate::ports::taxonomy::{ForumTaxonomyPort, NoopForumTaxonomyPort};
+use crate::ports::taxonomy::{
+    ForumTaxonomyCategorySnapshot, ForumTaxonomyPort, NoopForumTaxonomyPort,
+};
 use crate::search_projection_author::{
     load_public_author_summary, public_author_handle, public_author_id, public_author_keywords,
     public_author_payload,
@@ -116,7 +121,7 @@ impl ForumSearchProjectionSource {
 
     async fn candidate_page(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         cursor: Option<ProjectionCursor>,
         limit: usize,
     ) -> Result<Vec<ProjectionCandidate>> {
@@ -127,7 +132,7 @@ impl ForumSearchProjectionSource {
             Some(ProjectionCursor::Topic { .. } | ProjectionCursor::Reply { .. })
         ) {
             candidates.extend(
-                self.category_candidates(tenant_id, cursor.as_ref(), limit)
+                self.category_candidates(storage, cursor.as_ref(), limit)
                     .await?,
             );
         }
@@ -138,8 +143,8 @@ impl ForumSearchProjectionSource {
         }
 
         if !matches!(cursor.as_ref(), Some(ProjectionCursor::Reply { .. })) {
-            let mut query = forum_topic_translation::Entity::find()
-                .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+            let mut query = storage
+                .rows::<forum_topic_translation::Entity>()
                 .order_by_asc(forum_topic_translation::Column::TopicId)
                 .order_by_asc(forum_topic_translation::Column::Locale)
                 .limit(remaining as u64);
@@ -168,8 +173,8 @@ impl ForumSearchProjectionSource {
             return Ok(candidates);
         }
 
-        let mut query = forum_reply_body::Entity::find()
-            .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
+        let mut query = storage
+            .rows::<forum_reply_body::Entity>()
             .order_by_asc(forum_reply_body::Column::ReplyId)
             .order_by_asc(forum_reply_body::Column::Locale)
             .limit(remaining as u64);
@@ -196,7 +201,7 @@ impl ForumSearchProjectionSource {
 
     async fn category_candidates(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         cursor: Option<&ProjectionCursor>,
         limit: usize,
     ) -> Result<Vec<ProjectionCandidate>> {
@@ -206,8 +211,7 @@ impl ForumSearchProjectionSource {
             Error::Validation("Forum Search category candidate bound overflow".to_string())
         })?;
 
-        let mut query = crate::services::storage_scope(tenant_id)
-            .map_err(map_forum_error)?
+        let mut query = storage
             .rows::<forum_category::Entity>()
             .order_by_asc(forum_category::Column::Id)
             .limit(category_limit);
@@ -228,7 +232,7 @@ impl ForumSearchProjectionSource {
             .taxonomy_port
             .load_scoped_categories(
                 (&self.db).into(),
-                tenant_id,
+                storage.for_adapter(),
                 Some(&category_ids),
                 CATEGORY_LOCALE_PROJECTION_REQUEST_LOCALE,
                 None,
@@ -239,28 +243,14 @@ impl ForumSearchProjectionSource {
                     "Forum Search Taxonomy category projection failed: {e}"
                 ))
             })?;
-        let projection_by_taxonomy_id = projections
-            .into_iter()
-            .map(|projection| (projection.id, projection))
-            .collect::<HashMap<_, _>>();
+        let projection_by_taxonomy_id = validate_category_locales(&category_ids, projections)?;
 
         let mut candidates = Vec::with_capacity(limit);
         for category in categories {
-            let projection = projection_by_taxonomy_id.get(&category.id).ok_or_else(|| {
-                Error::External(format!(
-                    "Forum Search category {} Taxonomy Category projection is missing",
-                    category.id
-                ))
+            let locales = projection_by_taxonomy_id.get(&category.id).ok_or_else(|| {
+                Error::External("Forum Search Taxonomy category projection is missing".into())
             })?;
-            ensure_locale_bound(projection.available_locales.len())?;
-            if projection.available_locales.is_empty() {
-                return Err(Error::External(format!(
-                    "Forum Search category {} Taxonomy Category has no canonical locales",
-                    category.id
-                )));
-            }
-
-            for locale in &projection.available_locales {
+            for locale in locales {
                 if let Some(ProjectionCursor::Category {
                     entity_id,
                     locale: after_locale,
@@ -306,7 +296,6 @@ impl ForumSearchProjectionSource {
         category_id: Uuid,
         locale: &str,
     ) -> Result<Option<SearchProjectionDocument>> {
-        let tenant_id = storage.for_adapter();
         let category = self
             .discovery
             .get_public_category_with_locale_fallback(storage, category_id, locale, None)
@@ -321,13 +310,12 @@ impl ForumSearchProjectionSource {
         let route = exact_category_route(
             &self.db,
             self.taxonomy_port.clone(),
-            tenant_id,
+            storage,
             category.id,
             locale,
         )
         .await?;
-        let owner = crate::services::storage_scope(tenant_id)
-            .map_err(map_forum_error)?
+        let owner = storage
             .rows::<forum_category::Entity>()
             .filter(forum_category::Column::Id.eq(category.id))
             .one(&self.db)
@@ -341,7 +329,7 @@ impl ForumSearchProjectionSource {
         let description = category.description.clone().unwrap_or_default();
         Ok(Some(SearchProjectionDocument {
             document_key: format!("forum_category:{}:{locale}", category.id),
-            tenant_id,
+            tenant_id: storage.for_adapter(),
             document_id: category.id,
             source_module: FORUM_SOURCE_MODULE.to_string(),
             entity_type: FORUM_CATEGORY_ENTITY_TYPE.to_string(),
@@ -377,7 +365,6 @@ impl ForumSearchProjectionSource {
         topic_id: Uuid,
         locale: &str,
     ) -> Result<Option<SearchProjectionDocument>> {
-        let tenant_id = storage.for_adapter();
         let topic = self
             .discovery
             .get_public_topic_with_locale_fallback(storage, topic_id, locale, None, None)
@@ -389,7 +376,7 @@ impl ForumSearchProjectionSource {
         if topic.effective_locale != locale {
             return Ok(None);
         }
-        let route = exact_topic_route(&self.db, tenant_id, topic.id, locale).await?;
+        let route = exact_topic_route(&self.db, storage, topic.id, locale).await?;
         let category = self
             .discovery
             .get_public_category_with_locale_fallback(storage, topic.category_id, locale, None)
@@ -400,7 +387,7 @@ impl ForumSearchProjectionSource {
         };
         let author = load_public_author_summary(
             self.profiles_reader.as_deref(),
-            tenant_id,
+            storage,
             topic.author_id,
             locale,
         )
@@ -416,7 +403,7 @@ impl ForumSearchProjectionSource {
         let body = topic.body_plain_text.clone();
         Ok(Some(SearchProjectionDocument {
             document_key: format!("forum_topic:{}:{locale}", topic.id),
-            tenant_id,
+            tenant_id: storage.for_adapter(),
             document_id: topic.id,
             source_module: FORUM_SOURCE_MODULE.to_string(),
             entity_type: FORUM_TOPIC_ENTITY_TYPE.to_string(),
@@ -470,7 +457,6 @@ impl ForumSearchProjectionSource {
         reply_id: Uuid,
         locale: &str,
     ) -> Result<Option<SearchProjectionDocument>> {
-        let tenant_id = storage.for_adapter();
         let reply = self
             .discovery
             .get_public_reply_with_locale_fallback(
@@ -500,7 +486,7 @@ impl ForumSearchProjectionSource {
         if topic.effective_locale != locale {
             return Ok(None);
         }
-        let topic_route = exact_topic_route(&self.db, tenant_id, topic.id, locale).await?;
+        let topic_route = exact_topic_route(&self.db, storage, topic.id, locale).await?;
         let category = self
             .discovery
             .get_public_category_with_locale_fallback(storage, topic.category_id, locale, None)
@@ -511,7 +497,7 @@ impl ForumSearchProjectionSource {
         };
         let author = load_public_author_summary(
             self.profiles_reader.as_deref(),
-            tenant_id,
+            storage,
             reply.author_id,
             locale,
         )
@@ -530,7 +516,7 @@ impl ForumSearchProjectionSource {
         let body = reply.content_plain_text;
         Ok(Some(SearchProjectionDocument {
             document_key: format!("forum_reply:{reply_id}:{locale}"),
-            tenant_id,
+            tenant_id: storage.for_adapter(),
             document_id: reply_id,
             source_module: FORUM_SOURCE_MODULE.to_string(),
             entity_type: FORUM_REPLY_ENTITY_TYPE.to_string(),
@@ -575,14 +561,13 @@ impl ForumSearchProjectionSource {
 
     async fn entity_candidates(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         entity_type: &str,
         entity_id: Uuid,
     ) -> Result<Vec<ProjectionCandidate>> {
         match entity_type {
             FORUM_CATEGORY_ENTITY_TYPE => {
-                let category = crate::services::storage_scope(tenant_id)
-                    .map_err(map_forum_error)?
+                let category = storage
                     .rows::<forum_category::Entity>()
                     .filter(forum_category::Column::Id.eq(entity_id))
                     .one(&self.db)
@@ -591,11 +576,11 @@ impl ForumSearchProjectionSource {
                 if category.is_none() {
                     return Ok(Vec::new());
                 }
-                let mut projections = self
+                let projections = self
                     .taxonomy_port
                     .load_scoped_categories(
                         (&self.db).into(),
-                        tenant_id,
+                        storage.for_adapter(),
                         Some(&[entity_id]),
                         CATEGORY_LOCALE_PROJECTION_REQUEST_LOCALE,
                         None,
@@ -606,31 +591,21 @@ impl ForumSearchProjectionSource {
                             "Forum Search Taxonomy category projection failed: {e}"
                         ))
                     })?;
-                let projection = projections.pop().ok_or_else(|| {
-                    Error::External(format!(
-                        "Forum Search category {entity_id} Taxonomy Category projection is missing"
-                    ))
-                })?;
-                if !projections.is_empty() || projection.id != entity_id {
-                    return Err(Error::External(format!(
-                        "Forum Search category {entity_id} Taxonomy projection returned an inconsistent identity"
-                    )));
-                }
-                ensure_locale_bound(projection.available_locales.len())?;
-                if projection.available_locales.is_empty() {
-                    return Err(Error::External(format!(
-                        "Forum Search category {entity_id} Taxonomy Category has no canonical locales"
-                    )));
-                }
-                Ok(projection
-                    .available_locales
+                let mut locales = validate_category_locales(&[entity_id], projections)?;
+                Ok(locales
+                    .remove(&entity_id)
+                    .ok_or_else(|| {
+                        Error::External(
+                            "Forum Search Taxonomy category projection is missing".into(),
+                        )
+                    })?
                     .into_iter()
                     .map(|locale| ProjectionCandidate::Category { entity_id, locale })
                     .collect())
             }
             FORUM_TOPIC_ENTITY_TYPE => {
-                let rows = forum_topic_translation::Entity::find()
-                    .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
+                let rows = storage
+                    .rows::<forum_topic_translation::Entity>()
                     .filter(forum_topic_translation::Column::TopicId.eq(entity_id))
                     .order_by_asc(forum_topic_translation::Column::Locale)
                     .limit(MAX_ENTITY_LOCALES + 1)
@@ -647,8 +622,8 @@ impl ForumSearchProjectionSource {
                     .collect())
             }
             FORUM_REPLY_ENTITY_TYPE => {
-                let rows = forum_reply_body::Entity::find()
-                    .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
+                let rows = storage
+                    .rows::<forum_reply_body::Entity>()
                     .filter(forum_reply_body::Column::ReplyId.eq(entity_id))
                     .order_by_asc(forum_reply_body::Column::Locale)
                     .limit(MAX_ENTITY_LOCALES + 1)
@@ -731,8 +706,9 @@ impl SearchProjectionSource for ForumSearchProjectionSource {
                 "Unknown Forum parent entity type {entity_type}"
             )));
         }
-        let mut query = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        let storage = crate::services::storage_scope(tenant_id).map_err(map_forum_error)?;
+        let mut query = storage
+            .rows::<forum_reply::Entity>()
             .filter(forum_reply::Column::TopicId.eq(topic_id))
             .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved));
         if let Some(after) = after {
@@ -770,7 +746,7 @@ impl SearchProjectionSource for ForumSearchProjectionSource {
             return Ok(SearchProjectionPage::default());
         }
         let cursor = after.as_deref().map(ProjectionCursor::parse).transpose()?;
-        let candidates = self.candidate_page(tenant_id, cursor, limit).await?;
+        let candidates = self.candidate_page(storage, cursor, limit).await?;
         let next_cursor = (candidates.len() == limit)
             .then(|| candidates.last().map(ProjectionCandidate::cursor))
             .flatten();
@@ -802,7 +778,7 @@ impl SearchProjectionSource for ForumSearchProjectionSource {
             return Ok(Vec::new());
         }
         let candidates = self
-            .entity_candidates(tenant_id, entity_type, entity_id)
+            .entity_candidates(storage, entity_type, entity_id)
             .await?;
         let mut documents = Vec::with_capacity(candidates.len());
         for candidate in candidates {
@@ -850,8 +826,10 @@ impl ProjectionCursor {
                     Error::Validation("Invalid Forum Search projection cursor UUID".to_string())
                 })
             })?;
-        let locale = parts.next().unwrap_or_default().trim().to_string();
-        if locale.is_empty() || locale.len() > 16 || locale.contains(':') {
+        let locale = parts.next().unwrap_or_default().to_string();
+        if entity_id.is_nil()
+            || rustok_api::normalize_locale_tag(&locale).as_deref() != Some(locale.as_str())
+        {
             return Err(Error::Validation(
                 "Invalid Forum Search projection cursor locale".to_string(),
             ));
@@ -870,11 +848,10 @@ impl ProjectionCursor {
 async fn exact_category_route(
     db: &DatabaseConnection,
     taxonomy_port: Arc<dyn ForumTaxonomyPort>,
-    tenant_id: Uuid,
+    storage: StorageScope,
     category_id: Uuid,
     locale: &str,
 ) -> Result<String> {
-    let storage = crate::services::storage_scope(tenant_id).map_err(map_forum_error)?;
     let descriptor = ForumCategoryRouteService::new(db.clone())
         .with_port(taxonomy_port)
         .canonical_descriptor(storage, category_id, locale, None)
@@ -890,11 +867,10 @@ async fn exact_category_route(
 
 async fn exact_topic_route(
     db: &DatabaseConnection,
-    tenant_id: Uuid,
+    storage: StorageScope,
     topic_id: Uuid,
     locale: &str,
 ) -> Result<String> {
-    let storage = crate::services::storage_scope(tenant_id).map_err(map_forum_error)?;
     let descriptor = ForumTopicRouteService::new(db.clone())
         .canonical_descriptor(storage, topic_id, locale)
         .await
@@ -905,6 +881,46 @@ async fn exact_topic_route(
         ));
     }
     Ok(descriptor.path)
+}
+
+/// Both rebuild and single-entity refresh consume the same exact provider proof.
+fn validate_category_locales(
+    requested: &[Uuid],
+    projections: Vec<ForumTaxonomyCategorySnapshot>,
+) -> Result<HashMap<Uuid, Vec<String>>> {
+    let expected: HashSet<_> = requested.iter().copied().collect();
+    let mut result = HashMap::with_capacity(expected.len());
+    for projection in projections {
+        if !expected.contains(&projection.id) || result.contains_key(&projection.id) {
+            return Err(Error::External(
+                "Forum Search Taxonomy returned duplicate or foreign category identity".into(),
+            ));
+        }
+        let mut locales = projection.available_locales;
+        ensure_locale_bound(locales.len())?;
+        if locales.is_empty()
+            || locales.iter().any(|locale| {
+                rustok_api::normalize_locale_tag(locale).as_deref() != Some(locale.as_str())
+            })
+        {
+            return Err(Error::External(
+                "Forum Search Taxonomy category has invalid canonical locales".into(),
+            ));
+        }
+        locales.sort_unstable();
+        if locales.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(Error::External(
+                "Forum Search Taxonomy category has duplicate locales".into(),
+            ));
+        }
+        result.insert(projection.id, locales);
+    }
+    if result.len() != expected.len() {
+        return Err(Error::External(
+            "Forum Search Taxonomy category projection is missing".into(),
+        ));
+    }
+    Ok(result)
 }
 
 fn ensure_locale_bound(count: usize) -> Result<()> {
@@ -927,85 +943,238 @@ fn map_forum_error(error: crate::ForumError) -> Error {
     Error::External(format!("Forum Search projection source failed: {error}"))
 }
 
-/// Batch counterpart to `TopicService::load_topic_tags` — single DB round-trip
-/// for `N` topics instead of `N` sequential `SELECT … WHERE topic_id = $1`.
-/// Keeps Search ingestion bounded for the tenant-wide reindex path (Finding 9.2).
-pub async fn load_topic_tags_for_topics(
-    db: &DatabaseConnection,
-    storage: rustok_api::StorageScope,
-    topic_ids: &[Uuid],
-    locale: &str,
-    fallback_locale: Option<&str>,
-) -> Result<HashMap<Uuid, Vec<String>>> {
-    load_topic_tags_for_topics_with_port(
-        &NoopForumTaxonomyPort,
-        db,
-        storage,
-        topic_ids,
-        locale,
-        fallback_locale,
-    )
-    .await
-}
+#[cfg(test)]
+mod bound_projection_tests {
+    use super::*;
 
-pub async fn load_topic_tags_for_topics_with_port(
-    port: &dyn ForumTaxonomyPort,
-    db: &DatabaseConnection,
-    storage: rustok_api::StorageScope,
-    topic_ids: &[Uuid],
-    locale: &str,
-    fallback_locale: Option<&str>,
-) -> Result<HashMap<Uuid, Vec<String>>> {
-    use sea_orm::ColumnTrait;
-    use std::collections::{HashMap, HashSet};
-
-    if topic_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows = storage
-        .rows::<forum_topic_tag::Entity>()
-        .filter(forum_topic_tag::Column::TopicId.is_in(topic_ids.to_vec()))
-        .order_by_asc(forum_topic_tag::Column::TopicId)
-        .order_by_asc(forum_topic_tag::Column::CreatedAt)
-        .all(db)
-        .await
-        .map_err(Error::Database)?;
-    if rows.is_empty() {
-        return Ok(topic_ids.iter().map(|id| (*id, Vec::new())).collect());
-    }
-    let mut topic_to_terms: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-    let mut all_term_ids = HashSet::new();
-    for row in rows {
-        topic_to_terms
-            .entry(row.topic_id)
-            .or_default()
-            .push(row.term_id);
-        all_term_ids.insert(row.term_id);
-    }
-    let all_term_ids: Vec<Uuid> = all_term_ids.into_iter().collect();
-    let resolved = port
-        .resolve_term_names(
-            (db).into(),
-            storage.for_adapter(),
-            &all_term_ids,
-            locale,
-            fallback_locale,
-        )
-        .await
-        .map_err(|e| Error::External(format!("Forum Search taxonomy batch failed: {e}")))?;
-    let mut result: HashMap<Uuid, Vec<String>> = HashMap::new();
-    for topic_id in topic_ids {
-        if let Some(term_ids) = topic_to_terms.get(topic_id) {
-            let mut tags = term_ids
-                .iter()
-                .filter_map(|tid| resolved.get(tid).cloned())
-                .collect::<Vec<_>>();
-            tags.sort();
-            tags.dedup();
-            result.insert(*topic_id, tags);
-        } else {
-            result.insert(*topic_id, Vec::new());
+    fn snapshot(id: Uuid, locales: &[&str]) -> ForumTaxonomyCategorySnapshot {
+        ForumTaxonomyCategorySnapshot {
+            id,
+            parent_id: None,
+            position: 0,
+            canonical_key: "forum".into(),
+            slug: "forum".into(),
+            name: "Forum".into(),
+            description: None,
+            icon_key: None,
+            color: None,
+            image_media_id: None,
+            cover_media_id: None,
+            available_locales: locales.iter().map(|locale| (*locale).into()).collect(),
+            requested_locale: "en".into(),
+            effective_locale: "en".into(),
         }
     }
-    Ok(result)
+
+    #[test]
+    fn category_projection_validates_exact_batch_and_orders_locales_for_cursor() {
+        let id = Uuid::new_v4();
+        let foreign = Uuid::new_v4();
+        let valid = snapshot(id, &["zh-Hant-TW", "en", "de"]);
+        assert_eq!(
+            validate_category_locales(&[id], vec![valid.clone()]).unwrap()[&id],
+            ["de", "en", "zh-Hant-TW"]
+        );
+        for invalid in [
+            vec![],
+            vec![snapshot(foreign, &["en"])],
+            vec![valid.clone(), valid.clone()],
+            vec![valid.clone(), snapshot(foreign, &["en"])],
+            vec![snapshot(id, &[])],
+            vec![snapshot(id, &["en", "en"])],
+            vec![snapshot(id, &["en_us"])],
+        ] {
+            assert!(validate_category_locales(&[id], invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn cursor_uses_portable_locale_identity_without_a_second_width_or_grammar() {
+        let id = Uuid::new_v4();
+        let locale = rustok_api::normalize_locale_tag("sl-rozaj-biske-1994").unwrap();
+        assert!(locale.len() > 16);
+        let candidate = ProjectionCandidate::Category {
+            entity_id: id,
+            locale: locale.clone(),
+        };
+        assert!(
+            matches!(ProjectionCursor::parse(&candidate.cursor()).unwrap(),
+            ProjectionCursor::Category { entity_id, locale: parsed } if entity_id == id && parsed == locale)
+        );
+        assert!(ProjectionCursor::parse(&format!("category:{id}:en_us")).is_err());
+        assert!(ProjectionCursor::parse(&format!("category:{id}:en-US-u-ca-gregory")).is_err());
+        assert!(ProjectionCursor::parse(&format!("category:{}:en", Uuid::nil())).is_err());
+    }
+
+    #[tokio::test]
+    async fn projection_candidates_and_children_keep_the_same_partition_and_cursor() {
+        use sea_orm::{ConnectionTrait, EntityTrait, TransactionTrait};
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        // Minimal owner projection tables: the test exercises actual bound SQL,
+        // not the broader migration/FK lifecycle (covered by owner integration).
+        for ddl in [
+            "CREATE TABLE forum_topic_translations (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, topic_id BLOB NOT NULL, locale TEXT NOT NULL, title TEXT NOT NULL, slug TEXT, body TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+            "CREATE TABLE forum_reply_bodies (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, reply_id BLOB NOT NULL, locale TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+            "CREATE TABLE forum_replies (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, topic_id BLOB NOT NULL, author_id BLOB, parent_reply_id BLOB, status TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+        ] {
+            db.execute_unprepared(ddl).await.unwrap();
+        }
+        let local = StorageScope::try_from(Uuid::new_v4()).unwrap();
+        let foreign = StorageScope::try_from(Uuid::new_v4()).unwrap();
+        let topic = Uuid::from_u128(10);
+        let foreign_topic = Uuid::from_u128(9);
+        let reply = Uuid::from_u128(20);
+        let pending = Uuid::from_u128(21);
+        let foreign_reply = Uuid::from_u128(19);
+        let now = Utc::now().fixed_offset();
+        let txn = db.begin().await.unwrap();
+        for (scope, id, locale) in [
+            (local, topic, "en"),
+            (local, topic, "de"),
+            (foreign, foreign_topic, "en"),
+        ] {
+            forum_topic_translation::Entity::insert(forum_topic_translation::ActiveModel::from(
+                forum_topic_translation::Model {
+                    id: Uuid::new_v4(),
+                    tenant_id: scope.for_adapter(),
+                    topic_id: id,
+                    locale: locale.into(),
+                    title: "Title".into(),
+                    slug: None,
+                    body: "Body".into(),
+                    created_at: now,
+                    updated_at: now,
+                },
+            ))
+            .exec(&txn)
+            .await
+            .unwrap();
+        }
+        for (scope, id, status) in [
+            (local, reply, ReplyStatus::Approved),
+            (local, pending, ReplyStatus::Pending),
+            (foreign, foreign_reply, ReplyStatus::Approved),
+        ] {
+            forum_reply::Entity::insert(forum_reply::ActiveModel::from(forum_reply::Model {
+                id,
+                tenant_id: scope.for_adapter(),
+                topic_id: topic,
+                author_id: None,
+                parent_reply_id: None,
+                status,
+                position: 1,
+                created_at: now,
+                updated_at: now,
+            }))
+            .exec(&txn)
+            .await
+            .unwrap();
+            forum_reply_body::Entity::insert(forum_reply_body::ActiveModel::from(
+                forum_reply_body::Model {
+                    id: Uuid::new_v4(),
+                    tenant_id: scope.for_adapter(),
+                    reply_id: id,
+                    locale: "en".into(),
+                    body: "Body".into(),
+                    created_at: now,
+                    updated_at: now,
+                },
+            ))
+            .exec(&txn)
+            .await
+            .unwrap();
+        }
+        txn.commit().await.unwrap();
+        let source = ForumSearchProjectionSource::new(
+            db,
+            ForumSettingsProviders::default(),
+            Arc::new(NoopForumTaxonomyPort),
+            None,
+            None,
+        );
+        let first = source
+            .candidate_page(
+                local,
+                Some(ProjectionCursor::Topic {
+                    entity_id: Uuid::from_u128(1),
+                    locale: "en".into(),
+                }),
+                1,
+            )
+            .await
+            .unwrap();
+        assert_eq!(first[0].cursor(), format!("topic:{topic}:de"));
+        let second = source
+            .candidate_page(
+                local,
+                Some(ProjectionCursor::parse(&first[0].cursor()).unwrap()),
+                2,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            second
+                .iter()
+                .map(ProjectionCandidate::cursor)
+                .collect::<Vec<_>>(),
+            [format!("topic:{topic}:en"), format!("reply:{reply}:en")]
+        );
+        assert!(
+            source
+                .entity_candidates(local, FORUM_TOPIC_ENTITY_TYPE, foreign_topic)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            source
+                .entity_candidates(local, FORUM_REPLY_ENTITY_TYPE, foreign_reply)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            source
+                .list_projection_child_ids(
+                    local.for_adapter(),
+                    FORUM_TOPIC_ENTITY_TYPE,
+                    topic,
+                    None,
+                    10
+                )
+                .await
+                .unwrap(),
+            [reply]
+        );
+    }
+
+    #[tokio::test]
+    async fn projection_wire_refuses_missing_scope_before_database_or_provider_access() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let source = ForumSearchProjectionSourceFactory.build(db);
+        assert!(
+            source
+                .list_public_documents(Uuid::nil(), None, 10)
+                .await
+                .is_err()
+        );
+        assert!(
+            source
+                .load_public_entity(Uuid::nil(), FORUM_TOPIC_ENTITY_TYPE, Uuid::new_v4())
+                .await
+                .is_err()
+        );
+        assert!(
+            source
+                .list_projection_child_ids(
+                    Uuid::nil(),
+                    FORUM_TOPIC_ENTITY_TYPE,
+                    Uuid::new_v4(),
+                    None,
+                    10
+                )
+                .await
+                .is_err()
+        );
+    }
 }

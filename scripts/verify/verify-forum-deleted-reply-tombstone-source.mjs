@@ -23,11 +23,6 @@ const files = {
   tombstone: "crates/modules/rustok-forum/src/import_tombstone_preparation.rs",
   mapping: "crates/modules/rustok-forum/src/import_mapping.rs",
   relation: "crates/modules/rustok-forum/src/import_relation_preparation.rs",
-  write: "crates/modules/rustok-forum/src/services/import_write.rs",
-  replyOwner: "crates/modules/rustok-forum/src/services/reply_owner.rs",
-  replyImport: "crates/modules/rustok-forum/src/services/reply_owner_import.rs",
-  pgSoftDelete: "crates/modules/rustok-forum/src/migrations/m20260713_000009_add_forum_soft_delete_revisions/postgres_up.rs",
-  sqliteRevisions: "crates/modules/rustok-forum/src/migrations/m20260713_000009_add_forum_soft_delete_revisions/sqlite_revisions.rs",
 };
 
 const source = Object.fromEntries(

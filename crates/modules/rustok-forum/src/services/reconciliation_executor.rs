@@ -5,7 +5,11 @@ use rustok_api::{Action, Resource};
 use rustok_core::SecurityContext;
 
 use super::rbac::enforce_scope;
-use crate::error::ForumResult;
+use crate::error::{ForumError, ForumResult};
+use sea_orm::{
+    AccessMode, DatabaseBackend, DatabaseConnection, DatabaseTransaction, IsolationLevel,
+    TransactionTrait,
+};
 
 /// The shared fence of the Forum reconciliation reports (P2#16).
 ///
@@ -41,6 +45,45 @@ impl ReconciliationExecutor {
         enforce_scope(security, Resource::ForumCategories, Action::Manage)?;
         enforce_scope(security, Resource::ForumTopics, Action::Manage)?;
         Ok(())
+    }
+
+    /// One owner snapshot per diagnostic page. Never hold it across remote calls.
+    pub async fn begin_snapshot(
+        &self,
+        db: &DatabaseConnection,
+    ) -> ForumResult<DatabaseTransaction> {
+        match db.get_database_backend() {
+            DatabaseBackend::Postgres => Ok(db
+                .begin_with_config(
+                    Some(IsolationLevel::RepeatableRead),
+                    Some(AccessMode::ReadOnly),
+                )
+                .await?),
+            DatabaseBackend::Sqlite => Ok(db.begin().await?),
+            other => Err(ForumError::Validation(format!(
+                "Forum reconciliation does not support database backend {other:?}"
+            ))),
+        }
+    }
+
+    pub async fn finish_snapshot<T>(
+        &self,
+        transaction: DatabaseTransaction,
+        result: ForumResult<T>,
+    ) -> ForumResult<T> {
+        match result {
+            Ok(report) => {
+                transaction.commit().await?;
+                Ok(report)
+            }
+            Err(error) => {
+                if let Err(rollback_err) = transaction.rollback().await {
+                    tracing::warn!(operation = self.operation, error = %rollback_err,
+                        "forum reconciliation rollback failed; transaction will be dropped");
+                }
+                Err(error)
+            }
+        }
     }
 
     #[instrument(skip_all)]

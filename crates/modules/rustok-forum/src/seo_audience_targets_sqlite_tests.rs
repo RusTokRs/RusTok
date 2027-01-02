@@ -140,7 +140,7 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
     let hidden_category = categories[1];
     ForumCategoryAudiencePolicyService::new(db.clone())
         .set(
-            tenant,
+            rustok_api::StorageScope::try_from(tenant).expect("fixture storage"),
             hidden_category,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {

@@ -4,9 +4,8 @@ use crate::dto::CategoryTreeNode;
 /// Search category scope without re-evaluating owner visibility policy.
 pub(super) fn expand_search_category_scope_from_visible_tree(
     roots: &[CategoryTreeNode],
-    category_ids: &[Uuid],
+    requested_category_ids: Vec<Uuid>,
 ) -> ForumResult<ForumSearchCategoryScope> {
-    let requested_category_ids = normalize_requested_category_ids(category_ids)?;
     if requested_category_ids.is_empty() {
         return Ok(ForumSearchCategoryScope {
             requested_category_ids,
@@ -41,20 +40,12 @@ fn collect_active_visible_nodes(
 
 use std::collections::{HashMap, HashSet};
 
-use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
-use rustok_core::SecurityContext;
-
 use crate::dto::{MAX_FORUM_CATEGORY_TREE_DEPTH, MAX_FORUM_CATEGORY_TREE_NODES};
-use crate::entities::{forum_category, forum_category_lifecycle};
 use crate::error::{ForumError, ForumResult};
-
-use super::category_visibility::ForumCategoryVisibilityPolicyService;
-use super::rbac::enforce_scope;
 
 /// Maximum raw category roots accepted before overlap normalization.
 ///
@@ -72,112 +63,7 @@ pub struct ForumSearchCategoryScope {
     pub expanded_category_ids: Vec<Uuid>,
 }
 
-use crate::ports::taxonomy::{ForumTaxonomyPort, NoopForumTaxonomyPort};
-use std::sync::Arc;
-
-/// Resolves bounded, visibility-aware Forum category subtrees for Search callers.
-pub struct ForumSearchCategoryScopeService {
-    db: DatabaseConnection,
-    visibility: ForumCategoryVisibilityPolicyService,
-    port: Arc<dyn ForumTaxonomyPort>,
-}
-
-impl ForumSearchCategoryScopeService {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self {
-            visibility: ForumCategoryVisibilityPolicyService::new(db.clone()),
-            db,
-            port: Arc::new(NoopForumTaxonomyPort),
-        }
-    }
-
-    pub fn with_taxonomy_port(mut self, port: Arc<dyn ForumTaxonomyPort>) -> Self {
-        self.visibility = self.visibility.with_taxonomy_port(port.clone());
-        self.port = port;
-        self
-    }
-
-    /// Expands exact category roots into deterministic visible subtree IDs.
-    ///
-    /// The caller must already have Forum category-list permission. Missing,
-    /// foreign, archived, or viewer-hidden roots all fail as `CategoryNotFound`
-    /// so this owner boundary does not expose a category-existence oracle.
-    pub async fn expand_visible_subtrees(
-        &self,
-        tenant_id: Uuid,
-        security: SecurityContext,
-        category_ids: &[Uuid],
-    ) -> ForumResult<ForumSearchCategoryScope> {
-        enforce_scope(&security, Resource::ForumCategories, Action::List)?;
-        let requested_category_ids = normalize_requested_category_ids(category_ids)?;
-        if requested_category_ids.is_empty() {
-            return Ok(ForumSearchCategoryScope {
-                requested_category_ids,
-                expanded_category_ids: Vec::new(),
-            });
-        }
-
-        let storage = super::storage_scope(tenant_id)?;
-        let categories = storage
-            .rows::<forum_category::Entity>()
-            .order_by_asc(forum_category::Column::Id)
-            .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
-            .all(&self.db)
-            .await?;
-        if categories.len() > MAX_FORUM_CATEGORY_TREE_NODES as usize {
-            return Err(ForumError::Validation(format!(
-                "Forum Search category scope exceeds the bounded limit of {MAX_FORUM_CATEGORY_TREE_NODES} nodes"
-            )));
-        }
-
-        let tenant_category_ids = categories
-            .iter()
-            .map(|category| category.id)
-            .collect::<Vec<_>>();
-        let parent_by_id = self
-            .port
-            .load_category_parents((&self.db).into(), tenant_id, &tenant_category_ids)
-            .await?;
-        crate::services::category_hierarchy::validate_category_parent_projection(
-            &tenant_category_ids,
-            &parent_by_id,
-        )?;
-
-        let hierarchy = CategoryHierarchy::from_ordered_nodes(
-            tenant_category_ids
-                .iter()
-                .map(|id| (*id, parent_by_id.get(id).copied().flatten())),
-        )?;
-        let archived_category_ids = storage
-            .rows::<forum_category_lifecycle::Entity>()
-            .filter(forum_category_lifecycle::Column::CategoryId.is_in(tenant_category_ids))
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|lifecycle| lifecycle.category_id)
-            .collect::<HashSet<_>>();
-        let hidden_category_ids = self
-            .visibility
-            .hidden_category_ids_for_viewer(storage, !security.is_public_read())
-            .await?
-            .into_iter()
-            .collect::<HashSet<_>>();
-        let excluded_category_ids = archived_category_ids
-            .union(&hidden_category_ids)
-            .copied()
-            .collect::<HashSet<_>>();
-
-        let expanded_category_ids =
-            hierarchy.expand_visible_subtrees(&requested_category_ids, &excluded_category_ids)?;
-
-        Ok(ForumSearchCategoryScope {
-            requested_category_ids,
-            expanded_category_ids,
-        })
-    }
-}
-
-fn normalize_requested_category_ids(category_ids: &[Uuid]) -> ForumResult<Vec<Uuid>> {
+pub(super) fn normalize_requested_category_ids(category_ids: &[Uuid]) -> ForumResult<Vec<Uuid>> {
     if category_ids.len() > MAX_FORUM_SEARCH_CATEGORY_ROOTS {
         return Err(ForumError::Validation(format!(
             "Forum Search category scope accepts at most {MAX_FORUM_SEARCH_CATEGORY_ROOTS} roots"

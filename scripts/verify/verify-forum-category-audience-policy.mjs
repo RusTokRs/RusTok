@@ -38,8 +38,7 @@ function matchesMarker(source, marker) {
 /**
  * Every block in `source` starting at `signature` and ending at its matching closing brace. Slicing
  * from signature to sibling-function name breaks whenever an implementation is split across files or
- * a neighbour is renamed, which is not a contract change: the category audience policy lives in the
- * shared helper module and in the thin owner seam, and `insert_roles` stayed with the helpers.
+ * a neighbour is renamed, which is not a contract change: the category audience policy uses the canonical owner and shared selector storage.
  */
 function blocksFor(source, signature, label) {
   const blocks = [];
@@ -80,14 +79,8 @@ function requireInAny(blocks, markers, message) {
 const contractPath =
   "crates/modules/rustok-forum/contracts/forum-category-audience-policy.json";
 const contract = JSON.parse(read(contractPath) || "{}");
-// The policy service is split between the shared helper module and the thin owner seam, so the
-// owner contract is checked across both files.
-const owner = [
-  read(contract.owner_file ?? ""),
-  read(contract.owner_seam_file ?? contract.owner_file ?? ""),
-]
-  .filter((value, index, all) => value.length > 0 && all.indexOf(value) === index)
-  .join("\n");
+// One canonical managed read/write owner.
+const owner = read(contract.owner_file ?? "");
 const audience = read(contract.audience_contract_file ?? "");
 const storage = read(contract.storage_file ?? "");
 const migration = read(contract.migration_file ?? "");
@@ -200,17 +193,16 @@ for (const marker of [
   "pub async fn set(",
   "enforce_scope(&security, Resource::ForumCategories, Action::Manage)?",
   "Policy details may contain explicit user and group identifiers",
-  "lock_category_tree_in_tx(&txn, tenant_id).await?",
+  "lock_category_tree_in_tx(&txn, storage.for_adapter()).await?",
   "forum_category_audience_policy::Entity::delete_many()",
-  "insert_roles(&txn, tenant_id, category_id, &constraints).await?",
-  "insert_channels(&txn, tenant_id, category_id, &constraints).await?",
-  "insert_groups(&txn, tenant_id, category_id, &constraints).await?",
-  "insert_users(&txn, tenant_id, category_id, &constraints).await?",
+  "storage.predicate::<forum_category_audience_policy::Entity>()",
+  "insert_audience_selectors_in_tx::<CategoryScope>",
+  "begin_storage_write(&self.db)",
   "ancestors.reverse()",
   "effective_layers",
   "Root-to-target non-empty layers. Every layer must allow the viewer.",
   "crate::services::audience_storage::load_audience_layers_raw(",
-  "load_category_audience_policy_with_port( self.inner.taxonomy_port.as_ref(), &txn, (&txn).into(),",
+  "load_category_audience_policy_with_port( self.taxonomy_port.as_ref(), &txn, (&txn).into(),",
   "MAX_FORUM_CATEGORY_TREE_NODES + 1",
   "MAX_FORUM_CATEGORY_TREE_DEPTH",
 ]) {
@@ -227,7 +219,10 @@ requireInAny(
   [
     "Action::Manage",
     "let txn = self.db.begin().await?",
-    "lock_category_tree_in_tx(&txn, tenant_id).await?",
+    "lock_category_tree_in_tx(&txn, storage.for_adapter()).await?",
+    "load_category_audience_policy_with_port(",
+    "self.taxonomy_port.as_ref(),",
+    "storage,",
     "txn.commit().await?",
   ],
   "managed category audience get must enforce Action::Manage and commit inside the tree lock",

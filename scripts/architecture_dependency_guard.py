@@ -390,6 +390,47 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
         production = path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
         if re.search(r"\btenant_id\s*:\s*Uuid\b", production):
             errors.append(f"{path.relative_to(root)}: pass StorageScope to Forum audience owners.")
+    category_audience = (forum / "services/category_audience.rs").read_text(encoding="utf-8")
+    for method in ("get", "set"):
+        if not re.search(r"pub async fn " + method + r"\s*\(\s*&self,\s*storage:\s*StorageScope", category_audience):
+            errors.append(f"Forum category audience {method}: pass the admitted StorageScope.")
+    # Search's UUID wire remains in the SearchProjectionSource adapter only.
+    for name in ("services/search_result_eligibility.rs", "services/category_search_audience_scope.rs",
+                 "services/category_search_scope.rs", "search_projection_author.rs"):
+        content = (forum / name).read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        if re.search(r"\btenant_id\s*:\s*Uuid\b|ForumSearchCategoryScopeService", content):
+            errors.append(f"Forum {name}: keep one admitted scope and canonical audience owner.")
+    projection = (forum / "search_projection.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+    for method in ("candidate_page", "category_candidates", "entity_candidates", "exact_category_route", "exact_topic_route"):
+        if not re.search(r"async fn " + method + r"\([^)]*storage:\s*StorageScope", projection):
+            errors.append(f"Forum Search {method}: pass StorageScope from the wire adapter.")
+    if re.search(r"forum_(?:reply|reply_body|topic_translation|category|topic_tag)::Column::TenantId", projection):
+        errors.append("Forum Search projection: use bound storage queries.")
+    # Native maintenance reports and route repair retain one admitted storage binding.
+    for name in ("services/counter_reconciliation.rs", "services/mention_reconciliation.rs",
+                 "services/attachment_hold_reconciliation.rs", "services/solution_reconciliation.rs",
+                 "services/subscription/reconciliation.rs", "services/topic_route_backfill.rs"):
+        content = (forum / name).read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        if re.search(r"\btenant_id\s*:\s*Uuid\b", content) or "storage: StorageScope" not in content:
+            errors.append(f"Forum {name}: native maintenance requires admitted StorageScope.")
+    for name in ("graphql/reconciliation_query.rs", "graphql/mention_reconciliation_query.rs",
+                 "graphql/subscription_reconciliation_query.rs"):
+        content = (forum / name).read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        if "tenant.default_locale" in content or "TenantContext" in content:
+            errors.append(f"Forum {name}: use the shared operator admission and host locale.")
+    # Import/export orchestration is native, not a second caller-supplied
+    # partition field. The serialized export fragment remains the wire adapter.
+    for name, expected_count in (
+        ("export_inventory.rs", 2), ("export_planner.rs", 1),
+        ("export_reader.rs", 1), ("export_mapping.rs", 1),
+        ("import_resolution.rs", 2), ("import_write_preparation.rs", 1),
+        ("services/import_write.rs", 1),
+    ):
+        content = (forum / name).read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        if len(re.findall(r"pub storage\s*:\s*StorageScope", content)) != expected_count:
+            errors.append(f"Forum {name}: retain the admitted StorageScope in native envelopes.")
+        if name != "export_mapping.rs" and re.search(r"pub tenant_id\s*:\s*Uuid", content):
+            errors.append(f"Forum {name}: raw partition field is not native import/export admission.")
     # These rows are used by several owners. Exact reads and inserts must
     # carry the same binding as the enclosing owner command.
     unbound_forum_rows = re.compile(

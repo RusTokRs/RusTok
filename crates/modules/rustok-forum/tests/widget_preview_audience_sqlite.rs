@@ -224,7 +224,7 @@ async fn fixture() -> Fixture {
 
     ForumCategoryAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             restricted_category,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {

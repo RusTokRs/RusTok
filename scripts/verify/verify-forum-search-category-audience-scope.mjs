@@ -12,15 +12,15 @@ const planPath = "crates/modules/rustok-forum/docs/implementation-plan.md";
 const servicePath = "crates/modules/rustok-forum/src/services/category_search_audience_scope.rs";
 const audienceReadPath = "crates/modules/rustok-forum/src/services/category_audience_read.rs";
 const audienceReadSearchPath =
-  "crates/modules/rustok-forum/src/services/category_audience_read_search.rs";
+  "crates/modules/rustok-forum/src/services/category_audience_read.rs";
 const visibilityPath = "crates/modules/rustok-forum/src/services/category_audience_visibility.rs";
 const baseScopePath = "crates/modules/rustok-forum/src/services/category_search_scope.rs";
 const visibleExpanderPath =
-  "crates/modules/rustok-forum/src/services/category_search_scope_visible.rs";
+  "crates/modules/rustok-forum/src/services/category_search_scope.rs";
 const exportPath = "crates/modules/rustok-forum/src/services/mod.rs";
 const contractPath =
   "crates/modules/rustok-forum/contracts/forum-search-category-audience-scope.json";
-const notePath = "crates/modules/rustok-forum/docs/forum-23b2b-category-audience-scope.md";
+const notePath = "crates/modules/rustok-forum/docs/README.md";
 const verifierPath = "scripts/verify/verify-forum-search-category-audience-scope.mjs";
 
 function read(relativePath) {
@@ -76,6 +76,9 @@ requireAll(
     "tree_authenticated_owner_visible_with_audience_context",
     "expand_search_category_scope_from_visible_tree",
     "CategoryTreeQuery",
+    "storage: StorageScope",
+    "StorageScope::from_port(&context).ok() != Some(storage)",
+    "normalize_requested_category_ids(category_ids)?",
   ],
   servicePath,
 );
@@ -101,7 +104,7 @@ requireAll(
     "pub struct ForumCategoryAudienceReadService",
     "tree_authenticated_owner_visible_with_audience_context",
     "ForumCategoryAudienceVisibilityService",
-    ".is_category_visible(tenant_id, category_id, &viewer)",
+    ".is_category_visible(storage, category_id, &viewer)",
     "prune_category_nodes",
     "category_tree_stats",
   ],
@@ -114,7 +117,7 @@ requireAll(
     "SecurityContext::public_read()",
     "Resource::ForumCategories, Action::List",
     "ForumCategoryAudienceViewer::public()",
-    ".is_category_visible(tenant_id, category_id, &viewer)",
+    ".is_category_visible(storage, category_id, &viewer)",
     "prune_category_nodes(tree.roots, &visible_ids)",
     "category_tree_stats(&tree.roots)",
   ],
@@ -153,7 +156,6 @@ requireAll(
   visibleExpander,
   [
     "expand_search_category_scope_from_visible_tree",
-    "normalize_requested_category_ids(category_ids)",
     "collect_active_visible_nodes",
     "if node.is_archived",
     "CategoryHierarchy::from_ordered_nodes",
@@ -176,10 +178,9 @@ rejectAll(
 requireAll(
   ownerExport,
   [
-    'include!("category_audience_read_search.rs")',
+    "mod category_audience_read;",
     "mod category_search_audience_scope;",
-    'include!("category_search_scope_visible.rs")',
-    'include!("category_search_scope.rs")',
+    "mod category_search_scope;",
     "pub use category_search_audience_scope::ForumSearchCategoryAudienceScopeService;",
   ],
   exportPath,
@@ -207,7 +208,7 @@ requireAll(
     "fails closed",
     "B2A `CategoryHierarchy`",
     "Forum-only Search entrypoint",
-    "Not run by the implementation agent",
+    "PostgreSQL execution remains open",
   ],
   notePath,
 );

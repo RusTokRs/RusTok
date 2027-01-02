@@ -34,7 +34,7 @@ const searchLibPath = "crates/modules/rustok-search/src/lib.rs";
 const replyAudiencePath = "crates/modules/rustok-forum/src/services/reply_audience_read.rs";
 const publicDiscoveryPath = "crates/modules/rustok-forum/src/services/public_discovery.rs";
 const providerPath = "crates/modules/rustok-forum/src/search_projection.rs";
-const replyUpdatePath = "crates/modules/rustok-forum/src/services/reply_inline.rs";
+const replyUpdatePath = "crates/modules/rustok-forum/src/services/reply.rs";
 const forumLibPath = "crates/modules/rustok-forum/src/lib.rs";
 const forumModulePath = "crates/modules/rustok-forum/src/module.rs";
 const contractPath = "crates/modules/rustok-forum/contracts/forum-search-projection.json";
@@ -43,7 +43,7 @@ const visibilityBulkPath = "crates/modules/rustok-forum/contracts/forum-visibili
 const rebuildPreservationPath = "crates/modules/rustok-forum/contracts/forum-search-rebuild-scope-preservation.json";
 const approvedReplyPath = "crates/modules/rustok-forum/contracts/forum-approved-reply-search.json";
 const upstreamPath = "crates/modules/rustok-forum/contracts/forum-public-discovery-seo.json";
-const notePath = "crates/modules/rustok-forum/docs/forum-20bj-search-projection.md";
+const notePath = "crates/modules/rustok-forum/docs/README.md";
 
 const capability = read(capabilityPath);
 const projectionData = read(dataPath);
@@ -55,6 +55,9 @@ const replyAudience = read(replyAudiencePath);
 const publicDiscovery = read(publicDiscoveryPath);
 const provider = read(providerPath);
 const replyUpdate = read(replyUpdatePath);
+const invalidationOwnerPath = "crates/modules/rustok-forum/src/services/projection_invalidation.rs";
+const invalidationOwner = read(invalidationOwnerPath);
+for (const marker of ['const FORUM_TOPIC_PROJECTION_TARGET: &str = "forum_topic"', "publish_forum_topic_projection_in_tx(", "storage: StorageScope", "Some(topic_id)", "target_type: target_type.to_string()"]) requireMarker(invalidationOwner, marker, invalidationOwnerPath);
 const forumLib = read(forumLibPath);
 const forumModule = read(forumModulePath);
 const note = read(notePath);
@@ -99,7 +102,8 @@ requireMarker(searchFacade, "pub use rustok_search_embedded::{", searchFacadePat
 for (const marker of [
   "pub async fn get_public_storefront_visible_with_locale_fallback",
   "statuses.is_some_and(|allowed| !allowed.contains(&reply.status))",
-  ".is_topic_visible(tenant_id, reply.topic_id, channel_slug, &viewer)",
+  ".admit_exact_read(storage, reply.topic_id, Some(&scope), &viewer)",
+  ".exact_read_still_current(storage, &admission, Some(&scope), &viewer)",
 ]) {
   requireMarker(replyAudience, marker, replyAudiencePath);
 }
@@ -112,10 +116,10 @@ for (const marker of [
 
 for (const marker of [
   "ForumPublicDiscoveryService",
-  "TaxonomyOwnerCategoryReader",
+  "validate_category_locales",
   "projection.available_locales",
-  "forum_topic_translation::Entity::find()",
-  "forum_reply_body::Entity::find()",
+  ".rows::<forum_topic_translation::Entity>()",
+  ".rows::<forum_reply_body::Entity>()",
   "get_public_category_with_locale_fallback",
   "get_public_topic_with_locale_fallback",
   "get_public_reply_with_locale_fallback",
@@ -184,9 +188,8 @@ for (const marker of [
   requireMarker(ingestion, marker, ingestionPath);
 }
 for (const marker of [
-  'target_type: "forum_topic".to_string()',
-  "target_id: Some(topic_id)",
-  ".publish_in_tx(",
+  "super::projection_invalidation::publish_forum_topic_projection_in_tx(",
+  "txn.commit().await?",
 ]) {
   requireMarker(replyUpdate, marker, replyUpdatePath);
 }
@@ -215,7 +218,7 @@ for (const marker of [
 // knows how to build the Forum source.
 for (const marker of [
   "register_search_projection_source(extensions, ForumSearchProjectionSourceFactory)",
-  '&["content", "media", "taxonomy"]',
+  '&["content", "events", "media", "taxonomy"]',
 ]) {
   requireMarker(forumModule, marker, forumModulePath);
 }

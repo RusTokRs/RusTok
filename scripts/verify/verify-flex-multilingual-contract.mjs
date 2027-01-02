@@ -316,7 +316,7 @@ expectOrdered(topicOwner, "async fn create_with_audience_authorization", "async 
 expectOrdered(topicOwner, "async fn update_with_inline_relations", "fn validate_normalized_topic_tags",
   ["FieldSchemaGeneration::observe_in_tx", "prepare_topic_custom_fields_for_update", "verify_before_commit", "txn.commit()"]);
 const imported = "crates/modules/rustok-forum/src/services/import_write.rs";
-for (const [start, end] of [["async fn apply_prepared_tombstone_batch", "async fn apply_prepared_batch"], ["async fn apply_prepared_batch", null]]) {
+for (const [start, end] of [["async fn apply_prepared_batch", "fn revalidate_prepared_tombstone_batch"]]) {
   expectOrdered(imported, start, end,
     ["FieldSchemaGeneration::observe_in_tx", "insert_import_topic_in_tx", "verify_before_commit", "txn.commit()"]);
 }

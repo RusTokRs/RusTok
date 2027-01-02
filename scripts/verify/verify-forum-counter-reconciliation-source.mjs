@@ -51,6 +51,7 @@ for (const [name, serviceSource] of [
   ["solution", solution],
   ["subscription", subscription],
   ["mention", mention],
+  ["attachment_hold", read("crates/modules/rustok-forum/src/services/attachment_hold_reconciliation.rs")],
 ]) {
   assertReconciliationReport({ executorSource: executor, serviceSource, name });
 }
@@ -88,13 +89,7 @@ for (const marker of [
   "effective_limit.saturating_add(1)",
   "has_more_topics",
   "has_more_categories",
-  "begin_with_config(",
-  "IsolationLevel::RepeatableRead",
-  "AccessMode::ReadOnly",
-  "DatabaseBackend::Sqlite => self.db.begin().await?",
   "report_in_transaction(",
-  "transaction.commit().await?",
-  "transaction.rollback().await",
   '"counter_reconciliation_report"',
 ]) {
   requireText(service, marker, `Forum counter reconciliation service missing ${marker}`);
@@ -136,11 +131,6 @@ for (const marker of [
   "AND user_id > $2",
   "COUNT(s.topic_id)",
   "effective_limit.saturating_add(1)",
-  "IsolationLevel::RepeatableRead",
-  "AccessMode::ReadOnly",
-  "DatabaseBackend::Sqlite => self.db.begin().await?",
-  "transaction.commit().await?",
-  "transaction.rollback().await",
   '"solution_reconciliation_report"',
 ]) {
   requireText(solution, marker, `Forum solution reconciliation service missing ${marker}`);
@@ -177,7 +167,7 @@ for (const marker of [
   "Permission::FORUM_CATEGORIES_MANAGE",
   "Permission::FORUM_TOPICS_MANAGE",
   "categories_manage && topics_manage",
-  "auth.tenant_id != tenant.id",
+  "StorageScope::graphql(ctx, None)?",
   "SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions)",
   "topic_after: Option<Uuid>",
   "category_after: Option<Uuid>",
@@ -238,6 +228,7 @@ for (const marker of [
   "pub struct ForumSubscriptionReconciliationQuery",
   "forum_subscription_reconciliation_report",
   "ForumSubscriptionReconciliationService::new(db)",
+  "super::reconciliation_query::reconciliation_context(ctx, limit).await?",
 ]) {
   requireText(subscriptionGql, marker, `Forum subscription GraphQL query missing ${marker}`);
 }
@@ -246,6 +237,7 @@ for (const marker of [
   "pub struct ForumMentionReconciliationQuery",
   "forum_mention_reconciliation_report",
   "ForumMentionReconciliationService::new(db)",
+  "super::reconciliation_query::reconciliation_context(ctx, limit).await?",
 ]) {
   requireText(mentionGql, marker, `Forum mention GraphQL query missing ${marker}`);
 }

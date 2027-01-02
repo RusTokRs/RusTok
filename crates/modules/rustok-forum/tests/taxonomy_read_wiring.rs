@@ -566,13 +566,18 @@ async fn malformed_provider_hierarchy_is_a_failure_even_behind_a_local_visibilit
             matches!(result, Err(ForumError::Validation(_))),
             "incomplete hierarchy must not produce an unfiltered public list"
         );
-        let search = rustok_forum::services::ForumSearchCategoryScopeService::new(db)
+        let search = rustok_forum::ForumSearchCategoryAudienceScopeService::new(db)
+            .with_settings_providers(
+                ForumSettingsProviders::default()
+                    .with_static_reader(SharedStaticModuleSettingsReader(Arc::new(OpenForum))),
+            )
             .with_taxonomy_port(Arc::new(port.clone()));
         assert!(matches!(
             search
-                .expand_visible_subtrees(
-                    port.tenant,
-                    rustok_core::SecurityContext::public_read(),
+                .expand_public_visible_subtrees(
+                    StorageScope::try_from(port.tenant).unwrap(),
+                    "en",
+                    None,
                     &[child]
                 )
                 .await,

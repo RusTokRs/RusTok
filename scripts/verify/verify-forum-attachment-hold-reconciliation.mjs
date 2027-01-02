@@ -1,3 +1,4 @@
+import { assertReconciliationReport, RECONCILIATION_EXECUTOR_PATH } from "./lib/forum-reconciliation-executor.mjs";
 import fs from 'node:fs';
 
 function read(path) { return fs.readFileSync(path, 'utf8'); }
@@ -41,9 +42,17 @@ hasAll(source, [
   'OrphanMediaHold',
   'MediaReferenceMismatch',
   'validate_media_reference(',
-  'enforce_scope(security, Resource::ForumCategories, Action::Manage)',
-  'enforce_scope(security, Resource::ForumTopics, Action::Manage)',
-], 'reconciliation source');
+  'storage: StorageScope',
+  'validate_media_context(&media_context, storage, security)?',
+  'forum_relations.truncate(effective_limit as usize)',
+  'validate_media_lookup(&reverse_lookup, &forum_relations, storage)?',
+  'media_page.next_reference_id.or(media_reference_after)',
+  'timeout_at(',
+ ], 'reconciliation source');
+assertReconciliationReport({ executorSource: read(RECONCILIATION_EXECUTOR_PATH), serviceSource: source, name: "attachment_hold" });
+if (!(source.indexOf("validate_media_page(&media_page") < source.indexOf("EXECUTOR.begin_snapshot(")
+    && source.indexOf("forum_relations.truncate(") < source.indexOf("lookup_asset_references("))) fail("foreign/overbound page or lookahead reached owner lookup");
+
 
 for (const forbidden of [
   'media_asset_reference_holds',
@@ -65,7 +74,7 @@ hasAll(graphql, [
 
 const runtime = read('crates/modules/rustok-forum/src/graphql/runtime_data.rs');
 hasAll(runtime, [
-  'use rustok_media_ports::MediaAssetReadPort;',
+  'MediaAssetReadPort,',
   'shared_get::<Arc<dyn MediaAssetReadPort>>()',
   'attachment_hold_media: Option<Arc<dyn MediaAssetReadPort>>',
 ], 'Forum GraphQL runtime data');

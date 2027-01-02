@@ -34,6 +34,8 @@ for (const marker of [
   "pub enum ForumExportReadTargetKind",
   "pub struct ForumExportReadTarget",
   "pub struct ForumExportReadBatch",
+  "pub storage: StorageScope,",
+  "let storage = batch.storage;",
   "pub enum ForumExportReadError",
   "pub struct ForumOwnerExportReader;",
   "pub async fn read_fragment(",

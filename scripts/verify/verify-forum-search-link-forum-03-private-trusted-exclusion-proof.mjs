@@ -14,7 +14,7 @@ const testPath =
 const docPath =
   "crates/modules/rustok-forum/docs/forum-23b2g2b3d15-private-trusted-exclusion-proof.md";
 const categoryOwnerPath =
-  "crates/modules/rustok-forum/src/services/category_audience_owner.rs";
+  "crates/modules/rustok-forum/src/services/category_audience.rs";
 const topicOwnerPath =
   "crates/modules/rustok-forum/src/services/topic_audience_owner.rs";
 const audienceVisibilityPath =
@@ -253,7 +253,7 @@ assert.ok(
 requireIncludes(
   categoryOwner,
   [
-    "pub struct ForumCategoryAudiencePolicyOwnerService",
+    "pub struct ForumCategoryAudiencePolicyService",
     "publish_forum_projection_scope_on_postgres_in_tx",
     "txn.commit().await?",
   ],

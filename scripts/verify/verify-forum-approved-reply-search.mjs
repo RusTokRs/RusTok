@@ -28,7 +28,7 @@ function rejectMarker(source, marker, label) {
 const replyAudiencePath = "crates/modules/rustok-forum/src/services/reply_audience_read.rs";
 const publicDiscoveryPath = "crates/modules/rustok-forum/src/services/public_discovery.rs";
 const sourcePath = "crates/modules/rustok-forum/src/search_projection.rs";
-const replyUpdatePath = "crates/modules/rustok-forum/src/services/reply_inline.rs";
+const replyUpdatePath = "crates/modules/rustok-forum/src/services/reply.rs";
 const projectorPath = "crates/modules/rustok-search/src/projection_driver.rs";
 const ingestionPath = "crates/modules/rustok-search/src/ingestion.rs";
 const enginePath = "crates/modules/rustok-search/src/engine.rs";
@@ -40,7 +40,7 @@ const rustTestPath = "crates/modules/rustok-search/tests/forum_approved_reply_pr
 const canonicalEvidencePath = "crates/modules/rustok-search/contracts/evidence/search-canonical-url-contract.json";
 const contractPath = "crates/modules/rustok-forum/contracts/forum-approved-reply-search.json";
 const routeCutoverPath = "crates/modules/rustok-forum/contracts/forum-search-canonical-route-cutover.json";
-const notePath = "crates/modules/rustok-forum/docs/forum-20bo-approved-reply-search.md";
+const notePath = "crates/modules/rustok-forum/docs/README.md";
 const snapshotPath = "crates/modules/rustok-forum/contracts/forum-graphql-query-snapshot-cleanup.json";
 const searchPath = "crates/modules/rustok-forum/contracts/forum-search-projection.json";
 const invalidationPath = "crates/modules/rustok-forum/contracts/forum-projection-invalidation.json";
@@ -51,6 +51,9 @@ const replyAudience = read(replyAudiencePath);
 const publicDiscovery = read(publicDiscoveryPath);
 const source = read(sourcePath);
 const replyUpdate = read(replyUpdatePath);
+const invalidationOwnerPath = "crates/modules/rustok-forum/src/services/projection_invalidation.rs";
+const invalidationOwner = read(invalidationOwnerPath);
+for (const marker of ['const FORUM_TOPIC_PROJECTION_TARGET: &str = "forum_topic"', "publish_forum_topic_projection_in_tx(", "storage: StorageScope", "Some(topic_id)", "target_type: target_type.to_string()"]) requireMarker(invalidationOwner, marker, invalidationOwnerPath);
 const projector = read(projectorPath);
 const ingestion = read(ingestionPath);
 const engine = read(enginePath);
@@ -84,7 +87,8 @@ for (const [label, body, assign] of [
 for (const marker of [
   "pub async fn get_public_storefront_visible_with_locale_fallback",
   "statuses.is_some_and(|allowed| !allowed.contains(&reply.status))",
-  ".is_topic_visible(tenant_id, reply.topic_id, channel_slug, &viewer)",
+  ".admit_exact_read(storage, reply.topic_id, Some(&scope), &viewer)",
+  ".exact_read_still_current(storage, &admission, Some(&scope), &viewer)",
   ".get_with_locale_fallback(",
 ]) {
   requireMarker(replyAudience, marker, replyAudiencePath);
@@ -99,7 +103,7 @@ for (const marker of [
 
 for (const marker of [
   'const FORUM_REPLY_ENTITY_TYPE: &str = "forum_reply"',
-  "forum_reply_body::Entity::find()",
+  ".rows::<forum_reply_body::Entity>()",
   "ProjectionCandidate::Reply",
   "ProjectionCursor::Reply",
   'format!("reply:{entity_id}:{locale}")',
@@ -110,7 +114,7 @@ for (const marker of [
   ".get_public_topic_with_locale_fallback(",
   "if topic.effective_locale != locale",
   ".get_public_category_with_locale_fallback(",
-  "exact_topic_route(&self.db, tenant_id, topic.id, locale)",
+  "exact_topic_route(&self.db, storage, topic.id, locale)",
   'document_key: format!("forum_reply:{reply_id}:{locale}")',
   "entity_type: FORUM_REPLY_ENTITY_TYPE.to_string()",
   '"kind": "forum_reply"',
@@ -134,9 +138,7 @@ for (const forbidden of [
 }
 
 for (const marker of [
-  'target_type: "forum_topic".to_string()',
-  "target_id: Some(topic_id)",
-  ".publish_in_tx(",
+  "super::projection_invalidation::publish_forum_topic_projection_in_tx(",
   "txn.commit().await?",
 ]) {
   requireMarker(replyUpdate, marker, replyUpdatePath);
@@ -224,7 +226,7 @@ for (const marker of [
 }
 for (const marker of [
   "FORUM-20BO",
-  "independent `forum_reply` Search documents",
+  "Independent `forum_reply` Search documents",
   "selected anonymous-public reply read",
   "pending, rejected, deleted",
   "three bounded phases",

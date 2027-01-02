@@ -152,7 +152,12 @@ async fn mention_reconciliation_requires_manage_permissions() {
     // 1. Customer rejected
     let customer = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let err = service
-        .report_page(tenant_id, &customer, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &customer,
+            None,
+            None,
+        )
         .await
         .expect_err("customer must be rejected");
     assert!(matches!(err, rustok_forum::ForumError::Forbidden(_)));
@@ -160,7 +165,12 @@ async fn mention_reconciliation_requires_manage_permissions() {
     // 2. Anonymous rejected
     let anonymous = SecurityContext::new(UserRole::Customer, None);
     let err = service
-        .report_page(tenant_id, &anonymous, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &anonymous,
+            None,
+            None,
+        )
         .await
         .expect_err("anonymous must be rejected");
     assert!(matches!(err, rustok_forum::ForumError::Forbidden(_)));
@@ -168,7 +178,12 @@ async fn mention_reconciliation_requires_manage_permissions() {
     // 3. Admin succeeds
     let admin = SecurityContext::system();
     let report = service
-        .report_page(tenant_id, &admin, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+        )
         .await
         .expect("admin should succeed");
     assert!(report.is_clean());
@@ -188,7 +203,8 @@ async fn mention_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
 
     // Clean relation revision #1 pointing to top1 in "en" with valid fingerprint
     let clean_fingerprint = "0".repeat(64);
-    seed_relation_revision(&db, tenant_id, 1, "topic", top1, "en", &clean_fingerprint).await;
+    // The canonical translation capture trigger already creates revision 1.
+    // Attach the fixture mention to that real immutable revision.
     seed_user_mention(&db, tenant_id, "topic", top1, "en", 1, user1, "alice").await;
 
     let service = ForumMentionReconciliationService::new(db.clone());
@@ -196,7 +212,12 @@ async fn mention_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
 
     // 1. Clean check
     let clean = service
-        .report_page(tenant_id, &admin, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+        )
         .await
         .expect("clean report");
     assert!(clean.is_clean());
@@ -209,6 +230,11 @@ async fn mention_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
         .await
         .unwrap();
     db.execute_unprepared("DROP TRIGGER IF EXISTS forum_user_mentions_source_guard;")
+        .await
+        .unwrap();
+    // Corrupt evidence deliberately for the diagnostic only. The production
+    // revision-to-content mapping rejects a missing source as well.
+    db.execute_unprepared("DROP TRIGGER IF EXISTS forum_relation_revision_quote_content_map;")
         .await
         .unwrap();
 
@@ -237,7 +263,12 @@ async fn mention_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
     .await;
 
     let drift1 = service
-        .report_page(tenant_id, &admin, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+        )
         .await
         .expect("drift report 1");
     let d1 = drift1
@@ -248,21 +279,18 @@ async fn mention_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
     assert_eq!(d1.revision_id, 2);
     assert_eq!(d1.source_id, missing_top_id);
 
-    // Clean up revision 2
-    db.execute_unprepared("DELETE FROM forum_user_mentions WHERE source_revision_id = 2")
-        .await
-        .unwrap();
-    db.execute_unprepared("DELETE FROM forum_relation_revisions WHERE revision_id = 2")
-        .await
-        .unwrap();
-
     // 3. ChildSourceMismatch drift: user mention has different source_locale than parent revision
     seed_relation_revision(&db, tenant_id, 3, "topic", top1, "en", &clean_fingerprint).await;
     // user mention says source_locale = "fr" while revision has locale = "en"
     seed_user_mention(&db, tenant_id, "topic", top1, "fr", 3, user1, "carol").await;
 
     let drift2 = service
-        .report_page(tenant_id, &admin, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+        )
         .await
         .expect("drift report 2");
     let d2 = drift2
@@ -272,29 +300,17 @@ async fn mention_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
         .expect("ChildSourceMismatch should be detected");
     assert_eq!(d2.revision_id, 3);
 
-    // Clean up revision 3
-    db.execute_unprepared("DELETE FROM forum_user_mentions WHERE source_revision_id = 3")
-        .await
-        .unwrap();
-    db.execute_unprepared("DELETE FROM forum_relation_revisions WHERE revision_id = 3")
-        .await
-        .unwrap();
-
-    // 4. ProjectionFingerprintInvalid drift: fingerprint is not 64 hex characters and not "legacy"
-    seed_relation_revision(
-        &db,
-        tenant_id,
-        4,
-        "topic",
-        top1,
-        "en",
-        "invalid-short-fingerprint",
-    )
-    .await;
+    // 4. A 64-character non-hex fingerprint passes the physical length check but is invalid evidence.
+    seed_relation_revision(&db, tenant_id, 4, "topic", top1, "en", &"z".repeat(64)).await;
     seed_user_mention(&db, tenant_id, "topic", top1, "en", 4, user1, "dave").await;
 
     let drift3 = service
-        .report_page(tenant_id, &admin, None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+        )
         .await
         .expect("drift report 3");
     let d3 = drift3
@@ -303,14 +319,64 @@ async fn mention_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
         .find(|d| d.kind == ForumMentionDriftKind::ProjectionFingerprintInvalid)
         .expect("ProjectionFingerprintInvalid should be detected");
     assert_eq!(d3.revision_id, 4);
+    // Physical length permits noncanonical locale syntax; the report must
+    // diagnose it rather than silently normalizing the stored evidence.
+    seed_relation_revision(
+        &db,
+        tenant_id,
+        5,
+        "topic",
+        top1,
+        "en_us",
+        &clean_fingerprint,
+    )
+    .await;
+    seed_user_mention(&db, tenant_id, "topic", top1, "en_us", 5, user1, "locale").await;
 
-    // Clean up revision 4
-    db.execute_unprepared("DELETE FROM forum_user_mentions WHERE source_revision_id = 4")
+    // The aggregate mention bound belongs to the report independently of
+    // individual-row persistence constraints.
+    seed_relation_revision(&db, tenant_id, 6, "topic", top1, "en", &clean_fingerprint).await;
+    for i in 0..=rustok_forum::mentions::FORUM_MAX_MENTION_TARGETS_PER_REVISION {
+        seed_user_mention(
+            &db,
+            tenant_id,
+            "topic",
+            top1,
+            "en",
+            6,
+            Uuid::new_v4(),
+            &format!("user-{i}"),
+        )
+        .await;
+    }
+    let all = service
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+        )
         .await
         .unwrap();
-    db.execute_unprepared("DELETE FROM forum_relation_revisions WHERE revision_id = 4")
+    assert!(
+        all.drifts
+            .iter()
+            .any(|drift| drift.kind == ForumMentionDriftKind::LocaleInvalid
+                && drift.revision_id == 5)
+    );
+    assert!(all.drifts.iter().any(|drift| drift.kind
+        == ForumMentionDriftKind::TargetLimitExceeded
+        && drift.revision_id == 6));
+    let foreign = service
+        .report_page(
+            rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+            &admin,
+            None,
+            None,
+        )
         .await
         .unwrap();
+    assert!(foreign.is_clean() && foreign.inspected_relation_revisions == 0);
 }
 
 #[tokio::test]
@@ -326,18 +392,20 @@ async fn mention_reconciliation_pagination_sqlite() {
     seed_topic(&db, tenant_id, cat_id, top_id, author_id, "en").await;
 
     let clean_fingerprint = "0".repeat(64);
-    // Seed 3 revisions with mentions
+    // Revision 1 was captured automatically by the owner. Materialize two more.
     for rev_id in 1..=3 {
-        seed_relation_revision(
-            &db,
-            tenant_id,
-            rev_id,
-            "topic",
-            top_id,
-            "en",
-            &clean_fingerprint,
-        )
-        .await;
+        if rev_id > 1 {
+            seed_relation_revision(
+                &db,
+                tenant_id,
+                rev_id,
+                "topic",
+                top_id,
+                "en",
+                &clean_fingerprint,
+            )
+            .await;
+        }
         seed_user_mention(
             &db,
             tenant_id,
@@ -356,7 +424,12 @@ async fn mention_reconciliation_pagination_sqlite() {
 
     // Page 1: limit 2
     let page1 = service
-        .report_page(tenant_id, &admin, Some(2), None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            Some(2),
+            None,
+        )
         .await
         .expect("page 1");
     assert_eq!(page1.effective_limit, 2);
@@ -366,7 +439,12 @@ async fn mention_reconciliation_pagination_sqlite() {
 
     // Page 2: after cursor 2
     let page2 = service
-        .report_page(tenant_id, &admin, Some(2), page1.relation_cursor)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            Some(2),
+            page1.relation_cursor,
+        )
         .await
         .expect("page 2");
     assert_eq!(page2.inspected_relation_revisions, 1);
@@ -484,7 +562,7 @@ async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplic
          (event_id, tenant_id, aggregate_type, aggregate_id, event_type, schema_version, actor_id, payload) \
          VALUES \
          (randomblob(16), {}, 'topic', {}, 'forum.mention.user_added', 1, {}, \
-          json_object('source_kind', 'topic', 'source_id', lower(hex({})), 'source_revision_id', {}, 'mentioned_user_id', lower(hex({}))), \
+          json_object('source_kind', 'topic', 'source_id', lower(hex({})), 'source_revision_id', {}, 'mentioned_user_id', lower(hex({})))), \
          (randomblob(16), {}, 'topic', {}, 'forum.mention.audience_added', 1, {}, \
           json_object('source_kind', 'topic', 'source_id', lower(hex({})), 'source_revision_id', {}, 'audience', 'moderators'))",
         sql_uuid(tenant_id),
@@ -516,6 +594,7 @@ async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplic
     let events_before: i64 = events_before
         .try_get("", "event_count")
         .expect("mention event count");
+    assert_eq!(events_before, 2);
 
     // This content write creates an unmaterialized relation revision in a DB
     // trigger. It must copy existing relation children and leave notification

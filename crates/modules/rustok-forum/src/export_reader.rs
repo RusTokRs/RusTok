@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use rustok_api::locale::normalize_locale_code;
-use rustok_api::{Action, Resource};
+use rustok_api::{Action, Resource, StorageScope};
 use rustok_core::{PermissionScope, SecurityContext};
 use thiserror::Error;
 use uuid::Uuid;
@@ -59,7 +59,7 @@ pub struct ForumExportReadTarget {
 
 #[derive(Clone, Debug)]
 pub struct ForumExportReadBatch {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub targets: Vec<ForumExportReadTarget>,
 }
 
@@ -71,8 +71,6 @@ pub enum ForumExportReadError {
     EmptyTargets,
     #[error("Forum export owner read requires {resource}:manage")]
     ManagePermissionRequired { resource: &'static str },
-    #[error("Forum export owner read requires a non-nil tenant id")]
-    NilTenantId,
     #[error("Forum export owner read exceeds {max} localized targets: {actual}")]
     TooManyTargets { max: usize, actual: usize },
     #[error("Forum export {kind} target requires a non-nil id")]
@@ -125,10 +123,10 @@ impl ForumOwnerExportReader {
         let targets = validate_read_batch(security, batch)?;
         require_requested_manage_scopes(security, &targets)?;
 
-        let storage = crate::services::storage_scope(batch.tenant_id)?;
+        let storage = batch.storage;
 
         let mut owner_views = ForumExportOwnerViewBatch {
-            tenant_id: batch.tenant_id,
+            storage: batch.storage,
             categories: Vec::new(),
             topics: Vec::new(),
             replies: Vec::new(),
@@ -206,9 +204,6 @@ fn validate_read_batch(
 ) -> Result<Vec<ForumExportReadTarget>, ForumExportReadError> {
     if security.is_public_read() {
         return Err(ForumExportReadError::OperatorContextRequired);
-    }
-    if batch.tenant_id.is_nil() {
-        return Err(ForumExportReadError::NilTenantId);
     }
     if batch.targets.is_empty() {
         return Err(ForumExportReadError::EmptyTargets);

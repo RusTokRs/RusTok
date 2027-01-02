@@ -1,8 +1,7 @@
-use rustok_api::normalize_locale_tag;
+use rustok_api::{StorageScope, normalize_locale_tag};
 use rustok_core::SecurityContext;
 use sea_orm::{
-    AccessMode, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    IsolationLevel, Statement, TransactionTrait,
+    ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, Statement,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -102,14 +101,14 @@ impl ForumMentionReconciliationService {
 
     pub async fn report_page(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: &SecurityContext,
         requested_limit: Option<u64>,
         relation_after: Option<i64>,
     ) -> ForumResult<ForumMentionReconciliationReport> {
         EXECUTOR
             .execute(security, || async {
-                self.report_inner(tenant_id, requested_limit, relation_after)
+                self.report_inner(storage, requested_limit, relation_after)
                     .await
             })
             .await
@@ -117,7 +116,7 @@ impl ForumMentionReconciliationService {
 
     async fn report_inner(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_limit: Option<u64>,
         relation_after: Option<i64>,
     ) -> ForumResult<ForumMentionReconciliationReport> {
@@ -127,54 +126,25 @@ impl ForumMentionReconciliationService {
             ));
         }
         let backend = self.db.get_database_backend();
-        let transaction = match backend {
-            DatabaseBackend::Postgres => {
-                self.db
-                    .begin_with_config(
-                        Some(IsolationLevel::RepeatableRead),
-                        Some(AccessMode::ReadOnly),
-                    )
-                    .await?
-            }
-            DatabaseBackend::Sqlite => self.db.begin().await?,
-            other => {
-                return Err(ForumError::Validation(format!(
-                    "Forum mention reconciliation does not support database backend {other:?}"
-                )));
-            }
-        };
+        let transaction = EXECUTOR.begin_snapshot(&self.db).await?;
 
         let report = self
             .report_in_transaction(
                 &transaction,
                 backend,
-                tenant_id,
+                storage,
                 requested_limit,
                 relation_after,
             )
             .await;
-        match report {
-            Ok(report) => {
-                transaction.commit().await?;
-                Ok(report)
-            }
-            Err(error) => {
-                if let Err(rollback_err) = transaction.rollback().await {
-                    tracing::warn!(
-                        error = %rollback_err,
-                        "forum reconciliation rollback failed; transaction will be dropped"
-                    );
-                }
-                Err(error)
-            }
-        }
+        EXECUTOR.finish_snapshot(transaction, report).await
     }
 
     async fn report_in_transaction(
         &self,
         transaction: &DatabaseTransaction,
         backend: DatabaseBackend,
-        tenant_id: Uuid,
+        storage: StorageScope,
         requested_limit: Option<u64>,
         relation_after: Option<i64>,
     ) -> ForumResult<ForumMentionReconciliationReport> {
@@ -183,7 +153,7 @@ impl ForumMentionReconciliationService {
         let rows = transaction
             .query_all_raw(mention_statement(
                 backend,
-                tenant_id,
+                storage,
                 relation_after,
                 fetch_limit,
             )?)
@@ -292,7 +262,7 @@ fn valid_projection_fingerprint(value: &str) -> bool {
 
 fn mention_statement(
     backend: DatabaseBackend,
-    tenant_id: Uuid,
+    storage: StorageScope,
     after: Option<i64>,
     limit: u64,
 ) -> ForumResult<Statement> {
@@ -300,22 +270,30 @@ fn mention_statement(
         (DatabaseBackend::Sqlite, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             MENTIONS_SQLITE,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Sqlite, Some(after)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             MENTIONS_AFTER_SQLITE,
-            vec![tenant_id.into(), after.into(), (limit as i64).into()],
+            vec![
+                storage.for_adapter().into(),
+                after.into(),
+                (limit as i64).into(),
+            ],
         )),
         (DatabaseBackend::Postgres, None) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             MENTIONS_POSTGRES,
-            vec![tenant_id.into(), (limit as i64).into()],
+            vec![storage.for_adapter().into(), (limit as i64).into()],
         )),
         (DatabaseBackend::Postgres, Some(after)) => Ok(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             MENTIONS_AFTER_POSTGRES,
-            vec![tenant_id.into(), after.into(), (limit as i64).into()],
+            vec![
+                storage.for_adapter().into(),
+                after.into(),
+                (limit as i64).into(),
+            ],
         )),
         (other, _) => Err(ForumError::Validation(format!(
             "Forum mention reconciliation does not support database backend {other:?}"

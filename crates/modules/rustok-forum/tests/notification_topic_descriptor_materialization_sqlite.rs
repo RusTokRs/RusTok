@@ -103,7 +103,7 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
 
     ForumCategoryAudiencePolicyService::new(db.clone())
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {

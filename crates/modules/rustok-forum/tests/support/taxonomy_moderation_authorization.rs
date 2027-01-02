@@ -99,7 +99,7 @@ async fn category_policy_management_retains_selected_transaction_and_inheritance
     let parent_user = Uuid::new_v4();
     owner
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             port.parent,
             manager.clone(),
             SetForumCategoryAudiencePolicyInput {
@@ -110,7 +110,7 @@ async fn category_policy_management_retains_selected_transaction_and_inheritance
         .unwrap();
     let narrowed = owner
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             port.category,
             manager.clone(),
             SetForumCategoryAudiencePolicyInput {
@@ -123,7 +123,7 @@ async fn category_policy_management_retains_selected_transaction_and_inheritance
     assert_eq!(narrowed.effective_layers[0].category_id, port.parent);
     let cleared = owner
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             port.category,
             manager.clone(),
             SetForumCategoryAudiencePolicyInput {
@@ -140,7 +140,11 @@ async fn category_policy_management_retains_selected_transaction_and_inheritance
     );
     assert_eq!(
         owner
-            .get(port.tenant, port.category, manager.clone())
+            .get(
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+                port.category,
+                manager.clone()
+            )
             .await
             .unwrap(),
         cleared
@@ -199,7 +203,7 @@ async fn category_policy_replacement_rolls_back_when_selected_provider_reload_fa
     ForumCategoryAudiencePolicyService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()))
         .set(
-            port.tenant,
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
             port.category,
             manager.clone(),
             SetForumCategoryAudiencePolicyInput {
@@ -217,7 +221,7 @@ async fn category_policy_replacement_rolls_back_when_selected_provider_reload_fa
     assert!(matches!(
         failing
             .set(
-                port.tenant,
+                rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
                 port.category,
                 manager.clone(),
                 SetForumCategoryAudiencePolicyInput {
@@ -246,7 +250,11 @@ async fn category_policy_replacement_rolls_back_when_selected_provider_reload_fa
     port.fail_at = None;
     let intact = ForumCategoryAudiencePolicyService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()))
-        .get(port.tenant, port.category, manager.clone())
+        .get(
+            rustok_api::StorageScope::try_from(port.tenant).expect("fixture storage"),
+            port.category,
+            manager.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -639,6 +647,20 @@ async fn foreign_moderation_targets_never_reach_selected_hierarchy() {
     let local = rustok_api::StorageScope::try_from(port.tenant).unwrap();
     let foreign = rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap();
     let manager = rustok_core::SecurityContext::system();
+    let category_policy = ForumCategoryAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(Arc::new(port.clone()));
+    port.calls.lock().unwrap().clear();
+    assert!(matches!(
+        category_policy.get(foreign, port.category, manager.clone()).await,
+        Err(ForumError::CategoryNotFound(id)) if id == port.category
+    ));
+    assert!(matches!(
+        category_policy.set(foreign, port.category, manager.clone(), SetForumCategoryAudiencePolicyInput {
+            constraints: constraints(user),
+        }).await,
+        Err(ForumError::CategoryNotFound(id)) if id == port.category
+    ));
+    assert!(port.calls.lock().unwrap().is_empty());
     let policy = ForumCategoryModerationAudiencePolicyService::new(db.clone())
         .with_taxonomy_port(Arc::new(port.clone()));
     let owner = ForumModerationAudienceAuthorizationService::new(db.clone(), None)

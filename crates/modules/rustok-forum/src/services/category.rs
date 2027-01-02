@@ -75,15 +75,6 @@ fn normalize_slug(value: &str) -> String {
 pub(super) struct CategoryService;
 
 impl CategoryService {
-    pub(crate) async fn insert_import_category_in_tx(
-        txn: &DatabaseTransaction,
-        storage: StorageScope,
-        record: &crate::import_write_preparation::ForumPreparedImportCategory,
-    ) -> ForumResult<()> {
-        Self::insert_import_category_with_port_in_tx(&NoopForumTaxonomyPort, txn, storage, record)
-            .await
-    }
-
     pub(crate) async fn insert_import_category_with_port_in_tx(
         port: &dyn ForumTaxonomyPort,
         txn: &DatabaseTransaction,

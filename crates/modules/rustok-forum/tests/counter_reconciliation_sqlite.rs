@@ -192,12 +192,12 @@ async fn counter_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
         top3,
         deleted_reply_id,
         author_id,
-        "deleted",
+        "pending",
         1,
     )
     .await;
     db.execute_unprepared(&format!(
-        "UPDATE forum_replies SET deleted_at = CURRENT_TIMESTAMP WHERE id = {}; \
+        "UPDATE forum_replies SET status = 'deleted', deleted_at = CURRENT_TIMESTAMP WHERE id = {}; \
          UPDATE forum_topics SET status = 'archived', is_locked = 1, deleted_at = CURRENT_TIMESTAMP \
          WHERE id = {}",
         sql_uuid(deleted_reply_id),
@@ -211,7 +211,13 @@ async fn counter_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
 
     // 1. Clean verification
     let clean_report = service
-        .report(tenant_id, &admin, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+            None,
+        )
         .await
         .expect("clean report should succeed");
     assert!(clean_report.is_clean());
@@ -238,7 +244,13 @@ async fn counter_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
     .expect("update should succeed");
 
     let drift_report1 = service
-        .report(tenant_id, &admin, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+            None,
+        )
         .await
         .expect("drift report should succeed");
     assert!(!drift_report1.is_clean());
@@ -266,7 +278,13 @@ async fn counter_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
     .expect("update should succeed");
 
     let drift_report2 = service
-        .report(tenant_id, &admin, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+            None,
+        )
         .await
         .expect("drift report should succeed");
     assert_eq!(drift_report2.drift_count(), 1);
@@ -293,7 +311,13 @@ async fn counter_reconciliation_detects_clean_state_and_all_drifts_sqlite() {
     .expect("update should succeed");
 
     let drift_report3 = service
-        .report(tenant_id, &admin, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            None,
+            None,
+            None,
+        )
         .await
         .expect("drift report should succeed");
     assert_eq!(drift_report3.drift_count(), 1);
@@ -328,7 +352,13 @@ async fn counter_reconciliation_pagination_and_independent_cursors_sqlite() {
 
     // Fetch with limit = 2
     let page1 = service
-        .report_page(tenant_id, &admin, Some(2), None, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &admin,
+            Some(2),
+            None,
+            None,
+        )
         .await
         .expect("page1 should succeed");
     assert_eq!(page1.effective_limit, 2);
@@ -342,7 +372,7 @@ async fn counter_reconciliation_pagination_and_independent_cursors_sqlite() {
     // Page 2: continue with topic_cursor from page1, and category_cursor from page1
     let page2 = service
         .report_page(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             &admin,
             Some(2),
             page1.topic_cursor,
@@ -364,7 +394,13 @@ async fn counter_reconciliation_requires_manage_permissions() {
     let anonymous = SecurityContext::new(UserRole::Customer, None);
 
     let err = service
-        .report(tenant_id, &anonymous, None)
+        .report_page(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            &anonymous,
+            None,
+            None,
+            None,
+        )
         .await
         .expect_err("anonymous caller must be rejected");
     assert!(matches!(err, rustok_forum::ForumError::Forbidden(_)));

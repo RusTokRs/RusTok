@@ -1,18 +1,9 @@
-use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
-use rustok_api::{
-    AuthContext, Permission, TenantContext,
-    graphql::{GraphQLError, require_module_enabled},
-    has_any_effective_permission,
-};
-use rustok_core::SecurityContext;
-use sea_orm::DatabaseConnection;
+use async_graphql::{Context, Object, Result, SimpleObject};
 use uuid::Uuid;
 
 use crate::services::mention_reconciliation::{
     ForumMentionDrift, ForumMentionReconciliationReport, ForumMentionReconciliationService,
 };
-
-const MODULE_SLUG: &str = "forum";
 
 #[derive(Debug, Clone, SimpleObject)]
 pub struct GqlForumMentionDrift {
@@ -58,65 +49,13 @@ impl ForumMentionReconciliationQuery {
         limit: Option<i32>,
         relation_after: Option<String>,
     ) -> Result<GqlForumMentionReconciliationReport> {
-        let (tenant_id, security, requested_limit, relation_after, db) =
-            reconciliation_context(ctx, limit, relation_after).await?;
+        let (storage, security, requested_limit, db) =
+            super::reconciliation_query::reconciliation_context(ctx, limit).await?;
+        let relation_after = normalize_relation_cursor(relation_after)?;
         let report = ForumMentionReconciliationService::new(db)
-            .report_page(tenant_id, &security, requested_limit, relation_after)
+            .report_page(storage, &security, requested_limit, relation_after)
             .await?;
         Ok(map_report(report))
-    }
-}
-
-async fn reconciliation_context(
-    ctx: &Context<'_>,
-    limit: Option<i32>,
-    relation_after: Option<String>,
-) -> Result<(
-    Uuid,
-    SecurityContext,
-    Option<u64>,
-    Option<i64>,
-    DatabaseConnection,
-)> {
-    require_module_enabled(ctx, MODULE_SLUG).await?;
-    let auth = ctx
-        .data::<AuthContext>()
-        .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-    require_operations_permissions(auth)?;
-    let tenant = ctx.data::<TenantContext>()?;
-    if auth.tenant_id != tenant.id {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Permission denied: tenant scope mismatch",
-        ));
-    }
-    let requested_limit = normalize_limit(limit)?;
-    let relation_after = normalize_relation_cursor(relation_after)?;
-    let db = ctx.data::<DatabaseConnection>()?.clone();
-    let security = SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
-    Ok((tenant.id, security, requested_limit, relation_after, db))
-}
-
-fn require_operations_permissions(auth: &AuthContext) -> Result<()> {
-    let categories_manage =
-        has_any_effective_permission(&auth.permissions, &[Permission::FORUM_CATEGORIES_MANAGE]);
-    let topics_manage =
-        has_any_effective_permission(&auth.permissions, &[Permission::FORUM_TOPICS_MANAGE]);
-    if categories_manage && topics_manage {
-        Ok(())
-    } else {
-        Err(<FieldError as GraphQLError>::permission_denied(
-            "Permission denied: forum_categories:manage and forum_topics:manage required",
-        ))
-    }
-}
-
-fn normalize_limit(limit: Option<i32>) -> Result<Option<u64>> {
-    match limit {
-        None => Ok(None),
-        Some(value) if value > 0 => Ok(Some(value as u64)),
-        Some(_) => Err(async_graphql::Error::new(
-            "Forum reconciliation limit must be positive",
-        )),
     }
 }
 
@@ -168,8 +107,9 @@ fn saturating_i32(value: u64) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::reconciliation_query::require_operations_permissions;
     use super::*;
-    use rustok_api::{Action, Resource};
+    use rustok_api::{Action, AuthContext, Permission, Resource};
 
     fn auth(permissions: Vec<Permission>) -> AuthContext {
         let tenant_id = Uuid::new_v4();

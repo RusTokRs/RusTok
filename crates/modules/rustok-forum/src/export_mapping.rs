@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use rustok_api::RichTextDocument;
+use rustok_api::{RichTextDocument, StorageScope};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -13,7 +13,7 @@ pub const MAX_FORUM_EXPORT_OWNER_VIEWS_PER_FRAGMENT: usize = 512;
 
 #[derive(Clone, Debug)]
 pub struct ForumExportOwnerViewBatch {
-    pub tenant_id: Uuid,
+    pub storage: StorageScope,
     pub categories: Vec<CategoryResponse>,
     pub topics: Vec<TopicResponse>,
     pub replies: Vec<ReplyResponse>,
@@ -82,8 +82,6 @@ pub struct ForumExportFragment {
 
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
 pub enum ForumExportMappingError {
-    #[error("Forum export fragment requires a non-nil tenant id")]
-    NilTenantId,
     #[error("Forum export fragment exceeds {max} owner views: {actual}")]
     FragmentTooLarge { max: usize, actual: usize },
     #[error("Forum export {kind} {id} has no effective locale")]
@@ -104,7 +102,6 @@ impl ForumOwnerExportMapper {
         &self,
         batch: &ForumExportOwnerViewBatch,
     ) -> Result<ForumExportFragment, ForumExportMappingError> {
-        ensure_tenant_scope(batch.tenant_id)?;
         ensure_fragment_bound(batch)?;
 
         let mut category_locales = BTreeSet::new();
@@ -193,19 +190,11 @@ impl ForumOwnerExportMapper {
 
         Ok(ForumExportFragment {
             schema: FORUM_EXPORT_SCHEMA_V1.to_owned(),
-            tenant_id: batch.tenant_id,
+            tenant_id: batch.storage.for_adapter(),
             categories,
             topics,
             replies,
         })
-    }
-}
-
-fn ensure_tenant_scope(tenant_id: Uuid) -> Result<(), ForumExportMappingError> {
-    if tenant_id.is_nil() {
-        Err(ForumExportMappingError::NilTenantId)
-    } else {
-        Ok(())
     }
 }
 
@@ -344,7 +333,7 @@ mod tests {
         let reply_id = Uuid::new_v4();
         let author_id = Uuid::new_v4();
         let batch = ForumExportOwnerViewBatch {
-            tenant_id,
+            storage: StorageScope::try_from(tenant_id).unwrap(),
             categories: vec![category(category_id, "de", "en")],
             topics: vec![topic(topic_id, author_id)],
             replies: vec![reply(reply_id, topic_id, author_id)],
@@ -384,7 +373,7 @@ mod tests {
     fn rejects_duplicate_effective_locale_even_when_requested_locale_differs() {
         let category_id = Uuid::new_v4();
         let batch = ForumExportOwnerViewBatch {
-            tenant_id: Uuid::new_v4(),
+            storage: StorageScope::try_from(Uuid::new_v4()).unwrap(),
             categories: vec![
                 category(category_id, "de", "en"),
                 category(category_id, "fr", "en"),
@@ -404,17 +393,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_nil_tenant_scope() {
-        let batch = ForumExportOwnerViewBatch {
-            tenant_id: Uuid::nil(),
-            categories: Vec::new(),
-            topics: Vec::new(),
-            replies: Vec::new(),
-        };
-        assert_eq!(
-            ForumOwnerExportMapper.map_fragment(&batch),
-            Err(ForumExportMappingError::NilTenantId)
-        );
+    fn refuses_nil_scope_before_mapping() {
+        assert!(StorageScope::try_from(Uuid::nil()).is_err());
     }
 }
 

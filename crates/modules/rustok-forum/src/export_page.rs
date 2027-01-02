@@ -82,9 +82,9 @@ fn validate_fragment(
     source: &ForumExportSourceInventoryPage,
     fragment: &ForumExportFragment,
 ) -> Result<(), ForumExportPageComposeError> {
-    if fragment.tenant_id != source.tenant_id {
+    if !source.storage.matches(fragment.tenant_id) {
         return Err(ForumExportPageComposeError::FragmentTenantChanged {
-            expected: source.tenant_id,
+            expected: source.storage.for_adapter(),
             actual: fragment.tenant_id,
         });
     }

@@ -368,7 +368,7 @@ async fn category_subscription_reads_and_writes_do_not_disclose_or_change_hidden
 
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {
@@ -416,7 +416,7 @@ async fn category_subscription_reads_and_writes_do_not_disclose_or_change_hidden
 
     policies
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin,
             SetForumCategoryAudiencePolicyInput {
@@ -609,6 +609,9 @@ async fn graphql_category_subscription_returns_post_write_flag_and_denies_hidden
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let viewer_id = Uuid::new_v4();
     let category = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
@@ -637,6 +640,15 @@ async fn graphql_category_subscription_returns_post_write_flag_and_denies_hidden
     .await
     .expect("GraphQL module enablement row");
 
+    let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .with_shared_value(event_bus.clone());
+    let runtime = rustok_forum::graphql::attach_schema_data(
+        &rustok_api::graphql::GraphqlRuntimeInputs::new(host),
+    )
+    .unwrap();
     let schema = Schema::build(
         ForumQuery::default(),
         ForumMutation::default(),
@@ -644,6 +656,7 @@ async fn graphql_category_subscription_returns_post_write_flag_and_denies_hidden
     )
     .data(db.clone())
     .data(event_bus)
+    .data(runtime)
     .data(TenantContext {
         id: tenant_id,
         name: "Forum test".into(),
@@ -686,8 +699,11 @@ async fn graphql_category_subscription_returns_post_write_flag_and_denies_hidden
     }
 
     ForumCategoryAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin.clone(),
             SetForumCategoryAudiencePolicyInput {
@@ -714,8 +730,11 @@ async fn graphql_category_subscription_returns_post_write_flag_and_denies_hidden
     // Widen the audience just to inspect state; a denied mutation must not
     // have written even if the caller knew the category UUID.
     ForumCategoryAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
-            tenant_id,
+            rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin,
             SetForumCategoryAudiencePolicyInput {

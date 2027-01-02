@@ -14,7 +14,7 @@ const servicePath = "crates/modules/rustok-forum/src/services/category_search_sc
 const exportPath = "crates/modules/rustok-forum/src/services/mod.rs";
 const contractPath = "crates/modules/rustok-forum/contracts/forum-search-category-subtree-scope.json";
 const exactContractPath = "crates/modules/rustok-forum/contracts/forum-search-exact-category-filter.json";
-const notePath = "crates/modules/rustok-forum/docs/forum-23b2-category-subtree-scope.md";
+const notePath = "crates/modules/rustok-forum/docs/README.md";
 const queryPath = "crates/modules/rustok-search/src/engine.rs";
 const verifierPath = "scripts/verify/verify-forum-search-category-subtree-scope.mjs";
 
@@ -52,6 +52,10 @@ function rejectMarker(source, marker, label) {
 
 const plan = read(planPath);
 const service = read(servicePath);
+const audiencePath = "crates/modules/rustok-forum/src/services/category_search_audience_scope.rs";
+const audience = read(audiencePath);
+const treePath = "crates/modules/rustok-forum/src/services/category_audience_read.rs";
+const tree = read(treePath);
 const exports = read(exportPath);
 const note = read(notePath);
 const query = read(queryPath);
@@ -63,13 +67,10 @@ requireAll(
   [
     "pub const MAX_FORUM_SEARCH_CATEGORY_ROOTS: usize = 10",
     "pub struct ForumSearchCategoryScope",
-    "pub struct ForumSearchCategoryScopeService",
-    "pub async fn expand_visible_subtrees",
-    "enforce_scope(&security, Resource::ForumCategories, Action::List)?",
-    ".limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)",
-    ".rows::<forum_category_lifecycle::Entity>()",
-    "hidden_category_ids_for_viewer",
-    "normalize_requested_category_ids(category_ids)?",
+    "expand_search_category_scope_from_visible_tree",
+    "if node.is_archived",
+    "MAX_FORUM_CATEGORY_TREE_NODES",
+    "MAX_FORUM_CATEGORY_TREE_DEPTH",
     "category_ids.len() > MAX_FORUM_SEARCH_CATEGORY_ROOTS",
     "has_excluded_ancestor",
     "ForumError::CategoryNotFound(*category_id)",
@@ -82,6 +83,9 @@ requireAll(
   ],
   servicePath,
 );
+rejectMarker(service, "ForumSearchCategoryScopeService", servicePath);
+requireAll(audience, ["storage: StorageScope", "normalize_requested_category_ids(category_ids)?", "tree_public_storefront_visible_with_locale_fallback", "tree_authenticated_owner_visible_with_audience_context", "expand_search_category_scope_from_visible_tree"], audiencePath);
+requireAll(tree, ["enforce_scope(&security, Resource::ForumCategories, Action::List)?", "is_category_visible(storage, category_id, &viewer)", "prune_category_nodes(tree.roots, &visible_ids)"], treePath);
 rejectMarker(service, "rustok_search", servicePath);
 rejectMarker(service, "SearchQuery", servicePath);
 rejectMarker(service, "search_documents", servicePath);
@@ -89,10 +93,9 @@ rejectMarker(service, "search_documents", servicePath);
 requireAll(
   exports,
   [
-    // The owner module is `include!`-composed; either declaration form is acceptable because the
-    // rule is that Forum declares the scope service, not how the item is spelled in `mod.rs`.
-    /mod category_search_scope\s*\{[^}]*include!\(\s*"category_search_scope\.rs"\s*\)/,
-    "ForumSearchCategoryScope, ForumSearchCategoryScopeService, MAX_FORUM_SEARCH_CATEGORY_ROOTS",
+    "mod category_search_scope;",
+    "ForumSearchCategoryScope, MAX_FORUM_SEARCH_CATEGORY_ROOTS",
+    "pub use category_search_audience_scope::ForumSearchCategoryAudienceScopeService;",
   ],
   exportPath,
 );
@@ -110,14 +113,11 @@ requireAll(
   note,
   [
     "FORUM-23B2A",
-    "source_complete_execution_pending",
-    "requires `forum_categories:list`",
+    "single audience-aware owner",
     "at most ten raw selected roots before deduplication",
-    "canonical 512-node, depth-16 tenant category tree",
+    "512-node, depth-16 category tree",
     "Search does not query Forum tables",
-    "does not yet compose expansion into a public Search transport",
-    "Complete role, trust, Channel, Groups and explicit-user audience composition remains open",
-    "Not run by the implementation agent",
+    "PostgreSQL execution remains open",
   ],
   notePath,
 );

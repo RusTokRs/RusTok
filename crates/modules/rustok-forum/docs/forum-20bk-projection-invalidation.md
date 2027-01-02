@@ -39,7 +39,7 @@ must roll back together if publication fails.
 ## Composition and downstream boundaries
 
 Current implementations live in `category.rs`, `category_command.rs`,
-`category_lifecycle.rs`, `category_audience_owner.rs`, `topic_audience.rs`,
+`category_lifecycle.rs`, `category_audience.rs`, `topic_audience.rs`,
 `topic.rs`, `reply.rs`, their public owner facades and `moderation_owner.rs`.
 `services/mod.rs` declares these modules; retired `*_inline.rs` and category
 `*_owner.rs` include layouts are not alternative implementations.

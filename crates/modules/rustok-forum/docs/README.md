@@ -87,8 +87,20 @@ Topic and Reply reads, creates and updates receive the same admitted
 localized content, quotes, channel filtering, locale enumeration and attached
 Flex access. Storefront lists and exact reads share the channel predicate.
 The existing cursor scope preserves its encoded identity.
-Creation and import supply the partition through platform inserts. Edits
+Creation and import supply the partition through platform inserts.
+Import resolution/preparation and export inventory/planning/reading retain
+the admitted `StorageScope`. The single import executor validates the
+prepared scope and exact deleted-reply facts before applying writes.
+It requires the selected Taxonomy owner, and the platform writer keeps
+category, topic, reply, Flex and projection work in one transaction.
+The serialized export fragment keeps the existing wire partition field. Edits
 check the partition in the write and retain their revision and policy checks.
+
+Managed category audience get/set use a single `StorageScope`-bound owner,
+the same selected ancestry and normalized selector writer as creation and
+moderation policy. Replacement and projection invalidation share the
+platform writer transaction; an absent or foreign category never reaches
+the selected hierarchy provider.
 
 Category audience reads (exact, list, tree and selected category) and
 public discovery (Category, Topic, Reply) now receive the same admitted
@@ -100,6 +112,48 @@ the admitted binding. Search projection entrypoints derive the binding once
 before the public discovery check and pass it to each candidate. SEO's bulk
 and sitemap discovery checks use the same binding as route descriptors.
 No Tenant language or runtime package has been added.
+
+Search (FORUM-23B2A / FORUM-23B2B) uses a single audience-aware owner:
+`ForumSearchCategoryAudienceScopeService` delegates to
+`ForumCategoryAudienceReadService` for the public or authenticated tree.
+The B2A `CategoryHierarchy` is only a pure expander, not a second authority.
+The Forum-only Search entrypoint accepts at most ten raw selected roots before deduplication,
+keeps the canonical 512-node, depth-16 category tree, requires `forum_categories:list`,
+and prunes archived or denied ancestors. Role, trust, Channel, Groups and
+explicit user allow/deny use the current inherited audience; absent evidence
+fails closed. Search does not query Forum tables. PostgreSQL execution remains open.
+
+FORUM-20BJ / FORUM-20BO: the selected Search embedded source retains one
+`StorageScope` through the three bounded phases of category, topic and reply
+locale enumeration, exact routes and public author summaries. The selected
+Taxonomy category batch must return exact identities and unique canonical
+locales; category cursors use sorted locale identities. Public authors require
+matching public profile evidence. Independent `forum_reply` Search documents
+use the selected anonymous-public reply read and omit pending, rejected, deleted
+replies. Topic refresh rebuilds the topic and all child replies together via the
+temporary staging table; projection invalidation events (FORUM-20BK) preserve
+the original transaction and revision. No new root event or reindex target string.
+FORUM-24Q supersedes the original UUID query navigation:
+`/{locale}/forum/t/{short_id}/{slug}?reply={reply_id}`.
+It does not rebuild the topic path or retain a UUID compatibility fallback.
+Published storefront searches filter on `is_public = TRUE` and admin global
+results require `FORUM_REPLIES_READ`. FORUM-20BP continues runtime evidence.
+Explicit reindex requests support scope rebuild with the existing Search driver.
+The selected source uses rustok-core and the embedded Search contract and
+does not gain a Search crate or hard runtime dependency; `Cargo.lock` is unchanged.
+
+Operator reconciliation uses one admitted `StorageScope`, shared
+`ReconciliationExecutor` and one read-only snapshot per page for counters,
+mentions, subscriptions, accepted solutions and the Forum side of Media
+holds. Exact Media operator/scope, page ordering and cursor are checked
+before local SQL. The reverse Media lookup runs after the snapshot closes,
+only for the actual page (never lookahead) and within the same deadline.
+Exhausted cursors retain their last position. The report is diagnostic:
+no cross-owner repair, hold release or retain. The historical route alias
+repair uses the same admitted scope in the receipt query and canonical route
+writer, with a platform write transaction and awaited rollback.
+Operator transport locale comes from the host request or neutral platform
+vocabulary, not Tenant language policy.
 
 Topic richer-audience policy get/set, audience admission and the post-read
 recheck use the same admitted `StorageScope`. The inherited hierarchy and

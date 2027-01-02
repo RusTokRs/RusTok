@@ -209,8 +209,56 @@ All Forum test targets, the distribution Forum/Moderation lost-response
 PostgreSQL test target and the server `mod-forum,mod-moderation,mod-seo`
 library compiled on the refreshed checkout; live PostgreSQL was not run.
 
-Remaining category audience policy management, import/export
-envelopes, projection/worker adapters, Channel-owned Forum language selection
+2027-01-02 continuation (managed category audience): CodeGraph traced the
+read service, owner replacement facade and category/Topic policy consumers.
+One `ForumCategoryAudiencePolicyService` now owns managed reads and writes;
+the extra facade/re-export and four selector wrappers were removed. Both
+operations receive the admitted `StorageScope`. The replacement uses the
+platform writer, scoped deletion/insert and the same normalized selector
+writer and selected ancestry as the Topic/Reply creation and moderation
+owners. It fences category membership before Taxonomy, returns the same
+inherited readback, and publishes projection invalidation before commit.
+No new owner edge or schema. All Forum test targets compiled; 590 source
+mutation checks and the 262 selected Taxonomy composition edges passed.
+The grouped library and integration run plus focused rerun verified 403
+distinct Rust cases. Existing GraphQL subscription fixture now explicitly
+selects native Taxonomy; vote facts use bounded context and archived
+unreadable targets return not-found (not a lifecycle oracle). The selected
+server mod-forum,mod-seo and private-trusted-exclusion PostgreSQL test target
+compiled. Live PostgreSQL not run. The historical source guard referring to
+the absent private-trusted-exclusion proof document already lacked that
+document in HEAD; this cut does not restore the retired artifact.
+
+2027-01-02 continuation (import/export): CodeGraph traced export inventory,
+locale planning, exact owner reads and mapping; import resolution,
+preparation, relation/tombstone admission and write execution. Native
+envelopes retain one `StorageScope` through each stage. Only the serialized
+export fragment projects the existing wire partition ID; no schema change.
+The import owner accepts an independently admitted scope, rejects a
+substituted prepared scope before provider/DB access, and executes exactly
+one writer path for ordinary and deleted replies. Deleted replies require
+exact tombstone evidence; there is no alternate legacy executor. Category
+import now requires the selected Taxonomy provider, rather than substituting
+Noop. The platform writer, category lock, bounded absent-ID checks, owner
+effects, Flex fence and projection invalidation share one transaction.
+All Forum test targets compiled. Real SQLite round-trip exposed an old
+tombstone persistence defect: inserting Deleted without deleted_at violated
+the installed consistency trigger. The private non-public Pending
+materialization now writes the body and suppressed relations, then sets the
+final Deleted status and exact admitted timestamp in a single scoped UPDATE.
+No public count or interactive event is implied by this provisional state.
+The existing revision trigger produces exactly one delete revision, and its
+timestamp is verified against the original tombstone. The round-trip verifies
+missing Taxonomy and foreign scope refusal, no writes without exact
+tombstone evidence, duplicate batch refusal, public reply count, and exact
+category/topic/live+deleted reply export in the original scope.
+420 successful test results (414 executed, six PostgreSQL fixtures not run),
+including the regression and adjacent lifecycle suite, passed.
+Fourteen import/export source guards, Flex multilingual guard, locked FBA
+71/48/104/4 and documentation governance passed. The selected server
+mod-forum,mod-seo library compiled. No live PostgreSQL or deployed acceptance.
+
+Remaining projection/worker adapters, Channel-owned Forum language selection
 and PostgreSQL live concurrency still require separate evidence.
 
 ## Attached Flex boundary (2026-12-24 CodeGraph review)
@@ -2473,6 +2521,27 @@ remain unexecuted.
 > `apps/server/src/services/forum_search_result_eligibility.rs`) + the module-neutral
 > `StorefrontSearchCategoryScopePort`, guarded by `npm run verify:search:audience`.
 
+### Selected Search owner and storage scope (2027-01-02)
+
+Search's embedded projection and host request DTOs retain their physical wire
+identity; native candidate enumeration, route reads, Profiles selection, reply
+eligibility and category subtree expansion use one admitted `StorageScope`.
+The category scope is provided only by the complete audience-aware owner
+(`ForumSearchCategoryAudienceScopeService`); the former base visibility-only
+service and uncalled tag helper entrypoints are removed. The pure hierarchy
+expander preserves ordered, bounded IDs. A foreign authenticated context or
+oversized raw root list is refused before tree/provider reads.
+Both rebuild and entity refresh validate the selected Taxonomy response against
+the complete exact requested IDs, reject missing/foreign/duplicate identities
+or invalid/duplicate locale identities, and use ordered canonical locale
+cursors. Public author projection refuses a foreign or non-public summary.
+The projection remains channel-neutral inventory; the delivery/SEO layer still
+requires the selected Channel's publication language policy. No new schema,
+dependency edge, event or owner revision is introduced. Verified 394 Forum
+Rust cases, four Search consumer source tests, nine source guards and the
+selected server profile with five PostgreSQL/Iggy fixture targets compiled.
+PostgreSQL/Iggy live runtime evidence remains open.
+
 ### Delivered history
 
 The delivered `FORUM-23B*` slice notes and the `FORUM-23B2G2B3*` aggregate
@@ -2751,6 +2820,28 @@ The services reuse platform module-entrypoint/span/error metrics rather than
 adding duplicate Forum metric families. Attachment-hold reporting records the same
 entrypoint/span/error classes and remains read-only. Source-ready reporting does not
 claim runtime observability evidence.
+
+### Bound operator reconciliation and repair admission (2027-01-02)
+
+Counter, accepted solution, subscription, mention and attachment hold
+diagnostics use a single `ReconciliationExecutor` for RBAC and page limits,
+a read-only PostgreSQL repeatable-read or SQLite page snapshot, and awaited
+commit/rollback. Each report retains `StorageScope` into its native statement
+or selected owner context. The GraphQL adapters share one active-storage
+and actor admission instead of separate Tenant identity/default-language
+logic. Media's forward page validates exact scope, owner, bound, order and
+cursor before local SQL; the reverse selected lookup runs after the read
+transaction with the same remaining deadline and at most the actual page
+size. Exhausted cursors retain their previous positions, independent of the
+other owner. No retain/release or automatic repair is permitted. Historical
+merge-route alias backfill is separate write maintenance, preserving the
+receipt order and canonical alias owner using the platform writer and explicit
+rollback. The existing public DTOs, metric labels, revision and dependency
+contracts are unchanged. Verified 379 distinct Forum Rust cases, including
+real SQLite selected-Media page/cursor and scope/actor/deadline regressions,
+GraphQL, drift detection and alias backfill replay. Six source guards, eight
+executor mutation tests and selected mod-forum,mod-seo server compilation
+passed. Remote Media and PostgreSQL execution are not claimed.
 
 FORUM-33 remains `in_progress`. Retain SQLite and PostgreSQL execution evidence
 for counter and accepted-solution clean/drift pages, independent multi-page
@@ -3073,7 +3164,7 @@ cursor traversal, exhausted-one-side behavior, target existence, merge redirect
 source subscription detection, muted preferences integrity, positive revision
 checks, child-source agreement, and projection fingerprint validation. Architectural
 cleanup removed `#![allow(dead_code)]` and wired `ugc_translation_apply` as a first-class
-service module. The remaining FORUM-33 scope includes PostgreSQL runtime evidence, attachment-hold execution evidence, and permitted shared-owner projections. Attachment diagnostics are page-local across the two owner boundaries and never release or retain Media references. Do not add write
+service module. The remaining FORUM-33 scope includes PostgreSQL runtime evidence, remote attachment-hold execution evidence (selected-provider SQLite now verified), and permitted shared-owner projections. Attachment diagnostics are page-local across the two owner boundaries and never release or retain Media references. Do not add write
 repair until operator RBAC, dry-run, durable audit, idempotent job/receipt state and
 bounded recovery are designed together. Add a Forum CLI adapter only with the
 synchronized workspace dependency and `Cargo.lock` update.

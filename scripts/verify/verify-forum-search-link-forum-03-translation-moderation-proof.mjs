@@ -237,7 +237,7 @@ requireAll(
     "TaxonomyOwnerCategoryReader",
     "projection.available_locales",
     "forum_topic_translation::Entity::find()",
-    "forum_reply_body::Entity::find()",
+    ".rows::<forum_reply_body::Entity>()",
     "ReplyStatus::Approved",
     'document_key: format!("forum_topic:{}:{locale}"',
     'document_key: format!("forum_reply:{reply_id}:{locale}")',
