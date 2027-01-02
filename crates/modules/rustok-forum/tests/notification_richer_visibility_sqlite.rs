@@ -1,3 +1,6 @@
+#[path = "support/notification_recipient.rs"]
+mod notification_recipient;
+
 #[path = "support/forum_public_settings.rs"]
 mod forum_public_settings;
 
@@ -42,6 +45,9 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
     let admin = SecurityContext::new(UserRole::Admin, Some(author_id));
 
     let category = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
@@ -61,6 +67,9 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
         .expect("category should be created");
 
     SubscriptionService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set_category_subscription(
             rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
@@ -76,6 +85,9 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
         .expect("category watcher should be stored");
 
     let topic_service = TopicService::new(db.clone(), event_bus)
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let topic_narrowed = topic_service
         .create(
@@ -107,6 +119,10 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
         .expect("Notifications and Forum runtime extensions should initialize");
     let host = extensions.apply_to_host_runtime(
         HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+                db.clone(),
+            ))
+            .with_shared_value(notification_recipient::recipient_port("customer"))
             .with_shared_value(forum_public_settings::default_settings_reader()),
     );
     let providers = materialize_notification_source_registry(&mut extensions, &host)
@@ -131,16 +147,19 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
         .expect("public category topic should initially be notifiable");
 
     ForumTopicAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic_narrowed.id,
             admin.clone(),
             SetForumTopicAudiencePolicyInput {
-                constraints: customer_only(),
+                constraints: deny_recipient(recipient_id),
             },
         )
         .await
-        .expect("topic audience should narrow to authenticated customers");
+        .expect("topic audience should deny the exact selected recipient");
 
     assert!(
         provider
@@ -148,8 +167,8 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
                 event: topic_source_event.clone(),
             })
             .await
-            .expect("topic-level richer visibility should fail closed")
-            .is_none()
+            .expect("topic descriptor contains identity metadata only")
+            .is_some()
     );
     let topic_page = provider
         .resolve_audience(ResolveNotificationAudienceRequest {
@@ -186,16 +205,19 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
     ));
 
     ForumCategoryAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
             admin,
             SetForumCategoryAudiencePolicyInput {
-                constraints: customer_only(),
+                constraints: deny_recipient(recipient_id),
             },
         )
         .await
-        .expect("category audience should narrow to authenticated customers");
+        .expect("category audience should deny the exact selected recipient");
 
     assert!(
         provider
@@ -203,8 +225,8 @@ async fn notification_source_rechecks_category_and_topic_richer_visibility() {
                 event: category_source_event.clone(),
             })
             .await
-            .expect("category-level richer visibility should fail closed")
-            .is_none()
+            .expect("category descriptor contains identity metadata only")
+            .is_some()
     );
     let category_page = provider
         .resolve_audience(ResolveNotificationAudienceRequest {
@@ -246,12 +268,15 @@ impl StaticModuleSettingsReader for PrivateForumSettings {
 }
 
 #[tokio::test]
-async fn notification_public_description_and_stale_audience_obey_private_tenant_setting() {
+async fn notification_authenticated_recipient_retains_access_when_anonymous_read_is_disabled() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
     let author = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let recipient_id = Uuid::new_v4();
     let category = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             author.clone(),
@@ -270,6 +295,9 @@ async fn notification_public_description_and_stale_audience_obey_private_tenant_
         .await
         .expect("category");
     SubscriptionService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set_category_subscription(
             rustok_api::StorageScope::try_from(tenant_id).unwrap(),
             category.id,
@@ -284,6 +312,9 @@ async fn notification_public_description_and_stale_audience_obey_private_tenant_
         .await
         .expect("subscription");
     let topic = TopicService::new(db.clone(), event_bus)
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -303,6 +334,10 @@ async fn notification_public_description_and_stale_audience_obey_private_tenant_
     let mut open_extensions = registry.build_runtime_extensions().expect("open registry");
     let open_host = open_extensions.apply_to_host_runtime(
         HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+                db.clone(),
+            ))
+            .with_shared_value(notification_recipient::recipient_port("customer"))
             .with_shared_value(forum_public_settings::default_settings_reader()),
     );
     let open_registry = materialize_notification_source_registry(&mut open_extensions, &open_host)
@@ -333,15 +368,20 @@ async fn notification_public_description_and_stale_audience_obey_private_tenant_
     );
 
     // Simulate a saved settings change without changing the event or its old
-    // descriptor. The notification owner must not reuse that descriptor to leak
-    // the public audience after the tenant closes anonymous reads.
+    // descriptor. The selected authenticated recipient is not anonymous.
     let mut closed_extensions = registry
         .build_runtime_extensions()
         .expect("closed registry");
-    let closed_host =
-        closed_extensions.apply_to_host_runtime(HostRuntimeContext::new(db).with_shared_value(
-            SharedStaticModuleSettingsReader(Arc::new(PrivateForumSettings)),
-        ));
+    let closed_host = closed_extensions.apply_to_host_runtime(
+        HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+                db.clone(),
+            ))
+            .with_shared_value(notification_recipient::recipient_port("customer"))
+            .with_shared_value(SharedStaticModuleSettingsReader(Arc::new(
+                PrivateForumSettings,
+            ))),
+    );
     let closed_registry =
         materialize_notification_source_registry(&mut closed_extensions, &closed_host)
             .expect("closed source");
@@ -354,8 +394,8 @@ async fn notification_public_description_and_stale_audience_obey_private_tenant_
                 event: event_ref.clone()
             })
             .await
-            .expect("private description")
-            .is_none()
+            .expect("identity-only description")
+            .is_some()
     );
     let page = closed_source
         .resolve_audience(ResolveNotificationAudienceRequest {
@@ -366,7 +406,7 @@ async fn notification_public_description_and_stale_audience_obey_private_tenant_
         })
         .await
         .expect("private audience");
-    assert!(page.recipients().is_empty());
+    assert_eq!(page.recipients().len(), 1);
     assert!(page.is_complete());
 }
 
@@ -385,9 +425,9 @@ fn topic_input(category_id: Uuid, title: &str, slug: &str) -> CreateTopicInput {
     }
 }
 
-fn customer_only() -> ForumAudienceConstraints {
+fn deny_recipient(recipient_id: Uuid) -> ForumAudienceConstraints {
     ForumAudienceConstraints {
-        roles_any: vec![UserRole::Customer],
+        deny_user_ids: vec![recipient_id],
         ..ForumAudienceConstraints::default()
     }
 }

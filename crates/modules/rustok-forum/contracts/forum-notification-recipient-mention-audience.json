@@ -35,13 +35,13 @@
     "mention_recipient": "the exact mentioned user from the persisted relation event",
     "description": "when recipient context is published, describe a topic or reply mention only if the exact mentioned recipient can view the current target",
     "audience": "re-resolve the exact mentioned recipient and current target before returning the single-recipient audience",
-    "capability_absence": "preserve the existing public-only fail-closed mention path when the host recipient-context capability is absent",
+    "capability_absence": "selected recipient capability withdrawal returns typed retryable capability unavailable; no anonymous authorization or empty successful audience",
     "recipient_unavailable": "non-retryable recipient capability failure returns no descriptor or an empty audience without an existence oracle",
     "authenticated_visibility": "compose exact base topic visibility and normalized inherited category/topic audience layers for the validated mentioned recipient",
     "local_selectors": "role and explicit-user allow or deny constraints resolve without host facts adapters",
     "fact_dependent_selectors": "missing or failing host facts capability preserves typed retryability",
     "reply_target": "reply must be active and approved and its topic must be visible to the same mentioned recipient",
-    "topic_created_boundary": "topic-created description remains public-only; FORUM-20P consumes the same recipient capability for bounded subscription audience filtering",
+    "topic_created_boundary": "active topic descriptor contains only bounded identity metadata with capability selected; each recipient must be independently authorized",
     "stale_descriptor": "audience resolution rechecks the current target policy for the exact mentioned recipient"
   },
   "composition": {
@@ -54,14 +54,14 @@
     "recipient_specific_mention_audience": true,
     "topic_mention_target": true,
     "reply_mention_target": true,
-    "public_only_fallback": true,
     "unavailable_recipient_fail_closed": true,
     "retryability_preserved": true,
     "stale_descriptor_recheck": true,
     "topic_created_description_unchanged": true,
     "topic_created_subscription_audience_downstream": true,
     "sqlite_contract_test": true,
-    "downstream_sqlite_contract_test": true
+    "downstream_sqlite_contract_test": true,
+    "retryable_capability_unavailable_on_withdrawal": true
   },
   "not_delivered": [
     "initially non-public topic-created descriptor materialization",

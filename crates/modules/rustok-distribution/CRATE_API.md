@@ -165,10 +165,12 @@ Source regression definitions are unrun.
 `compiled_module_settings_schemas()` resolves the owner settings declared in
 package manifests embedded alongside the compiled modules. Scaffold registers
 each module and its package bytes in the same registry entry. Installer schema
-reads and composition digests use that entry. Known empty schemas
-are distinct from missing or invalid evidence; promoted modules without an
-embedded package contract remain unavailable to this resolver. The composition
-hash uses snapshot version 2 and binds the canonical schema digests alongside
-module identity. Both server and CLI must be built from matching package
-contracts; a previous v1 signed composition must be reviewed and signed again,
-not silently accepted under the new settings authority.
+reads and composition digests use that entry.
+`registered_module_settings_schema(registry, slug)` uses the same parser for a
+single module in the serving registry. The server calls it for settings edits,
+activation and compensation that re-enables a module. A known empty schema is
+valid. A promoted module without an embedded package contract remains
+unavailable to this resolver. The composition hash uses snapshot version 2
+and binds the canonical schema digests alongside module identity. Both server
+and CLI must be built from matching package contracts. Review and re-sign
+a previous v1 signed composition before using it with snapshot version 2.

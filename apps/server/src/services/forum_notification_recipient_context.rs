@@ -1,13 +1,16 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
-use rustok_api::{Permission, PortActor, PortActorKind, PortCallPolicy, PortContext, PortError};
+use rustok_api::{
+    Permission, PortActor, PortActorKind, PortCallPolicy, PortContext, PortError, StorageScope,
+};
 use rustok_core::{ModuleRegistry, UserRole, UserStatus};
 use rustok_forum::{
     ForumNotificationRecipientContextPort, ForumNotificationRecipientContextRequest,
     SharedForumNotificationRecipientContextPort,
+    notification_recipient::MAX_FORUM_NOTIFICATION_RECIPIENT_PERMISSION_CLAIMS,
 };
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseConnection, QueryFilter};
 
 use crate::models::_entities::users;
 use crate::services::rbac_module_availability::{
@@ -16,7 +19,6 @@ use crate::services::rbac_module_availability::{
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
-const MAX_RECIPIENT_PERMISSION_CLAIMS: usize = 512;
 const RECIPIENT_UNAVAILABLE_CODE: &str = "forum.notification_recipient_context.unavailable";
 const RECIPIENT_DEPENDENCY_CODE: &str =
     "forum.notification_recipient_context.dependency_unavailable";
@@ -53,14 +55,14 @@ impl ForumNotificationRecipientContextPort for ServerForumNotificationRecipientC
         caller_context: PortContext,
         request: ForumNotificationRecipientContextRequest,
     ) -> Result<PortContext, PortError> {
-        validate_request(&caller_context, &request)?;
+        let storage = validate_request(&caller_context, &request)?;
 
         let db = &self.db;
         let availability = resolve_authoritative_permission_availability(
             db,
             &self.registry,
             &self.permission_owners,
-            request.tenant_id,
+            storage.for_adapter(),
         )
         .await
         .map_err(|_error| {
@@ -78,45 +80,58 @@ impl ForumNotificationRecipientContextPort for ServerForumNotificationRecipientC
         let tx = super::read_snapshot::begin_read_snapshot(db)
             .await
             .map_err(|_| dependency_unavailable())?;
-        let active_recipient = users::Entity::find()
-            .filter(users::Column::TenantId.eq(request.tenant_id))
-            .filter(users::Column::Id.eq(request.recipient_id))
-            .filter(users::Column::Status.eq(UserStatus::Active))
-            .one(&tx)
+        let result: Result<PortContext, PortError> = async {
+            let active_recipient = storage
+                .rows::<users::Entity>()
+                .filter(users::Column::Id.eq(request.recipient_id))
+                .filter(users::Column::Status.eq(UserStatus::Active))
+                .one(&tx)
+                .await
+                .map_err(|_| dependency_unavailable())?;
+            if active_recipient.is_none() {
+                return Err(recipient_unavailable());
+            }
+
+            let permissions = RbacService::get_user_permissions_authoritative(
+                &tx,
+                &storage.for_adapter(),
+                &request.recipient_id,
+            )
             .await
             .map_err(|_| dependency_unavailable())?;
-        if active_recipient.is_none() {
-            return Err(recipient_unavailable());
+            let permissions = filter_active_permissions(permissions, Some(availability));
+            // A custom role's hierarchy must be inferred from effective grants,
+            // never grants that became dormant when the owning module was disabled.
+            let role = rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+                &tx,
+                storage.for_adapter(),
+                request.recipient_id,
+                &permissions,
+            )
+            .await
+            .map_err(|_| dependency_unavailable())?;
+            build_recipient_context(&caller_context, &request, role, permissions)
         }
-
-        let permissions = RbacService::get_user_permissions_authoritative(
-            &tx,
-            &request.tenant_id,
-            &request.recipient_id,
-        )
-        .await
-        .map_err(|_| dependency_unavailable())?;
-        let permissions = filter_active_permissions(permissions, Some(availability));
-        // A custom role's hierarchy must be inferred from effective grants,
-        // never grants that became dormant when the owning module was disabled.
-        let role = rustok_rbac::resolve_role_hierarchy_with_permissions_on(
-            &tx,
-            request.tenant_id,
-            request.recipient_id,
-            &permissions,
-        )
-        .await
-        .map_err(|_| dependency_unavailable())?;
-        tx.commit().await.map_err(|_| dependency_unavailable())?;
-
-        build_recipient_context(&caller_context, &request, role, permissions)
+        .await;
+        match result {
+            Ok(context) => {
+                tx.commit().await.map_err(|_| dependency_unavailable())?;
+                Ok(context)
+            }
+            Err(error) => {
+                if tx.rollback().await.is_err() {
+                    tracing::warn!("Forum recipient authority read snapshot rollback failed");
+                }
+                Err(error)
+            }
+        }
     }
 }
 
 fn validate_request(
     caller_context: &PortContext,
     request: &ForumNotificationRecipientContextRequest,
-) -> Result<(), PortError> {
+) -> Result<StorageScope, PortError> {
     caller_context.require_policy(PortCallPolicy::read())?;
     if request.tenant_id.is_nil() || request.recipient_id.is_nil() {
         return Err(PortError::validation(
@@ -124,7 +139,8 @@ fn validate_request(
             "Forum notification recipient identity must not be nil",
         ));
     }
-    if caller_context.tenant_id != request.tenant_id.to_string() {
+    let storage = StorageScope::from_port(caller_context)?;
+    if !storage.matches(request.tenant_id) {
         return Err(PortError::validation(
             "forum.notification_recipient_context.tenant_mismatch",
             "Forum notification recipient tenant does not match the caller context",
@@ -133,13 +149,14 @@ fn validate_request(
     if !matches!(
         caller_context.actor.kind,
         PortActorKind::System | PortActorKind::Service
-    ) {
+    ) || caller_context.actor.id.trim().is_empty()
+    {
         return Err(PortError::forbidden(
             "forum.notification_recipient_context.caller_forbidden",
             "Forum notification recipient lookup requires a system or service caller",
         ));
     }
-    Ok(())
+    Ok(storage)
 }
 
 fn filter_active_permissions(
@@ -164,7 +181,7 @@ fn build_recipient_context(
             "Forum notification recipient has no active permission snapshot",
         ));
     }
-    if permissions.len() > MAX_RECIPIENT_PERMISSION_CLAIMS {
+    if permissions.len() > MAX_FORUM_NOTIFICATION_RECIPIENT_PERMISSION_CLAIMS {
         return Err(PortError::invariant_violation(
             "forum.notification_recipient_context.permission_bound_exceeded",
             "Forum notification recipient permission snapshot exceeded its bound",
@@ -182,6 +199,7 @@ fn build_recipient_context(
         recipient_context = recipient_context.with_claim(permission.to_string());
     }
 
+    recipient_context.channel = caller_context.channel.clone();
     recipient_context.causation_id = caller_context.causation_id.clone();
     recipient_context.traceparent = caller_context.traceparent.clone();
     recipient_context.deadline_ms = caller_context.deadline_ms;
@@ -217,6 +235,7 @@ mod tests {
             "en",
             "recipient-context-test",
         )
+        .with_channel("support")
         .with_causation_id("source-event")
         .with_traceparent("00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
         .with_deadline(Duration::from_secs(3))
@@ -247,8 +266,11 @@ mod tests {
         let tenant_id = uuid::Uuid::new_v4();
         let recipient_id = uuid::Uuid::new_v4();
         let caller = caller_context(tenant_id);
-        let request = ForumNotificationRecipientContextRequest::new(tenant_id, recipient_id)
-            .expect("request should be valid");
+        let request = ForumNotificationRecipientContextRequest::new(
+            StorageScope::try_from(tenant_id).unwrap(),
+            recipient_id,
+        )
+        .expect("request should be valid");
 
         let result = build_recipient_context(
             &caller,
@@ -266,6 +288,7 @@ mod tests {
         assert_eq!(result.roles, vec!["customer"]);
         assert_eq!(result.claims, vec!["forum_topics:read"]);
         assert_eq!(result.locale, caller.locale);
+        assert_eq!(result.channel, caller.channel);
         assert_eq!(result.correlation_id, caller.correlation_id);
         assert_eq!(result.causation_id, caller.causation_id);
         assert_eq!(result.traceparent, caller.traceparent);
@@ -276,9 +299,11 @@ mod tests {
     #[test]
     fn recipient_context_does_not_reactivate_disabled_forum_grants() {
         let tenant_id = uuid::Uuid::new_v4();
-        let request =
-            ForumNotificationRecipientContextRequest::new(tenant_id, uuid::Uuid::new_v4())
-                .expect("request should be valid");
+        let request = ForumNotificationRecipientContextRequest::new(
+            StorageScope::try_from(tenant_id).unwrap(),
+            uuid::Uuid::new_v4(),
+        )
+        .expect("request should be valid");
         let availability = rustok_rbac::PermissionAvailability::new(
             std::collections::BTreeMap::from([(
                 "forum_topics:read".to_string(),
@@ -303,8 +328,11 @@ mod tests {
     fn recipient_context_does_not_preserve_disabled_moderation_grants() {
         let tenant_id = uuid::Uuid::new_v4();
         let recipient_id = uuid::Uuid::new_v4();
-        let request = ForumNotificationRecipientContextRequest::new(tenant_id, recipient_id)
-            .expect("request should be valid");
+        let request = ForumNotificationRecipientContextRequest::new(
+            StorageScope::try_from(tenant_id).unwrap(),
+            recipient_id,
+        )
+        .expect("request should be valid");
         let availability = rustok_rbac::PermissionAvailability::new(
             std::collections::BTreeMap::from([(
                 "forum_topics:moderate".to_string(),
@@ -335,9 +363,11 @@ mod tests {
     #[test]
     fn recipient_context_rejects_empty_authority() {
         let tenant_id = uuid::Uuid::new_v4();
-        let request =
-            ForumNotificationRecipientContextRequest::new(tenant_id, uuid::Uuid::new_v4())
-                .expect("request should be valid");
+        let request = ForumNotificationRecipientContextRequest::new(
+            StorageScope::try_from(tenant_id).unwrap(),
+            uuid::Uuid::new_v4(),
+        )
+        .expect("request should be valid");
         let error = build_recipient_context(
             &caller_context(tenant_id),
             &request,
@@ -360,8 +390,11 @@ mod tests {
             "recipient-context-user-test",
         )
         .with_deadline(Duration::from_secs(3));
-        let request = ForumNotificationRecipientContextRequest::new(tenant_id, recipient_id)
-            .expect("request should be valid");
+        let request = ForumNotificationRecipientContextRequest::new(
+            StorageScope::try_from(tenant_id).unwrap(),
+            recipient_id,
+        )
+        .expect("request should be valid");
 
         let error = validate_request(&caller, &request)
             .expect_err("user caller must not resolve another recipient authority");

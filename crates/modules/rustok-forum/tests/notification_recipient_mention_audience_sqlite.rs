@@ -83,6 +83,7 @@ impl ForumNotificationRecipientContextPort for StaticRecipientContextPort {
         if self.reply_read.load(Ordering::SeqCst) {
             recipient = recipient.with_claim(Permission::FORUM_REPLIES_READ.to_string());
         }
+        recipient.channel = context.channel;
         recipient.causation_id = context.causation_id;
         recipient.traceparent = context.traceparent;
         recipient.deadline_ms = context.deadline_ms;
@@ -100,6 +101,9 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     let admin = SecurityContext::new(UserRole::Admin, Some(author_id));
 
     let category = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
@@ -118,6 +122,9 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         .await
         .expect("category should be created");
     let topic = TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -138,6 +145,9 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         .await
         .expect("topic should be created");
     let reply = ReplyService::new(db.clone(), event_bus)
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -153,6 +163,9 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         .expect("reply should be created");
 
     ForumTopicAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
@@ -189,6 +202,9 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     extensions.insert(recipient_port);
     let host = extensions.apply_to_host_runtime(
         rustok_api::HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+                db.clone(),
+            ))
             .with_shared_value(forum_public_settings::default_settings_reader()),
     );
     let providers = materialize_notification_source_registry(&mut extensions, &host)
@@ -255,7 +271,9 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     assert_eq!(reply_page.recipients()[0].recipient_id, customer_id);
     assert!(reply_page.is_complete());
 
-    let subscriptions = SubscriptionService::new(db.clone());
+    let subscriptions = SubscriptionService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     let customer = SecurityContext::new(UserRole::Customer, Some(customer_id));
     let context = || {
         PortContext::new(
@@ -444,6 +462,9 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     );
 
     ForumTopicAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
@@ -474,6 +495,9 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     );
 
     ForumTopicAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,

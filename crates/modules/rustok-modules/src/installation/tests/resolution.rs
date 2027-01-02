@@ -692,6 +692,7 @@ async fn active_resolution_selects_scope_before_release_and_rejects_ambiguity() 
             0,
             key,
             false,
+            None,
         )
         .await,
         Err(crate::lifecycle_transition_fence::LifecycleAdmissionError::StaleDefinition)
@@ -715,6 +716,7 @@ async fn active_resolution_selects_scope_before_release_and_rejects_ambiguity() 
             0,
             key,
             false,
+            None,
         )
         .await,
         Err(crate::lifecycle_transition_fence::LifecycleAdmissionError::StaleDefinition)
@@ -750,6 +752,7 @@ async fn active_resolution_selects_scope_before_release_and_rejects_ambiguity() 
             0,
             key,
             false,
+            None,
         )
         .await,
         Err(crate::lifecycle_transition_fence::LifecycleAdmissionError::Database(_))
@@ -780,6 +783,7 @@ async fn active_resolution_selects_scope_before_release_and_rejects_ambiguity() 
         0,
         key,
         false,
+        None,
     )
     .await
     .expect("current definition admitted");

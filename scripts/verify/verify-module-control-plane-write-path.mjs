@@ -1358,12 +1358,28 @@ try {
     !read("crates/modules/rustok-modules/src/settings_transition_fence.rs").includes(
       "settings cannot be changed during an unresolved module transition",
     ) ||
-    !lifecycleWriterSource.includes("settings_transition_fence::lock_and_check(") ||
+    !lifecycleWriterSource.includes("settings_transition_fence::lock_and_check_at(") ||
     !read("crates/modules/rustok-modules/src/static_settings_localization.rs").includes(
-      "settings_transition_fence::lock_and_check(",
+      "settings_transition_fence::lock_and_check_at(",
     ) ||
     !read("crates/modules/rustok-modules/src/static_settings_source_locale.rs").includes(
-      "settings_transition_fence::lock_and_check(",
+      "settings_transition_fence::lock_and_check_at(",
+    ) ||
+    !read("crates/modules/rustok-modules/src/settings_transition_fence.rs").includes(
+      "distribution_rollout::check_settings_write(transaction, rollout_revision)",
+    ) ||
+    !read("crates/modules/rustok-modules/src/distribution_rollout.rs").includes(
+      'read_rollout_state(transaction, " FOR SHARE")',
+    ) ||
+    !lifecycleWriterSource.includes("ArchivedSchema::digest_from_operation(operation)") ||
+    !lifecycleWriterSource.includes("prepared.schema.operation()") ||
+    !lifecycleWriterSource.includes("prepared.map(|prepared| prepared.schema.digest())") ||
+    !lifecycleExecutor.includes("settings_for_enablement(") ||
+    !lifecycleExecutor.includes("Some(schema.digest())") ||
+    !readTree(staticLifecycleJournalPath).includes("settings_schema_digest = {6}") ||
+    !lifecycleWriterSource.includes("idempotency::observe_receipt(") ||
+    !serverLifecycleSource.includes(
+      "update_prepared_static_settings(",
     ) ||
     !transitionStore.includes("pub(crate) async fn save_checkpoint<") ||
     (transitionStore.match(/ensure_checkpoint_fence_visibility\(db\)\.await\?/g) || []).length !== 2 ||

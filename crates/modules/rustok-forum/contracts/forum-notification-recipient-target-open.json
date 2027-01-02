@@ -36,14 +36,14 @@
   },
   "policy": {
     "factory": "consume optional SharedForumNotificationRecipientContextPort and SharedForumAudienceFactsPort from HostRuntimeContext",
-    "capability_absence": "preserve the existing public-only fail-closed target-open, mention and topic subscription audience paths",
+    "capability_absence": "selected recipient capability withdrawal returns typed retryable capability unavailable; no anonymous authorization or empty successful audience",
     "recipient_lookup": "bounded service PortContext for the exact tenant and notification recipient",
     "recipient_unavailable": "non-retryable recipient capability failure resolves to no descriptor, an empty audience, a skipped subscription or an unavailable target without an existence oracle",
     "authenticated_visibility": "compose exact base topic visibility and normalized inherited category/topic audience layers for the validated recipient",
     "local_selectors": "role and explicit-user allow or deny constraints resolve without host facts adapters",
     "fact_dependent_selectors": "missing or failing host facts capability preserves typed retryability",
     "reply_target": "reply must be active and approved and its owner topic must be visible to the same recipient",
-    "topic_created_surfaces": "topic-created description remains public-only while FORUM-20P filters bounded subscription pages for exact recipients",
+    "topic_created_surfaces": "active topic descriptor contains only bounded identity metadata with capability selected; each recipient must be independently authorized",
     "mention_surfaces": "FORUM-20O reuses exact recipient resolution for topic and reply mention description and audience",
     "channel_context": "notification operations have no route channel slug and therefore retain the existing channel-deny semantics"
   },
@@ -55,7 +55,6 @@
     "authenticated_topic_viewer": true,
     "recipient_specific_topic_open": true,
     "recipient_specific_reply_open": true,
-    "public_only_fallback": true,
     "inactive_or_missing_recipient_fail_closed": true,
     "retryability_preserved": true,
     "topic_created_public_description_unchanged": true,
@@ -65,7 +64,8 @@
     "shared_recipient_resolution_helper": true,
     "sqlite_contract_test": true,
     "downstream_sqlite_contract_test": true,
-    "downstream_chain_sqlite_contract_test": true
+    "downstream_chain_sqlite_contract_test": true,
+    "retryable_capability_unavailable_on_withdrawal": true
   },
   "not_delivered": [
     "initially non-public topic-created descriptor materialization",

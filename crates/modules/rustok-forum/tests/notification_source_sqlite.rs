@@ -1,3 +1,6 @@
+#[path = "support/notification_recipient.rs"]
+mod notification_recipient;
+
 #[path = "support/forum_public_settings.rs"]
 mod forum_public_settings;
 
@@ -18,9 +21,10 @@ use rustok_forum::{
 };
 use rustok_notifications::NotificationsModule;
 use rustok_notifications::{
-    AuthorizeNotificationTargetRequest, DescribeNotificationRequest, NotificationAudienceCursor,
-    NotificationOpenAuthorization, NotificationProviderError, NotificationSourceEventRef,
-    NotificationSourceSlug, NotificationTargetKind, NotificationTargetRef, NotificationTypeKey,
+    AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest,
+    DescribeNotificationRequest, NotificationAudienceCursor, NotificationOpenAuthorization,
+    NotificationProviderError, NotificationSourceEventRef, NotificationSourceSlug,
+    NotificationTargetKind, NotificationTargetRef, NotificationTypeKey,
     ResolveNotificationAudienceRequest, materialize_notification_source_registry,
     notification_source_factory_registry_from_extensions,
     notification_source_registry_from_extensions,
@@ -60,6 +64,9 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     assert!(notification_source_registry_from_extensions(&off_extensions).is_none());
 
     let category = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             storage,
             admin.clone(),
@@ -78,7 +85,9 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
         .await
         .expect("category should be created while notifications owner is absent");
 
-    let subscriptions = SubscriptionService::new(db.clone());
+    let subscriptions = SubscriptionService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     for recipient_id in [first_recipient, second_recipient] {
         subscriptions
             .set_category_subscription(
@@ -95,6 +104,9 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     }
 
     let topic = TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             storage,
@@ -134,6 +146,10 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
         .expect("Notifications and Forum runtime extensions should initialize");
     let host = on_extensions.apply_to_host_runtime(
         HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+                db.clone(),
+            ))
+            .with_shared_value(notification_recipient::recipient_port("customer"))
             .with_shared_value(forum_public_settings::default_settings_reader()),
     );
     let providers = materialize_notification_source_registry(&mut on_extensions, &host)
@@ -168,6 +184,67 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     assert_eq!(
         descriptor.template_data.get("topic_id"),
         Some(topic_id.as_str())
+    );
+
+    // The same public source must not acquire an anonymous recipient when
+    // the selected recipient capability is withdrawn.
+    let mut withdrawn_extensions = on_registry.build_runtime_extensions().unwrap();
+    let withdrawn_host = withdrawn_extensions.apply_to_host_runtime(
+        HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+                db.clone(),
+            ))
+            .with_shared_value(forum_public_settings::default_settings_reader()),
+    );
+    let withdrawn_sources =
+        materialize_notification_source_registry(&mut withdrawn_extensions, &withdrawn_host)
+            .unwrap();
+    let withdrawn = withdrawn_sources.get_by_str("forum").unwrap();
+    let retryable_withdrawal = NotificationProviderError::CapabilityUnavailable { retryable: true };
+    assert_eq!(
+        withdrawn
+            .describe_event(DescribeNotificationRequest {
+                event: topic_source_event.clone()
+            })
+            .await
+            .unwrap_err(),
+        retryable_withdrawal
+    );
+    assert_eq!(
+        withdrawn
+            .resolve_audience(ResolveNotificationAudienceRequest {
+                event: topic_source_event.clone(),
+                descriptor: descriptor.clone(),
+                cursor: None,
+                limit: 1,
+            })
+            .await
+            .unwrap_err(),
+        retryable_withdrawal
+    );
+    assert_eq!(
+        withdrawn
+            .authorize_candidate(AuthorizeNotificationCandidateRequest {
+                tenant_id,
+                recipient_id: first_recipient,
+                source_event_id: topic_source_event.event_id(),
+                source_revision: topic_source_event.source_revision(),
+                descriptor: descriptor.clone()
+            })
+            .await
+            .unwrap_err(),
+        retryable_withdrawal
+    );
+    assert_eq!(
+        withdrawn
+            .authorize_target_open(AuthorizeNotificationTargetRequest {
+                tenant_id,
+                recipient_id: first_recipient,
+                target: descriptor.target.clone(),
+            })
+            .await
+            .unwrap_err(),
+        retryable_withdrawal
     );
 
     let first_page = provider
@@ -225,6 +302,9 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     }
 
     let reply = ReplyService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             storage,
@@ -291,6 +371,38 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
         .await
         .expect("reply event should be described")
         .expect("approved reply on an open topic should be notifiable");
+    assert_eq!(
+        withdrawn
+            .describe_event(DescribeNotificationRequest {
+                event: reply_source_event.clone()
+            })
+            .await
+            .unwrap_err(),
+        retryable_withdrawal
+    );
+    assert_eq!(
+        withdrawn
+            .resolve_audience(ResolveNotificationAudienceRequest {
+                event: reply_source_event.clone(),
+                descriptor: reply_descriptor.clone(),
+                cursor: None,
+                limit: 1,
+            })
+            .await
+            .unwrap_err(),
+        retryable_withdrawal
+    );
+    assert_eq!(
+        withdrawn
+            .authorize_target_open(AuthorizeNotificationTargetRequest {
+                tenant_id,
+                recipient_id: first_recipient,
+                target: reply_descriptor.target.clone(),
+            })
+            .await
+            .unwrap_err(),
+        retryable_withdrawal
+    );
     assert_eq!(
         reply_descriptor.notification_type.as_str(),
         "forum.topic.replied"
@@ -431,6 +543,9 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     );
 
     let deleted_topic = TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             storage,
@@ -454,6 +569,9 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
         id: deleted_topic.id,
     };
     TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .delete(storage, deleted_topic.id, admin.clone())
         .await
@@ -472,6 +590,9 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     );
 
     let restricted_topic = TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             storage,
@@ -507,8 +628,8 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
                 event: source_event_ref(tenant_id, &restricted_event),
             })
             .await
-            .expect("restricted topic description should fail closed")
-            .is_none()
+            .expect("restricted topic descriptor is identity metadata only")
+            .is_some()
     );
     let restricted_open = provider
         .authorize_target_open(AuthorizeNotificationTargetRequest {
@@ -560,6 +681,27 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
         mention_descriptor.template_data.get("source_kind"),
         Some("topic")
     );
+    assert_eq!(
+        withdrawn
+            .describe_event(DescribeNotificationRequest {
+                event: mention_source_event.clone()
+            })
+            .await
+            .unwrap_err(),
+        retryable_withdrawal
+    );
+    assert_eq!(
+        withdrawn
+            .resolve_audience(ResolveNotificationAudienceRequest {
+                event: mention_source_event.clone(),
+                descriptor: mention_descriptor.clone(),
+                cursor: None,
+                limit: 1,
+            })
+            .await
+            .unwrap_err(),
+        retryable_withdrawal
+    );
     let mention_page = provider
         .resolve_audience(ResolveNotificationAudienceRequest {
             event: mention_source_event.clone(),
@@ -584,6 +726,9 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     assert_eq!(cross_tenant, NotificationOpenAuthorization::Unavailable);
 
     ModerationService::new(db.clone(), event_bus)
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .close_topic(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,

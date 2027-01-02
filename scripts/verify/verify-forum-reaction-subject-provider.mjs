@@ -56,7 +56,8 @@ for (const fragment of contract.forbidden_source_fragments) {
 for (const fragment of [
   'rustok-reactions-ports = { workspace = true, optional = true }',
   'rustok-reactions-embedded = { workspace = true, optional = true }',
-  'rustok-notifications = { workspace = true, optional = true }',
+  'rustok-notifications-ports = { workspace = true, optional = true }',
+  'rustok-notifications-embedded = { workspace = true, optional = true }',
 ]) {
   if (!forumCargo.includes(fragment)) fail(`Forum Cargo boundary is missing ${fragment}`);
 }
@@ -128,15 +129,16 @@ for (const fragment of [
 // behind `RevisionService`; pinning the service call plus `allow_exact_revision` keeps the
 // invariant (stale or unavailable revision => the command is refused) without freezing the SQL.
 for (const fragment of [
-  "forum_topic::Entity::find()",
-  "forum_reply::Entity::find()",
+  "live_topic_rows(storage)",
+  ".rows::<forum_reply::Entity>()",
   "RevisionService::new(",
-  ".current_topic_revision(",
-  ".current_reply_revision(",
+  ".current_topic_revision(storage,",
+  ".current_reply_revision(storage,",
   "allow_exact_revision",
   "ReplyStatus::Approved",
   "TopicStatus::Open",
   "context.channel.as_deref()",
+  "exact_read_still_current(",
 ]) {
   if (!provider.includes(fragment)) fail(`provider owner authorization is missing ${fragment}`);
 }

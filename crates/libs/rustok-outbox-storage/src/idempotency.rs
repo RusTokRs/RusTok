@@ -58,6 +58,32 @@ pub async fn verify_readable_schema(connection: &impl ConnectionTrait) -> Result
     Ok(())
 }
 
+/// Read the bound operation label in the caller's owner scope. The label can
+/// select historical request interpretation. Only receipt observation or
+/// admission verifies the request and can return the recorded result.
+pub async fn operation_for_receipt(
+    database: &DatabaseConnection,
+    scope: OwnerOperationScope,
+    owner_slug: &str,
+    idempotency_key: &str,
+) -> Result<Option<String>, PortError> {
+    if let OwnerOperationScope::Tenant(tenant_id) = scope
+        && tenant_id.is_nil()
+    {
+        return Err(PortError::validation(
+            "outbox.operation_receipt_tenant_invalid",
+            "tenant_id cannot be nil",
+        ));
+    }
+    let owner_slug = validate_identity(owner_slug, "owner_slug")?;
+    let idempotency_key = validate_identity(idempotency_key, "idempotency_key")?;
+    Ok(
+        find(database, &scope.scope_key(), &owner_slug, &idempotency_key)
+            .await?
+            .map(|receipt| receipt.operation),
+    )
+}
+
 /// The outcome of admitting a durable owner operation.
 pub enum Admission {
     Run(Lease),

@@ -34,7 +34,10 @@ pub mod commerce_index;
 mod digital_key_accounting_tests;
 mod generated_promotions;
 mod static_settings;
-pub use static_settings::{StaticModuleSettingsSchemas, compiled_module_settings_schemas};
+pub use static_settings::{
+    StaticModuleSettingsSchemas, compiled_module_settings_schemas,
+    registered_module_settings_schema,
+};
 mod generation;
 #[cfg(all(feature = "mod-groups", feature = "mod-taxonomy"))]
 mod groups_taxonomy_port;

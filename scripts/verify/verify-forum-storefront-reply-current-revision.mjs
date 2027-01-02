@@ -34,7 +34,7 @@ requireContains(
 );
 requireContains(
   audience,
-  "is_topic_visible",
+  "admit_exact_read",
   "Exact reply visibility must remain derived from the parent topic owner",
 );
 requireContains(
@@ -54,7 +54,7 @@ requireContains(
 );
 requireContains(
   graphql,
-  "current_reply_revision(tenant_id, reply.id)",
+  "current_reply_revision(storage, reply.id)",
   "GraphQL must read the Forum-owned revision only after visibility succeeds",
 );
 

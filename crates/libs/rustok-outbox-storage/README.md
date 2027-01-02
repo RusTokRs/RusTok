@@ -33,6 +33,11 @@ boundaries before applying positions in Iggy, then records initialization
 after broker readback and a fresh drain check. Schema rollback requires this
 table to be empty so a deployed transition cannot lose its recovery record.
 
+`idempotency::operation_for_receipt` reads only the logical operation label in
+one exact owner scope. A caller can use the label to choose a historical request
+format before `observe_receipt` verifies the full fingerprint and returns the
+recorded outcome.
+
 Shared SQL storage for Outbox events and owner-operation receipts. For an
 independent database, `prepare_owner_operation_receipt_schema` installs command
 receipts with their retention and clock guards. On PostgreSQL, direct receipt

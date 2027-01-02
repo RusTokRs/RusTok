@@ -24,6 +24,22 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use uuid::Uuid;
 
+trait FixturePackageRegistry {
+    fn register_fixture_package<M: RusToKModule + 'static>(self, module: M) -> Self;
+}
+
+impl FixturePackageRegistry for ModuleRegistry {
+    fn register_fixture_package<M: RusToKModule + 'static>(self, module: M) -> Self {
+        // The registry borrows package bytes for the lifetime of the process.
+        let manifest = format!(
+            "[module]\nslug = {:?}\nversion = {:?}\n",
+            module.slug(),
+            module.version(),
+        );
+        self.register_package(module, manifest.leak())
+    }
+}
+
 fn command_context(tenant_id: Uuid, actor_id: Uuid, idempotency_key: Uuid) -> ModuleCommandContext {
     ModuleCommandContext {
         actor_id,
@@ -407,7 +423,7 @@ async fn successful_enable_and_idempotent_retry() {
 
     let module = TestModule::new("commerce");
     let calls = module.enable_calls.clone();
-    let registry = ModuleRegistry::new().register(module);
+    let registry = ModuleRegistry::new().register_fixture_package(module);
     let actor_id = Uuid::new_v4();
     let idempotency_key = Uuid::new_v4();
 
@@ -425,10 +441,13 @@ async fn successful_enable_and_idempotent_retry() {
     .expect("first enable");
     assert!(enabled.enabled);
 
+    let unpackaged = TestModule::new("commerce");
+    let replay_calls = unpackaged.enable_calls.clone();
+    let unpackaged_registry = ModuleRegistry::new().register(unpackaged);
     let second = OwnerModuleLifecycleService::toggle_module(
         &db,
         Arc::new(OutboxTransport::new(db.clone())),
-        &registry,
+        &unpackaged_registry,
         tenant_id,
         "commerce",
         true,
@@ -438,6 +457,10 @@ async fn successful_enable_and_idempotent_retry() {
     .await
     .expect("exact retry");
     assert!(second.enabled);
+    assert_eq!(second.operation_id, enabled.operation_id);
+    assert_eq!(second.revision, enabled.revision);
+    assert_eq!(second.settings, enabled.settings);
+    assert_eq!(replay_calls.load(Ordering::SeqCst), 0);
     assert_eq!(calls.load(Ordering::SeqCst), 1, "hook should be idempotent");
 
     let operations = module_operations::Entity::find()
@@ -465,7 +488,8 @@ async fn pre_enable_failure_keeps_state_uncommitted() {
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(TestModule::new("forum").with_enable_failure());
+    let registry = ModuleRegistry::new()
+        .register_fixture_package(TestModule::new("forum").with_enable_failure());
 
     let err = toggle_with_fresh_command(&db, &registry, tenant_id, "forum", true)
         .await
@@ -522,7 +546,7 @@ async fn concurrent_toggle_requests_keep_consistent_state() {
     let module = TestModule::new("blog");
     let enable_calls = module.enable_calls.clone();
     let disable_calls = module.disable_calls.clone();
-    let registry = ModuleRegistry::new().register(module);
+    let registry = ModuleRegistry::new().register_fixture_package(module);
 
     let first = toggle_with_fresh_command(&db, &registry, tenant_id, "blog", true);
     let second = toggle_with_fresh_command(&db, &registry, tenant_id, "blog", false);
@@ -562,7 +586,7 @@ async fn successful_toggle_writes_committed_module_operation() {
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(TestModule::new("pricing"));
+    let registry = ModuleRegistry::new().register_fixture_package(TestModule::new("pricing"));
 
     let enabled = toggle_with_fresh_command(&db, &registry, tenant_id, "pricing", true)
         .await
@@ -645,7 +669,7 @@ async fn successful_toggle_publishes_through_the_selected_writer() {
         .unwrap();
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
-    let registry = ModuleRegistry::new().register(TestModule::new("pricing"));
+    let registry = ModuleRegistry::new().register_fixture_package(TestModule::new("pricing"));
     let result = OwnerModuleLifecycleService::toggle_module(
         &db,
         Arc::new(FixtureWriter),
@@ -680,7 +704,7 @@ async fn successful_toggle_with_actor_persists_requested_by() {
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(TestModule::new("catalog"));
+    let registry = ModuleRegistry::new().register_fixture_package(TestModule::new("catalog"));
     let actor_id = Uuid::new_v4();
 
     toggle_with_actor(&db, &registry, tenant_id, "catalog", true, actor_id)
@@ -706,8 +730,8 @@ async fn dependency_validation_failure_does_not_create_journal_row() {
     seed_tenant(&db, tenant_id).await;
 
     let registry = ModuleRegistry::new()
-        .register(TestModule::new("pricing"))
-        .register(DependentModule {
+        .register_fixture_package(TestModule::new("pricing"))
+        .register_fixture_package(DependentModule {
             slug: "checkout",
             dependency: "pricing",
         });
@@ -740,12 +764,12 @@ async fn blog_and_forum_toggle_independently_with_shared_taxonomy() {
     // Exercise the real lifecycle owner with isolated domain hooks. The
     // package-removal matrix audits the current production manifest separately.
     let registry = ModuleRegistry::new()
-        .register(TestModule::new("taxonomy"))
-        .register(DependentModule {
+        .register_fixture_package(TestModule::new("taxonomy"))
+        .register_fixture_package(DependentModule {
             slug: "blog",
             dependency: "taxonomy",
         })
-        .register(DependentModule {
+        .register_fixture_package(DependentModule {
             slug: "forum",
             dependency: "taxonomy",
         });
@@ -810,8 +834,8 @@ async fn dependent_validation_failure_does_not_create_journal_row() {
     seed_tenant(&db, tenant_id).await;
 
     let registry = ModuleRegistry::new()
-        .register(TestModule::new("pricing"))
-        .register(DependentModule {
+        .register_fixture_package(TestModule::new("pricing"))
+        .register_fixture_package(DependentModule {
             slug: "checkout",
             dependency: "pricing",
         });
@@ -853,7 +877,7 @@ async fn unknown_module_failure_does_not_create_journal_row() {
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(TestModule::new("pricing"));
+    let registry = ModuleRegistry::new().register_fixture_package(TestModule::new("pricing"));
 
     let err = toggle_with_fresh_command(&db, &registry, tenant_id, "unknown", true)
         .await
@@ -877,7 +901,8 @@ async fn core_module_disable_failure_does_not_create_journal_row() {
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(CoreTestModule { slug: "tenant" });
+    let registry =
+        ModuleRegistry::new().register_fixture_package(CoreTestModule { slug: "tenant" });
 
     let err = toggle_with_fresh_command(&db, &registry, tenant_id, "tenant", false)
         .await
@@ -904,7 +929,7 @@ async fn repeated_explicit_disable_records_a_distinct_no_op_receipt() {
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(TestModule::new("inventory"));
+    let registry = ModuleRegistry::new().register_fixture_package(TestModule::new("inventory"));
 
     let module = toggle_with_fresh_command(&db, &registry, tenant_id, "inventory", false)
         .await
@@ -940,7 +965,7 @@ async fn noop_enable_for_already_enabled_module_records_a_receipt() {
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(TestModule::new("catalog"));
+    let registry = ModuleRegistry::new().register_fixture_package(TestModule::new("catalog"));
 
     toggle_with_fresh_command(&db, &registry, tenant_id, "catalog", true)
         .await
@@ -974,7 +999,7 @@ async fn toggle_records_authenticated_actor_identity() {
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(TestModule::new("forum"));
+    let registry = ModuleRegistry::new().register_fixture_package(TestModule::new("forum"));
     let actor_id = Uuid::new_v4();
 
     toggle_with_actor(&db, &registry, tenant_id, "forum", true, actor_id)
@@ -999,15 +1024,15 @@ async fn hook_failure_with_actor_records_failed_operation_with_actor() {
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(TestModule::new("billing"));
+    let registry = ModuleRegistry::new().register_fixture_package(TestModule::new("billing"));
     let actor_id = Uuid::new_v4();
 
     toggle_with_actor(&db, &registry, tenant_id, "billing", true, actor_id)
         .await
         .expect("enable should succeed");
 
-    let failing_registry =
-        ModuleRegistry::new().register(TestModule::new("billing").with_disable_failure());
+    let failing_registry = ModuleRegistry::new()
+        .register_fixture_package(TestModule::new("billing").with_disable_failure());
     let err = toggle_with_actor(
         &db,
         &failing_registry,
@@ -1085,7 +1110,8 @@ async fn hook_failure_records_failed_operation_with_authenticated_actor() {
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(TestModule::new("orders").with_enable_failure());
+    let registry = ModuleRegistry::new()
+        .register_fixture_package(TestModule::new("orders").with_enable_failure());
     let actor_id = Uuid::new_v4();
     let err = toggle_with_actor(&db, &registry, tenant_id, "orders", true, actor_id)
         .await
@@ -1142,7 +1168,7 @@ async fn post_enable_failure_keeps_committed_state_and_marks_failed_operation() 
 
     let failing_module = TestModule::new("search").with_post_enable_failure();
     let post_enable_calls = failing_module.post_enable_calls.clone();
-    let registry = ModuleRegistry::new().register(failing_module);
+    let registry = ModuleRegistry::new().register_fixture_package(failing_module);
     let actor_id = Uuid::new_v4();
     let err = toggle_with_actor(&db, &registry, tenant_id, "search", true, actor_id)
         .await
@@ -1238,14 +1264,14 @@ async fn post_disable_failure_keeps_committed_state_and_marks_failed_operation()
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(TestModule::new("search"));
+    let registry = ModuleRegistry::new().register_fixture_package(TestModule::new("search"));
     toggle_with_fresh_command(&db, &registry, tenant_id, "search", true)
         .await
         .expect("enable should succeed");
 
     let failing_module = TestModule::new("search").with_post_disable_failure();
     let post_disable_calls = failing_module.post_disable_calls.clone();
-    let failing_registry = ModuleRegistry::new().register(failing_module);
+    let failing_registry = ModuleRegistry::new().register_fixture_package(failing_module);
     let actor_id = Uuid::new_v4();
     let err = toggle_with_actor(&db, &failing_registry, tenant_id, "search", false, actor_id)
         .await
@@ -1343,7 +1369,7 @@ async fn retry_failed_post_hook_operation_retains_uncertain_hook_fence() {
 
     let module = FlakyPostHookModule::new("analytics");
     let post_enable_calls = module.post_enable_calls.clone();
-    let registry = ModuleRegistry::new().register(module);
+    let registry = ModuleRegistry::new().register_fixture_package(module);
 
     let err = toggle_with_fresh_command(&db, &registry, tenant_id, "analytics", true)
         .await
@@ -1446,8 +1472,8 @@ async fn recovery_reads_remain_bounded_and_available_without_a_composition() {
     seed_tenant(&db, other_tenant_id).await;
 
     let registry = ModuleRegistry::new()
-        .register(FlakyPostHookModule::new("analytics"))
-        .register(TestModule::new("orders").with_enable_failure());
+        .register_fixture_package(FlakyPostHookModule::new("analytics"))
+        .register_fixture_package(TestModule::new("orders").with_enable_failure());
     for (operation_tenant, module_slug) in [
         (tenant_id, "analytics"),
         (tenant_id, "orders"),
@@ -1515,7 +1541,8 @@ async fn retry_failed_post_hook_operation_rejects_pre_hook_failures() {
     let tenant_id = uuid::Uuid::new_v4();
     seed_tenant(&db, tenant_id).await;
 
-    let registry = ModuleRegistry::new().register(TestModule::new("orders").with_enable_failure());
+    let registry = ModuleRegistry::new()
+        .register_fixture_package(TestModule::new("orders").with_enable_failure());
     let err = toggle_with_fresh_command(&db, &registry, tenant_id, "orders", true)
         .await
         .expect_err("pre-enable failure expected");
@@ -1562,7 +1589,7 @@ async fn compensation_is_blocked_by_uncertain_post_hook_fence() {
 
     let module = TestModule::new("billing").with_post_enable_failure();
     let post_disable_calls = module.post_disable_calls.clone();
-    let registry = ModuleRegistry::new().register(module);
+    let registry = ModuleRegistry::new().register_fixture_package(module);
 
     let err = toggle_with_fresh_command(&db, &registry, tenant_id, "billing", true)
         .await

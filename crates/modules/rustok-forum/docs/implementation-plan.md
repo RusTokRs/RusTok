@@ -518,8 +518,8 @@ facts for visibility. An unrelated remaining permission could therefore keep
 notification fanout, mention delivery and target-open admission working after
 Forum Read was revoked. Require the canonical resource Read scope before audience
 evaluation: topic targets require topic Read, and reply targets require both
-reply and parent topic Read. The existing public-only profile uses the explicit
-public-read principal, not a broader authenticated claim. No transport/schema
+reply and parent topic Read. The notification source uses only the selected authenticated recipient principal;
+withdrawal cannot authorize delivery. No transport/schema
 change is needed for this correction. The target-open, topic subscription and
 mention integration regressions retain unrelated permissions and exercise grant
 revocation independently of the audience role. Required checks (not executed):
@@ -2521,6 +2521,38 @@ remain unexecuted.
 > `apps/server/src/services/forum_search_result_eligibility.rs`) + the module-neutral
 > `StorefrontSearchCategoryScopePort`, guarded by `npm run verify:search:audience`.
 
+### Deferred recipient authority and reaction subject scope (2027-01-02)
+
+The recipient context resolver accepts the admitted storage binding and
+keeps the existing portable UUID envelope for the selected host port.
+Caller and returned actor/scope/locale/channel/correlation/trace and bounded
+permission claims are checked before richer audience reads; the selected
+lookup has one bounded wait and cannot restore the elapsed deadline.
+Host RBAC uses the scope-bound active-user read and its existing snapshot,
+including explicit rollback on refusal. Reactions resolves live topic/reply
+identity in bound queries (the former raw string UUID predicate did not
+match SQLite BLOB identity), rechecks local audience admission without
+re-resolving external facts, requires exact resource Read and the canonical
+owner content revision. The public current-revision GraphQL/native transports
+and attachment revision checks use that same bound owner API.
+Verified 372 distinct Forum Rust cases in a single-job locked/offline run
+(362 library, ten selected reaction, quote and notification integration/contract
+cases), including actual SQLite live scope/revision checks and the selected
+recipient context deadline/identity regression. Forum, native SSR and the
+selected server mod-forum,mod-seo profile compile; eleven source guards passed.
+The notification source now requires the selected recipient capability on
+description, fanout, candidate admission and open. Withdrawal is retryable
+unavailable, not anonymous substitution or a completed empty audience. The
+selected recipient path is not a publication language grant.
+Verified 369 distinct Rust cases (362 library and seven real SQLite
+notification scenarios) in scoped locked/offline single-job runs. Withdrawal on
+public and initially private sources is retryable, and authenticated recipients
+retain access when anonymous reading is disabled. Exact recipient rejection,
+raw cursor advancement, suppression, revision and target-open rechecks remain
+covered. Seven source guards, seven mention-integration mutation checks and
+locked FBA counts passed; selected mod-forum,mod-seo server profile compiled;
+live PostgreSQL and delivery are not claimed.
+
 ### Selected Search owner and storage scope (2027-01-02)
 
 Search's embedded projection and host request DTOs retain their physical wire
@@ -3612,8 +3644,8 @@ visibility policy. Do not place ACL policy in arbitrary JSON.
 
 - materialize `forum.topic.created` descriptors for active topics that are already non-public
   when the host publishes the exact notification recipient-context capability;
-- keep public-only descriptor creation when that capability is absent, preserving the existing
-  fail-closed optional-module profile;
+- return typed retryable capability unavailable when that capability is absent;
+  no public-only substitution or silent event loss;
 - expose only topic/category identifiers in the descriptor and defer all recipient authority to
   the bounded subscription audience recheck;
 - preserve author exclusion, raw subscription cursor progress, current category/topic audience

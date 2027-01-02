@@ -76,7 +76,7 @@ for (const delivered of [
   "authenticated_topic_viewer",
   "recipient_specific_topic_open",
   "recipient_specific_reply_open",
-  "public_only_fallback",
+  "retryable_capability_unavailable_on_withdrawal",
   "inactive_or_missing_recipient_fail_closed",
   "retryability_preserved",
   "topic_created_public_description_unchanged",
@@ -137,19 +137,18 @@ for (const marker of [
   "facts_port: Option<SharedForumAudienceFactsPort>",
   "async fn load_topic_for_viewer(",
   "ForumTopicAudienceVisibilityService::new(self.db.clone(), self.facts_port.clone())",
-  ".is_topic_visible(storage.for_adapter(), topic_id, None, viewer)",
+  ".is_topic_visible(storage, topic_id, None, viewer)",
   "async fn load_target_for_viewer(",
   "reply.status == ReplyStatus::Pending",
   "reply.status != ReplyStatus::Approved",
   "const RECIPIENT_CONTEXT_DEADLINE: Duration = Duration::from_secs(2)",
   "async fn resolve_recipient_viewer(",
   "ForumNotificationRecipientContextResolver::new(Some(port))",
-  "recipient.into_topic_viewer()",
+  ".into_topic_viewer()",
   "recipient_operation_context(",
   "target_open_context(storage, &request)",
   "Err(ForumError::CapabilityFailure {",
   "retryable: false, ..",
-  "self.load_public_target(storage, source_kind, request.target.id)",
   "ForumError::CapabilityUnavailable { .. }",
   "NotificationProviderError::CapabilityUnavailable { retryable: true }",
   "async fn load_mention_target_for_recipient(",
@@ -160,6 +159,12 @@ for (const marker of [
 ]) {
   requireProse(failures, source, marker, "forum notification recipient source");
 }
+requireText(source, "fn selected_recipient_context(", "selected recipient context must be explicit");
+requireText(source, "NotificationProviderError::CapabilityUnavailable { retryable: true }", "withdrawal is retryable");
+for (const bypass of ["load_public_topic(", "load_public_target(", "ForumTopicAudienceViewer::public()", "recipient_context_port.is_none()", "recipient_context_port.is_some()"]) {
+  rejectText(source, bypass, "notification recipient must not substitute anonymous authorization");
+}
+
 for (const forbidden of [
   "forum_category_audience_policy",
   "forum_category_audience_role",
@@ -180,22 +185,11 @@ for (const forbidden of [
 const describeBlock = between(source, "async fn describe_event(", "async fn resolve_audience(", "describe_event");
 const audienceBlock = between(source, "async fn resolve_audience(", "async fn authorize_target_open(", "resolve_audience");
 const targetOpenBlock = between(source, "async fn authorize_target_open(", "fn recipient_operation_context(", "authorize_target_open");
-const descriptionBlock = between(
-  source,
-  "async fn load_topic_for_description(",
-  "async fn load_topic_for_subscription_audience(",
-  "load_topic_for_description",
-);
 for (const [block, marker, label] of [
   // A description states what the event is about; the audience and open steps re-check visibility,
   // so the description path reads through the description-scoped loader.
-  [describeBlock, "load_topic_for_description(storage, event.aggregate_id)", "topic-created description"],
-  [audienceBlock, "load_public_topic(storage, event.aggregate_id)", "topic-created public source recheck"],
-  [
-    descriptionBlock,
-    "return self.load_public_topic(storage, topic_id).await;",
-    "description loader must defer to the public path without a recipient context",
-  ],
+  [describeBlock, "load_open_topic(storage, event.aggregate_id)", "topic-created description"],
+  [audienceBlock, "load_open_topic(storage, event.aggregate_id)", "topic-created active source recheck"],
   [audienceBlock, "topic_subscription_recipient_visible(", "exact topic subscription audience"],
   [describeBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_DESCRIBE_ACTOR)", "exact mention description"],
   [audienceBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_AUDIENCE_ACTOR)", "exact mention audience"],
@@ -215,8 +209,8 @@ for (const marker of [
 for (const marker of [
   "pub struct ForumNotificationRecipientContextResolver",
   "pub async fn resolve(",
-  "validate_caller_context(&caller_context, tenant_id)?",
-  "validate_recipient_context(&recipient_context, tenant_id, recipient_id)?",
+  "validate_caller_context(&caller_context, storage)?",
+  "validate_recipient_context(&recipient_context, storage, recipient_id, &request_context)?",
   "SecurityContext::try_from_port_context(&recipient_context)",
   "pub fn into_topic_viewer(self)",
 ]) {

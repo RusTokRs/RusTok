@@ -379,6 +379,17 @@ policy decisions remain with the selected control-plane service.
   settings write. This keeps dormant settings intact and performs the check
   after handling completed operation receipts, without moving section ownership
   into the generic settings lifecycle.
+- `ModuleLifecycleDbWriter::prepare_static_settings` matches an existing
+  receipt against the exact archived schema and its original request. A
+  completed result returns before active package resolution. New writes go
+  through `update_prepared_static_settings`, which binds the schema digest to
+  the receipt and checks the captured distribution revision under the owner
+  transaction lock. Contextual validation may transform the persisted value.
+  The receipt identity uses the schema-normalized command before that step.
+  The validated document stores the same schema digest in the owner transaction.
+  Native enablement reads the digest beside the value. A tracked document that
+  changes under active-schema normalization requires an explicit settings edit
+  before activation. Ordinary runtime reads keep the existing settings port.
 - `ModuleLifecycleDbWriter::with_static_settings_schema` supplies the active
   host-resolved schema for one static module. Enables with this schema validate
   retained settings under the lifecycle claim and persist the normalized value

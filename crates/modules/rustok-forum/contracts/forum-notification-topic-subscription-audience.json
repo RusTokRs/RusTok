@@ -31,14 +31,14 @@
     "follow_up": "Keep the append-only delivered-ledger headings and this contract in step; the summary row is not a synchronization pin"
   },
   "policy": {
-    "descriptor_boundary": "topic-created descriptor materialization remains public-only in this slice",
+    "descriptor_boundary": "active topic descriptor contains only bounded identity metadata with capability selected; each recipient must be independently authorized",
     "source_recheck": "when recipient context is published, load the current active topic record without a public visibility short-circuit and delegate authorization to each exact recipient; preserve the public source recheck when the capability is absent",
     "raw_candidate_query": "tenant and category scoped notify-new-topics subscriptions excluding muted rows and the event actor, ordered by user_id",
     "scan_bound": "read at most requested limit plus one lookahead row and evaluate only the first requested-limit raw subscriptions",
     "cursor": "when more raw subscriptions exist, advance by the last scanned raw user_id rather than the last allowed recipient",
     "sparse_page": "an all-denied or unavailable raw page returns zero recipients with an advancing cursor under NOTIFY-03I",
     "recipient_resolution": "resolve one exact recipient context for each scanned subscription when the host capability is published",
-    "capability_absence": "preserve the previous public-only subscription audience fallback when recipient context is absent",
+    "capability_absence": "selected recipient capability withdrawal returns typed retryable capability unavailable; no anonymous authorization or empty successful audience",
     "recipient_unavailable": "non-retryable recipient capability failure skips that subscription without an existence oracle",
     "authenticated_visibility": "re-evaluate exact base and normalized category/topic audience visibility for every resolved recipient",
     "local_selectors": "role and explicit-user allow or deny constraints resolve without host facts adapters",
@@ -60,11 +60,11 @@
     "sparse_all_denied_page": true,
     "mixed_allowed_denied_page": true,
     "terminal_allowed_page": true,
-    "public_only_fallback": true,
     "unavailable_recipient_skipped": true,
     "retryability_preserved": true,
     "initial_descriptor_behavior_unchanged": true,
-    "sqlite_contract_test": true
+    "sqlite_contract_test": true,
+    "retryable_capability_unavailable_on_withdrawal": true
   },
   "not_delivered": [
     "initially non-public topic-created descriptor materialization",

@@ -864,6 +864,7 @@ where
                 current: state.revision,
             });
         }
+        ensure_distribution_lifecycle_quiescence(&transaction).await?;
         let prior_desired = match state.desired_id {
             Some(rollout_id) => Some(load_rollout(&transaction, rollout_id, true).await?),
             None => None,
@@ -1046,6 +1047,7 @@ where
         {
             return Err(ModuleStaticDistributionRolloutError::StaleRollout);
         }
+        ensure_distribution_lifecycle_quiescence(&transaction).await?;
         let current = load_rollout(&transaction, command.current_rollout_id, true).await?;
         if current.transition_kind == ModuleStaticDistributionTransitionKind::Recovery {
             return Err(ModuleStaticDistributionRolloutError::RecoveryUnavailable);
@@ -2199,6 +2201,8 @@ pub enum ModuleStaticDistributionRolloutError {
     ObservationRevisionConflict { expected: u64, current: u64 },
     #[error("a static distribution rollout is already preparing or activating")]
     RolloutInProgress,
+    #[error("an unresolved lifecycle hook blocks the static distribution rollout")]
+    LifecycleHookInProgress,
     #[error("static distribution rollout does not change release, topology, or policy")]
     NoRolloutChange,
     #[error("static distribution rollout is stale")]
@@ -3134,9 +3138,16 @@ async fn load_rollout_state<C: ConnectionTrait>(
     connection: &C,
     lock_row: bool,
 ) -> Result<ModuleDesiredObservedState, ModuleStaticDistributionRolloutError> {
+    read_rollout_state(connection, if lock_row { " FOR UPDATE" } else { "" }).await
+}
+
+async fn read_rollout_state<C: ConnectionTrait>(
+    connection: &C,
+    postgres_lock: &str,
+) -> Result<ModuleDesiredObservedState, ModuleStaticDistributionRolloutError> {
     let backend = SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
-    let lock = if lock_row && backend == SupportedBackend::Postgres {
-        " FOR UPDATE"
+    let lock = if backend == SupportedBackend::Postgres {
+        postgres_lock
     } else {
         ""
     };
@@ -3163,6 +3174,116 @@ async fn load_rollout_state<C: ConnectionTrait>(
         desired_id: optional_uuid_from_row(&row, "desired_rollout_id", backend)?,
         observed_id: optional_uuid_from_row(&row, "observed_rollout_id", backend)?,
     })
+}
+
+/// Check the durable head before starting a new settings command. A terminal
+/// receipt replay never needs this admission. The revision also fences commands
+/// that start before a rollout and reach persistence after it has converged.
+pub(crate) async fn settings_write_revision<C: ConnectionTrait>(
+    connection: &C,
+) -> Result<u64, crate::settings_transition_fence::SettingsTransitionFenceError> {
+    let state = load_rollout_state(connection, false)
+        .await
+        .map_err(settings_fence_store_error)?;
+    ensure_settings_head_is_stable(connection, &state).await?;
+    Ok(state.revision)
+}
+
+pub(crate) async fn settings_rollout_revision<C: ConnectionTrait>(
+    connection: &C,
+) -> Result<u64, crate::settings_transition_fence::SettingsTransitionFenceError> {
+    load_rollout_state(connection, false)
+        .await
+        .map(|state| state.revision)
+        .map_err(settings_fence_store_error)
+}
+
+/// Keep the same row that rollout requests, recovery, and observation update
+/// locked until the settings or lifecycle transaction commits. On PostgreSQL
+/// unrelated tenant writers can share the lock. SQLite reserves its writer.
+pub(crate) async fn check_settings_write(
+    transaction: &DatabaseTransaction,
+    expected_revision: Option<u64>,
+) -> Result<(), crate::settings_transition_fence::SettingsTransitionFenceError> {
+    use crate::settings_transition_fence::SettingsTransitionFenceError;
+    if transaction.get_database_backend() == sea_orm::DbBackend::Sqlite {
+        transaction.execute_unprepared(
+            "UPDATE module_static_distribution_rollout_state SET revision = revision WHERE state_id = 'current'",
+        ).await.map_err(settings_fence_store_error)?;
+    }
+    let state = read_rollout_state(transaction, " FOR SHARE")
+        .await
+        .map_err(settings_fence_store_error)?;
+    if expected_revision.is_some_and(|expected| expected != state.revision) {
+        return Err(SettingsTransitionFenceError::DistributionRolloutInProgress);
+    }
+    ensure_settings_head_is_stable(transaction, &state).await
+}
+
+async fn ensure_settings_head_is_stable<C: ConnectionTrait>(
+    connection: &C,
+    state: &ModuleDesiredObservedState,
+) -> Result<(), crate::settings_transition_fence::SettingsTransitionFenceError> {
+    use crate::settings_transition_fence::SettingsTransitionFenceError;
+    if state.revision == 0 && state.desired_id.is_none() && state.observed_id.is_none() {
+        return Ok(());
+    }
+    let Some(observed) = state.observed_id.filter(|id| Some(*id) == state.desired_id) else {
+        return Err(SettingsTransitionFenceError::DistributionRolloutInProgress);
+    };
+    let backend = SupportedBackend::new(connection.get_database_backend())
+        .map_err(settings_fence_store_error)?;
+    let row = connection
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT status FROM module_static_distribution_rollouts WHERE rollout_id = {}",
+                backend.placeholder(1)
+            ),
+            [backend.uuid_value(observed)],
+        ))
+        .await
+        .map_err(settings_fence_store_error)?;
+    if let Some(row) = row
+        && row
+            .try_get::<String>("", "status")
+            .map_err(settings_fence_store_error)?
+            == "converged"
+    {
+        return Ok(());
+    }
+    Err(SettingsTransitionFenceError::DistributionRolloutInProgress)
+}
+
+fn settings_fence_store_error(
+    error: impl std::fmt::Display,
+) -> crate::settings_transition_fence::SettingsTransitionFenceError {
+    crate::settings_transition_fence::SettingsTransitionFenceError::Database(error.to_string())
+}
+
+async fn ensure_distribution_lifecycle_quiescence(
+    transaction: &DatabaseTransaction,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    if crate::lifecycle_transition_fence::has_distribution_blocking_claim(transaction)
+        .await
+        .map_err(store_error)?
+    {
+        return Err(ModuleStaticDistributionRolloutError::LifecycleHookInProgress);
+    }
+    Ok(())
+}
+
+/// Minimal empty control-plane head for isolated lifecycle and settings fixtures.
+#[cfg(test)]
+pub(crate) async fn install_unmanaged_rollout_fixture(db: &impl ConnectionTrait) {
+    db.execute_unprepared(
+        "CREATE TABLE module_static_distribution_rollout_state (\
+         state_id TEXT PRIMARY KEY, revision BIGINT NOT NULL, \
+         desired_rollout_id TEXT, observed_rollout_id TEXT); \
+         INSERT INTO module_static_distribution_rollout_state VALUES ('current', 0, NULL, NULL)",
+    )
+    .await
+    .unwrap();
 }
 
 async fn advance_rollout_state(
@@ -5204,6 +5325,8 @@ mod tests {
                 migrations.swap_remove(index).up(&schema).await.unwrap();
             }
         }
+        db.execute_unprepared("CREATE TABLE IF NOT EXISTS module_static_tenant_lifecycle (active_idempotency_key TEXT, claim_owner TEXT NOT NULL)")
+            .await.unwrap();
 
         let service = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
             db.clone(),

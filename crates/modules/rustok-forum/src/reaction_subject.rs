@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{
-    HostRuntimeContext, PortActorKind, PortContext, PortError, PortErrorKind,
-    SharedStaticModuleSettingsReader,
+    Action, HostRuntimeContext, PortActorKind, PortContext, PortError, PortErrorKind, Resource,
+    SharedStaticModuleSettingsReader, StorageScope,
 };
 use rustok_core::SecurityContext;
 use rustok_reactions_embedded::ReactionSubjectProviderFactory;
@@ -14,9 +14,9 @@ use rustok_reactions_ports::{
     ReactionSubjectRequest,
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, Statement,
+    ColumnTrait, DatabaseConnection, QueryFilter,
+    sea_query::{Alias, Expr, ExprTrait},
 };
-use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::audience::SharedForumAudienceFactsPort;
@@ -27,7 +27,7 @@ use crate::notification_recipient::{
 };
 use crate::services::{
     ForumSettingsProviders, ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
-    RevisionService,
+    ForumTopicVisibilityScope, RevisionService, enforce_scope,
 };
 use crate::state_machine::{ReplyStatus, TopicStatus};
 
@@ -37,12 +37,6 @@ pub const FORUM_REPLY_REACTION_KIND: &str = "reply";
 pub const FORUM_REACTION_V1_KEY: &str = "like";
 #[cfg(test)]
 pub const FORUM_USE_REACTIONS_SETTING: &str = "use_reactions";
-
-#[derive(Debug, Deserialize, Default)]
-struct ForumReactionSettings {
-    #[serde(default)]
-    use_reactions: bool,
-}
 
 #[derive(Clone, Default)]
 pub struct ForumReactionSubjectProviderFactory;
@@ -111,12 +105,12 @@ impl ForumReactionSubjectProvider {
             .with_settings_providers(settings)
     }
 
-    async fn reactions_enabled(&self, tenant_id: Uuid) -> ReactionProviderResult<bool> {
+    async fn reactions_enabled(&self, storage: StorageScope) -> ReactionProviderResult<bool> {
         let Some(settings_reader) = self.settings_reader.as_ref() else {
             return Err(ReactionProviderError::CapabilityUnavailable { retryable: false });
         };
         let Some(snapshot) = settings_reader
-            .settings(tenant_id, crate::services::FORUM_MODULE_SLUG)
+            .settings(storage.for_adapter(), crate::services::FORUM_MODULE_SLUG)
             .await
             .map_err(|error| match error.kind {
                 PortErrorKind::Timeout | PortErrorKind::Unavailable => {
@@ -133,40 +127,44 @@ impl ForumReactionSubjectProvider {
         if snapshot.enabled != Some(true) {
             return Ok(false);
         }
-        let settings = serde_json::from_value::<ForumReactionSettings>(snapshot.settings)
+        let settings = serde_json::from_value::<crate::dto::ForumModuleSettings>(snapshot.settings)
+            .map_err(|_| ReactionProviderError::Internal { retryable: false })?;
+        settings
+            .validate()
             .map_err(|_| ReactionProviderError::Internal { retryable: false })?;
         Ok(settings.use_reactions)
     }
 
     async fn authorize_topic(
         &self,
+        storage: StorageScope,
         context: &PortContext,
         request: &ReactionSubjectRequest,
         actor_id: Option<Uuid>,
     ) -> ReactionProviderResult<ReactionSubjectAuthorization> {
         let subject = &request.subject;
-        if !self.reactions_enabled(subject.tenant_id()).await? {
+        if !self.reactions_enabled(storage).await? {
             return Ok(ReactionSubjectAuthorization::Unavailable);
         }
-        let viewer = self
-            .resolve_viewer(context, subject.tenant_id(), actor_id)
-            .await?;
-        if !self
-            .visibility_service()
-            .is_topic_visible(
-                crate::services::storage_scope(subject.tenant_id()).map_err(map_forum_error)?,
-                subject.subject_id(),
-                context.channel.as_deref(),
-                &viewer,
-            )
+        let viewer = self.resolve_viewer(context, storage, actor_id).await?;
+        if enforce_scope(viewer.security(), Resource::ForumTopics, Action::Read).is_err() {
+            return Ok(ReactionSubjectAuthorization::Unavailable);
+        }
+        let visibility = self.visibility_service();
+        let scope = ForumTopicVisibilityScope::storefront_for_viewer(
+            context.channel.as_deref(),
+            viewer.is_authenticated(),
+        )
+        .map_err(map_forum_error)?;
+        let Some(admission) = visibility
+            .admit_exact_read(storage, subject.subject_id(), Some(&scope), &viewer)
             .await
             .map_err(map_forum_error)?
-        {
+        else {
             return Ok(ReactionSubjectAuthorization::Unavailable);
-        }
-
+        };
         let Some(topic) = self
-            .load_active_topic(subject.tenant_id(), subject.subject_id())
+            .load_active_topic(storage, subject.subject_id())
             .await?
         else {
             return Ok(ReactionSubjectAuthorization::Unavailable);
@@ -174,9 +172,15 @@ impl ForumReactionSubjectProvider {
         if topic.status != TopicStatus::Open {
             return Ok(ReactionSubjectAuthorization::Unavailable);
         }
-
+        if !visibility
+            .exact_read_still_current(storage, &admission, Some(&scope), &viewer)
+            .await
+            .map_err(map_forum_error)?
+        {
+            return Ok(ReactionSubjectAuthorization::Unavailable);
+        }
         let current_revision = RevisionService::new(self.db.clone())
-            .current_topic_revision(subject.tenant_id(), topic.id)
+            .current_topic_revision(storage, topic.id)
             .await
             .map_err(map_forum_error)?;
         self.allow_exact_revision(request, current_revision)
@@ -184,16 +188,29 @@ impl ForumReactionSubjectProvider {
 
     async fn authorize_reply(
         &self,
+        storage: StorageScope,
         context: &PortContext,
         request: &ReactionSubjectRequest,
         actor_id: Option<Uuid>,
     ) -> ReactionProviderResult<ReactionSubjectAuthorization> {
         let subject = &request.subject;
-        if !self.reactions_enabled(subject.tenant_id()).await? {
+        if !self.reactions_enabled(storage).await? {
+            return Ok(ReactionSubjectAuthorization::Unavailable);
+        }
+        let viewer = self.resolve_viewer(context, storage, actor_id).await?;
+        let visibility = self.visibility_service();
+        if enforce_scope(viewer.security(), Resource::ForumTopics, Action::Read).is_err()
+            || enforce_scope(viewer.security(), Resource::ForumReplies, Action::Read).is_err()
+            || (!viewer.is_authenticated()
+                && !visibility
+                    .anonymous_reading_allowed(storage)
+                    .await
+                    .map_err(map_forum_error)?)
+        {
             return Ok(ReactionSubjectAuthorization::Unavailable);
         }
         let Some(initial_reply) = self
-            .load_active_reply(subject.tenant_id(), subject.subject_id())
+            .load_active_reply(storage, subject.subject_id())
             .await?
         else {
             return Ok(ReactionSubjectAuthorization::Unavailable);
@@ -201,26 +218,20 @@ impl ForumReactionSubjectProvider {
         if initial_reply.status != ReplyStatus::Approved {
             return Ok(ReactionSubjectAuthorization::Unavailable);
         }
-
-        let viewer = self
-            .resolve_viewer(context, subject.tenant_id(), actor_id)
-            .await?;
-        if !self
-            .visibility_service()
-            .is_topic_visible(
-                crate::services::storage_scope(subject.tenant_id()).map_err(map_forum_error)?,
-                initial_reply.topic_id,
-                context.channel.as_deref(),
-                &viewer,
-            )
+        let scope = ForumTopicVisibilityScope::storefront_for_viewer(
+            context.channel.as_deref(),
+            viewer.is_authenticated(),
+        )
+        .map_err(map_forum_error)?;
+        let Some(admission) = visibility
+            .admit_exact_read(storage, initial_reply.topic_id, Some(&scope), &viewer)
             .await
             .map_err(map_forum_error)?
-        {
+        else {
             return Ok(ReactionSubjectAuthorization::Unavailable);
-        }
-
+        };
         let Some(reply) = self
-            .load_active_reply(subject.tenant_id(), subject.subject_id())
+            .load_active_reply(storage, subject.subject_id())
             .await?
         else {
             return Ok(ReactionSubjectAuthorization::Unavailable);
@@ -228,18 +239,21 @@ impl ForumReactionSubjectProvider {
         if reply.status != ReplyStatus::Approved || reply.topic_id != initial_reply.topic_id {
             return Ok(ReactionSubjectAuthorization::Unavailable);
         }
-        let Some(topic) = self
-            .load_active_topic(subject.tenant_id(), reply.topic_id)
-            .await?
-        else {
-            return Ok(ReactionSubjectAuthorization::Unavailable);
-        };
-        if topic.status != TopicStatus::Open {
+        if !visibility
+            .exact_read_still_current(storage, &admission, Some(&scope), &viewer)
+            .await
+            .map_err(map_forum_error)?
+        {
             return Ok(ReactionSubjectAuthorization::Unavailable);
         }
-
+        let Some(current) = self.load_active_reply(storage, reply.id).await? else {
+            return Ok(ReactionSubjectAuthorization::Unavailable);
+        };
+        if current != reply {
+            return Ok(ReactionSubjectAuthorization::Unavailable);
+        }
         let current_revision = RevisionService::new(self.db.clone())
-            .current_reply_revision(subject.tenant_id(), reply.id)
+            .current_reply_revision(storage, reply.id)
             .await
             .map_err(map_forum_error)?;
         self.allow_exact_revision(request, current_revision)
@@ -262,10 +276,13 @@ impl ForumReactionSubjectProvider {
     async fn resolve_viewer(
         &self,
         context: &PortContext,
-        tenant_id: Uuid,
+        storage: StorageScope,
         actor_id: Option<Uuid>,
     ) -> ReactionProviderResult<ForumTopicAudienceViewer> {
         let Some(actor_id) = actor_id else {
+            if context.actor.kind == PortActorKind::User {
+                return Err(ReactionProviderError::InvalidRequest);
+            }
             return Ok(ForumTopicAudienceViewer::public());
         };
 
@@ -285,7 +302,7 @@ impl ForumReactionSubjectProvider {
                 let recipient = ForumNotificationRecipientContextResolver::new(
                     self.recipient_context_port.clone(),
                 )
-                .resolve(context.clone(), tenant_id, actor_id)
+                .resolve(context.clone(), storage, actor_id)
                 .await
                 .map_err(map_forum_error)?;
                 recipient.into_topic_viewer().map_err(map_forum_error)
@@ -295,65 +312,27 @@ impl ForumReactionSubjectProvider {
 
     async fn load_active_topic(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         topic_id: Uuid,
     ) -> ReactionProviderResult<Option<forum_topic::Model>> {
-        let topic = forum_topic::Entity::find()
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        crate::services::topic::live_topic_rows(storage)
             .filter(forum_topic::Column::Id.eq(topic_id))
             .one(&self.db)
             .await
-            .map_err(database_error)?;
-        let Some(topic) = topic else {
-            return Ok(None);
-        };
-        if !self
-            .row_is_active("forum_topics", tenant_id, topic_id)
-            .await?
-        {
-            return Ok(None);
-        }
-        Ok(Some(topic))
+            .map_err(database_error)
     }
 
     async fn load_active_reply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         reply_id: Uuid,
     ) -> ReactionProviderResult<Option<forum_reply::Model>> {
-        let reply = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+        storage
+            .rows::<forum_reply::Entity>()
             .filter(forum_reply::Column::Id.eq(reply_id))
+            .filter(Expr::col((forum_reply::Entity, Alias::new("deleted_at"))).is_null())
             .one(&self.db)
             .await
-            .map_err(database_error)?;
-        let Some(reply) = reply else {
-            return Ok(None);
-        };
-        if !self
-            .row_is_active("forum_replies", tenant_id, reply_id)
-            .await?
-        {
-            return Ok(None);
-        }
-        Ok(Some(reply))
-    }
-
-    async fn row_is_active(
-        &self,
-        table: &'static str,
-        tenant_id: Uuid,
-        id: Uuid,
-    ) -> ReactionProviderResult<bool> {
-        self.db
-            .query_one_raw(Statement::from_string(
-                self.db.get_database_backend(),
-                format!(
-                    "SELECT 1 AS active FROM {table} WHERE tenant_id = '{tenant_id}' AND id = '{id}' AND deleted_at IS NULL"
-                ),
-            ))
-            .await
-            .map(|row| row.is_some())
             .map_err(database_error)
     }
 }
@@ -380,9 +359,8 @@ impl ReactionSubjectProvider for ForumReactionSubjectProvider {
         request
             .validate()
             .map_err(|_| ReactionProviderError::InvalidRequest)?;
-        let tenant_id = Uuid::parse_str(&context.tenant_id)
-            .map_err(|_| ReactionProviderError::InvalidRequest)?;
-        if tenant_id != request.subject.tenant_id()
+        let storage = StorageScope::from_port(&context).map_err(map_port_error)?;
+        if !storage.matches(request.subject.tenant_id())
             || request.subject.source().as_str() != FORUM_REACTION_SOURCE
         {
             return Err(ReactionProviderError::InvalidRequest);
@@ -390,8 +368,14 @@ impl ReactionSubjectProvider for ForumReactionSubjectProvider {
 
         let actor_id = actor_id_for_access(&request.access);
         match request.subject.kind().as_str() {
-            FORUM_TOPIC_REACTION_KIND => self.authorize_topic(&context, &request, actor_id).await,
-            FORUM_REPLY_REACTION_KIND => self.authorize_reply(&context, &request, actor_id).await,
+            FORUM_TOPIC_REACTION_KIND => {
+                self.authorize_topic(storage, &context, &request, actor_id)
+                    .await
+            }
+            FORUM_REPLY_REACTION_KIND => {
+                self.authorize_reply(storage, &context, &request, actor_id)
+                    .await
+            }
             _ => Err(ReactionProviderError::InvalidRequest),
         }
     }

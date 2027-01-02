@@ -60,7 +60,7 @@ for (const key of [
   "topic_created_descriptor_materialization",
   "active_topic_required",
   "recipient_context_capability_gate",
-  "public_only_fallback_without_capability",
+  "retryable_capability_unavailable_on_withdrawal",
   "initially_non_public_topic_supported",
   "minimal_identifier_template_data",
   "title_not_materialized",
@@ -81,13 +81,9 @@ for (const key of ["migration_changed", "dependency_changed"]) {
 }
 
 for (const marker of [
-  "async fn load_topic_for_description(",
-  "if self.recipient_context_port.is_some()",
-  "self.load_active_topic(storage, topic_id).await?",
-  "topic.status != TopicStatus::Open",
-  "self.load_public_topic(storage, topic_id).await",
-  "load_topic_for_description(storage, event.aggregate_id)",
-  "load_topic_for_subscription_audience(storage, event.aggregate_id)",
+  "async fn load_open_topic(",
+  "load_open_topic(storage, event.aggregate_id)",
+  "load_open_topic(storage, event.aggregate_id)",
   "topic_subscription_recipient_visible(",
   ".limit((limit + 1) as u64)",
   "subscriptions.truncate(limit);",
@@ -109,13 +105,19 @@ const topicDescribe = between(
   "topic-created describe branch",
 );
 for (const marker of [
-  "load_topic_for_description(storage, event.aggregate_id)",
+  "load_open_topic(storage, event.aggregate_id)",
   '("topic_id".to_string(), topic.id.to_string())',
   '("category_id".to_string(), topic.category_id.to_string())',
   "actor_id: event.actor_id.or(topic.author_id)",
 ]) {
   requireText(topicDescribe, marker, `topic-created descriptor is missing ${marker}`);
 }
+requireText(source, "fn selected_recipient_context(", "selected recipient context must be explicit");
+requireText(source, "NotificationProviderError::CapabilityUnavailable { retryable: true }", "withdrawal is retryable");
+for (const bypass of ["load_public_topic(", "load_public_target(", "ForumTopicAudienceViewer::public()", "recipient_context_port.is_none()", "recipient_context_port.is_some()"]) {
+  rejectText(source, bypass, "notification recipient must not substitute anonymous authorization");
+}
+
 for (const forbidden of [
   '"title".to_string()',
   '"body".to_string()',
@@ -127,7 +129,7 @@ for (const forbidden of [
 
 for (const marker of [
   "initially_non_public_topic_descriptor_requires_recipient_capability_and_reauthorizes",
-  "without recipient capability an initially non-public topic must remain absent",
+  "missing selected recipient capability must retry",
   "active initially non-public topic should materialize a descriptor",
   "descriptor.template_data.len(), 2",
   'for forbidden in ["title", "body", "route", "recipient_id", "audience"]',

@@ -870,6 +870,8 @@ pub(crate) mod tests {
 
     pub(crate) async fn setup_owner_schema(db: &DatabaseConnection) {
         db.execute_unprepared("CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY); CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY)").await.unwrap();
+        db.execute_unprepared("CREATE TABLE module_static_tenant_lifecycle (active_idempotency_key TEXT, claim_owner TEXT NOT NULL)")
+            .await.unwrap();
         let manager = SchemaManager::new(db);
         for migration in crate::migrations::migrations() {
             if ["000034", "000035"]

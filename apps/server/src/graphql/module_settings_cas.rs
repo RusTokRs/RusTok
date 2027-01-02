@@ -5,7 +5,10 @@ use std::fmt::Display;
 use rustok_api::graphql::GraphQLError;
 use rustok_core::ModuleRegistry;
 
-use crate::graphql::mutations::{ensure_modules_manage_permission, module_command_context};
+use crate::graphql::mutations::{
+    ensure_modules_manage_permission, module_command_context, module_settings_rollout_in_progress,
+    module_settings_schema_unavailable,
+};
 use crate::graphql::types::TenantModule;
 use crate::services::module_lifecycle::UpdateModuleSettingsError;
 use crate::services::module_rollout_promotion_settings::{
@@ -124,6 +127,12 @@ fn map_settings_error(error: UpdateModuleSettingsError) -> FieldError {
         UpdateModuleSettingsError::InvalidSettings => <FieldError as GraphQLError>::bad_user_input(
             "Module settings and expected settings must be JSON objects",
         ),
+        UpdateModuleSettingsError::SettingsSchemaUnavailable => {
+            module_settings_schema_unavailable()
+        }
+        UpdateModuleSettingsError::DistributionRolloutInProgress => {
+            module_settings_rollout_in_progress()
+        }
         UpdateModuleSettingsError::Validation(message) => {
             <FieldError as GraphQLError>::bad_user_input(&message)
         }
@@ -236,6 +245,12 @@ mod tests {
 
     #[test]
     fn retained_settings_failures_keep_their_transport_taxonomy() {
+        let schema = map_settings_error(UpdateModuleSettingsError::SettingsSchemaUnavailable);
+        assert_eq!(
+            error_code(&schema).as_deref(),
+            Some("MODULE_SETTINGS_SCHEMA_UNAVAILABLE"),
+        );
+
         let snapshot = map_settings_error(UpdateModuleSettingsError::SettingsSnapshotConflict);
         assert_eq!(
             error_code(&snapshot).as_deref(),

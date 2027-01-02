@@ -147,7 +147,7 @@ for (const marker of [
   "pub struct ForumTopicVisibilityScope",
   "pub struct ForumTopicVisibilityService",
   "forum_topic::Column::Status.eq(TopicStatus::Open)",
-  "all_topic_channel_access_subquery(tenant_id)",
+  "all_topic_channel_access_subquery(storage)",
 ]) {
   requireText(baseVisibilityOwner, marker, `base topic visibility owner is missing ${marker}`);
 }
@@ -157,18 +157,14 @@ for (const marker of [
   "host.shared_get::<SharedForumAudienceFactsPort>()",
   "async fn load_topic_for_viewer(",
   "ForumTopicAudienceVisibilityService::new(self.db.clone(), self.facts_port.clone())",
-  ".is_topic_visible(storage.for_adapter(), topic_id, None, viewer)",
-  "async fn load_public_topic(",
-  "async fn load_topic_for_description(",
-  "topic.status != TopicStatus::Open",
-  "ForumTopicAudienceViewer::public()",
+  ".is_topic_visible(storage, topic_id, None, viewer)",
+  "async fn load_open_topic(",
   "async fn load_target_for_viewer(",
-  "async fn load_public_target(",
   "async fn load_mention_target_for_recipient(",
   "async fn topic_subscription_recipient_visible(",
   "async fn resolve_recipient_viewer(",
   "ForumNotificationRecipientContextResolver::new(Some(port))",
-  "recipient.into_topic_viewer()",
+  ".into_topic_viewer()",
   "recipient_operation_context(",
   "MENTION_DESCRIBE_ACTOR",
   "MENTION_AUDIENCE_ACTOR",
@@ -186,10 +182,15 @@ for (const marker of [
     "forum notification source is missing exact richer visibility composition",
   );
 }
+requireText(notificationSource, "fn selected_recipient_context(", "selected recipient context must be explicit");
+requireText(notificationSource, "NotificationProviderError::CapabilityUnavailable { retryable: true }", "withdrawal is retryable");
+for (const bypass of ["load_public_topic(", "load_public_target(", "ForumTopicAudienceViewer::public()", "recipient_context_port.is_none()", "recipient_context_port.is_some()"]) {
+  rejectText(notificationSource, bypass, "notification recipient must not substitute anonymous authorization");
+}
+
 for (const forbidden of [
   "ForumTopicVisibilityScope::storefront(None)",
   "ForumTopicVisibilityService::new(",
-  "async fn load_open_topic(",
   "async fn is_channel_restricted(",
   "forum_topic_channel_access",
   "forum_category_audience_policy",
@@ -221,7 +222,7 @@ const viewerEnd =
         return next < 0 ? notificationSource.length : next;
       })();
 const viewerBody = viewerStart < 0 ? "" : notificationSource.slice(viewerStart, viewerEnd);
-const visibilityIndex = viewerBody.indexOf(".is_topic_visible(storage.for_adapter(), topic_id, None, viewer)");
+const visibilityIndex = viewerBody.indexOf(".is_topic_visible(storage, topic_id, None, viewer)");
 const materializeIndex = viewerBody.indexOf("load_active_topic(storage, topic_id)");
 if (visibilityIndex < 0 || materializeIndex < 0 || visibilityIndex > materializeIndex) {
   failures.push("notification richer visibility must be evaluated before topic materialization");
@@ -246,8 +247,8 @@ const targetOpenBlock = between(
   "forum notification authorize_target_open",
 );
 for (const [block, marker, label] of [
-  [describeBlock, "load_topic_for_description(storage, event.aggregate_id)", "topic-created capability-gated description"],
-  [audienceBlock, "load_public_topic(storage, event.aggregate_id)", "topic-created public source recheck"],
+  [describeBlock, "load_open_topic(storage, event.aggregate_id)", "topic-created capability-gated description"],
+  [audienceBlock, "load_open_topic(storage, event.aggregate_id)", "topic-created active source recheck"],
   [audienceBlock, "topic_subscription_recipient_visible(", "recipient topic subscription audience"],
   [describeBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_DESCRIBE_ACTOR)", "recipient mention description"],
   [audienceBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_AUDIENCE_ACTOR)", "recipient mention audience"],
@@ -258,7 +259,7 @@ for (const [block, marker, label] of [
 
 for (const marker of [
   "forum_topic_and_user_mention_sources_support_notifications_profiles",
-  "restricted topic description should fail closed",
+  "restricted topic descriptor is identity metadata only",
   "restricted topic authorization should fail closed",
   "restricted mention description should fail closed",
   "cross-tenant authorization should fail closed",
@@ -269,7 +270,7 @@ for (const marker of [
 }
 for (const marker of [
   "notification_source_rechecks_category_and_topic_richer_visibility",
-  "topic-level richer visibility should fail closed",
+  "topic descriptor contains identity metadata only",
   "stale public descriptor should be rechecked",
   "category policy change should invalidate the old public descriptor",
 ]) {
@@ -295,7 +296,7 @@ for (const marker of [
 }
 for (const marker of [
   "initially_non_public_topic_descriptor_requires_recipient_capability_and_reauthorizes",
-  "without recipient capability an initially non-public topic must remain absent",
+  "missing selected recipient capability must retry",
   "active initially non-public topic should materialize a descriptor",
   "page.recipients()[0].recipient_id, allowed_recipient",
   "closed initially non-public topic must not materialize a descriptor",

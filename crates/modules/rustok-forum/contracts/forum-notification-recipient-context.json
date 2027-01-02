@@ -40,7 +40,7 @@
     "returned_context": "tenant and actor must match the request and retain read deadline semantics",
     "authority": "SecurityContext is reconstructed only from validated role and permission claims",
     "topic_viewer": "validated authority converts through ForumTopicAudienceViewer::authenticated",
-    "provider_absence": "typed capability unavailable error at the resolver boundary; notification consumers keep public-only fail-closed fallbacks when the host capability is absent",
+    "provider_absence": "selected recipient capability withdrawal returns typed retryable capability unavailable; no anonymous authorization or empty successful audience",
     "provider_failure": "stable source code and retryability preserved without leaking internals",
     "storage_access": "none; Forum does not read auth, profile, channel or group owner tables directly"
   },

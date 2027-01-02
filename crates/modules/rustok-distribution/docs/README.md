@@ -4,7 +4,10 @@ The compiled settings inventory validates schemas with
 [`rustok-settings`](../../../libs/rustok-settings/docs/README.md) before
 including them in the composition digest. A package that declares an empty
 schema and a registered module whose package evidence is unavailable have
-distinct outcomes.
+distinct outcomes. `registered_module_settings_schema` resolves one module
+from the supplied running registry for ordinary settings edits, reviewed
+edits and lifecycle commands. It uses the same package identity and schema
+checks as the installer inventory.
 
 ## Provider binding
 

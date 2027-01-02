@@ -202,13 +202,13 @@ impl ForumReplyAudienceQuery {
 
         locale: Option<String>,
     ) -> Result<Option<String>> {
-        let (tenant_id, reply) = load_visible_storefront_reply(ctx, id, locale.as_deref()).await?;
+        let (storage, reply) = load_visible_storefront_reply(ctx, id, locale.as_deref()).await?;
         let Some(reply) = reply else {
             return Ok(None);
         };
 
         let revision = RevisionService::new(ctx.data::<DatabaseConnection>()?.clone())
-            .current_reply_revision(tenant_id, reply.id)
+            .current_reply_revision(storage, reply.id)
             .await?;
         Ok(Some(revision.to_string()))
     }
@@ -232,7 +232,7 @@ async fn load_visible_storefront_reply(
     ctx: &Context<'_>,
     id: Uuid,
     requested_locale: Option<&str>,
-) -> Result<(Uuid, Option<ReplyResponse>)> {
+) -> Result<(rustok_api::StorageScope, Option<ReplyResponse>)> {
     require_module_enabled(ctx, MODULE_SLUG).await?;
     super::require_public_forum_channel_enabled(ctx).await?;
     let db = ctx.data::<DatabaseConnection>()?;
@@ -277,7 +277,7 @@ async fn load_visible_storefront_reply(
             )
             .await?
     };
-    Ok((tenant_id, reply))
+    Ok((storage, reply))
 }
 
 fn forum_security(auth: &AuthContext) -> SecurityContext {

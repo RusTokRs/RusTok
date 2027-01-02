@@ -44,12 +44,34 @@ impl DatabaseStaticModuleSettingsReader {
     pub fn shared(db: DatabaseConnection) -> SharedStaticModuleSettingsReader {
         SharedStaticModuleSettingsReader(std::sync::Arc::new(Self::new(db)))
     }
+
+    pub(crate) async fn settings_for_enablement(
+        &self,
+        tenant_id: Uuid,
+        module_slug: &str,
+    ) -> Result<(serde_json::Value, Option<String>), PortError> {
+        Ok(
+            read_settings(&self.db, tenant_id, module_slug, SettingsRead::Enablement)
+                .await?
+                .map_or_else(
+                    || (serde_json::json!({}), None),
+                    |row| (row.settings, row.schema_digest),
+                ),
+        )
+    }
 }
 
 struct StoredSettings {
     allowed: bool,
     enabled: Option<bool>,
     settings: serde_json::Value,
+    schema_digest: Option<String>,
+}
+
+enum SettingsRead {
+    Runtime,
+    LockedRuntime,
+    Enablement,
 }
 
 impl StoredSettings {
@@ -77,7 +99,7 @@ async fn read_settings(
     db: &impl ConnectionTrait,
     tenant_id: Uuid,
     module_slug: &str,
-    postgres_lock_row: bool,
+    read: SettingsRead,
 ) -> Result<Option<StoredSettings>, PortError> {
     let backend = SupportedBackend::new(db.get_database_backend()).map_err(|_| {
         PortError::unavailable(
@@ -86,11 +108,17 @@ async fn read_settings(
         )
     })?;
     let tenant_keys = crate::backend::sqlite_uuid_keys("?1", "?3");
+    let with_schema = matches!(read, SettingsRead::Enablement);
+    let schema_column = if with_schema {
+        ", t.settings_schema_digest"
+    } else {
+        ""
+    };
     let query = match backend {
         SupportedBackend::Sqlite => {
             format!(
                 "WITH identity AS (SELECT COUNT(*) AS parent_count FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys})) \
-                 SELECT t.module_slug AS matched_module, t.allowed, t.enabled, CAST(t.settings AS TEXT) AS settings_json, \
+                 SELECT t.module_slug AS matched_module, t.allowed, t.enabled, CAST(t.settings AS TEXT) AS settings_json{schema_column}, \
                  identity.parent_count, \
                  (t.tenant_id = (SELECT id FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys}) LIMIT 1)) AS matches_parent, \
                  (EXISTS(SELECT 1 FROM tenant_modules WHERE tenant_id COLLATE NOCASE = ?1) AND \
@@ -102,9 +130,13 @@ async fn read_settings(
             )
         }
         SupportedBackend::Postgres => {
-            let lock = if postgres_lock_row { " FOR SHARE" } else { "" };
+            let lock = if matches!(read, SettingsRead::LockedRuntime) {
+                " FOR SHARE"
+            } else {
+                ""
+            };
             format!(
-                "SELECT allowed, enabled, settings::text AS settings_json FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 LIMIT 2{lock}"
+                "SELECT t.allowed, t.enabled, t.settings::text AS settings_json{schema_column} FROM tenant_modules t WHERE t.tenant_id = $1 AND t.module_slug = $2 LIMIT 2{lock}"
             )
         }
     };
@@ -182,6 +214,16 @@ async fn read_settings(
         allowed,
         enabled,
         settings,
+        schema_digest: if with_schema {
+            row.try_get("", "settings_schema_digest").map_err(|_| {
+                PortError::invariant_violation(
+                    "modules.static_settings_corrupt",
+                    "Static module schema identity is invalid",
+                )
+            })?
+        } else {
+            None
+        },
     }))
 }
 
@@ -226,7 +268,12 @@ async fn read_settings_in_tx(
         }
     };
 
-    read_settings(txn, tenant_id, module_slug, postgres_lock_row).await
+    let read = if postgres_lock_row {
+        SettingsRead::LockedRuntime
+    } else {
+        SettingsRead::Runtime
+    };
+    read_settings(txn, tenant_id, module_slug, read).await
 }
 
 #[async_trait]
@@ -236,9 +283,11 @@ impl StaticModuleSettingsReader for DatabaseStaticModuleSettingsReader {
         tenant_id: Uuid,
         module_slug: &str,
     ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
-        Ok(read_settings(&self.db, tenant_id, module_slug, false)
-            .await?
-            .map(StoredSettings::snapshot))
+        Ok(
+            read_settings(&self.db, tenant_id, module_slug, SettingsRead::Runtime)
+                .await?
+                .map(StoredSettings::snapshot),
+        )
     }
 
     async fn granted_settings(
@@ -247,7 +296,7 @@ impl StaticModuleSettingsReader for DatabaseStaticModuleSettingsReader {
         module_slug: &str,
     ) -> Result<StaticModuleSettingsGrant, PortError> {
         Ok(StoredSettings::grant(
-            read_settings(&self.db, tenant_id, module_slug, false).await?,
+            read_settings(&self.db, tenant_id, module_slug, SettingsRead::Runtime).await?,
         ))
     }
 }

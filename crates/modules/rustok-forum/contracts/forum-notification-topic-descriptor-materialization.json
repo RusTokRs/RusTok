@@ -15,7 +15,6 @@
     "topic_created_descriptor_materialization": true,
     "active_topic_required": true,
     "recipient_context_capability_gate": true,
-    "public_only_fallback_without_capability": true,
     "initially_non_public_topic_supported": true,
     "minimal_identifier_template_data": true,
     "title_not_materialized": true,
@@ -29,7 +28,8 @@
     "owner_port_unchanged": true,
     "notification_storage_unchanged": true,
     "migration_changed": false,
-    "dependency_changed": false
+    "dependency_changed": false,
+    "retryable_capability_unavailable_on_withdrawal": true
   },
   "not_delivered": [
     "Forum trust facts adapter",

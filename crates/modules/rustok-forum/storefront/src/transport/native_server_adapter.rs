@@ -1944,7 +1944,7 @@ async fn storefront_topic_current_revision_native(
             return Ok(None);
         };
         let revision = RevisionService::new(db)
-            .current_topic_revision(tenant.id, topic.id)
+            .current_topic_revision(storage, topic.id)
             .await
             .map_err(server_error)?;
         Ok(Some(revision.to_string()))
@@ -2058,7 +2058,7 @@ async fn storefront_reply_current_revision_native(
             return Ok(None);
         };
         let revision = RevisionService::new(db)
-            .current_reply_revision(tenant.id, reply.id)
+            .current_reply_revision(storage, reply.id)
             .await
             .map_err(server_error)?;
         Ok(Some(revision.to_string()))

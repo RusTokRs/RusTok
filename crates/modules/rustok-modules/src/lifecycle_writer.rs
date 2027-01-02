@@ -230,6 +230,41 @@ struct ModuleLifecycleSettingsReceiptRequest<'a> {
 const STATIC_LIFECYCLE_OWNER_SLUG: &str = "modules.static_lifecycle";
 const STATIC_LIFECYCLE_SETTINGS_OPERATION: &str = "settings";
 
+/// Historical replay is resolved before the host runs current domain validation.
+pub enum StaticSettingsPreparation {
+    Replay(ModuleLifecycleSettingsResult),
+    Write(Box<PreparedStaticSettings>),
+}
+
+pub struct PreparedStaticSettings {
+    command: ModuleLifecycleSettingsCommand,
+    schema: crate::static_settings_schema_archive::ArchivedSchema,
+    rollout_revision: u64,
+}
+
+impl PreparedStaticSettings {
+    pub fn settings(&self) -> &serde_json::Value {
+        &self.command.settings
+    }
+
+    pub fn schema(&self) -> &std::collections::HashMap<String, rustok_settings::ModuleSettingSpec> {
+        &self.schema.schema
+    }
+}
+
+impl<'a> From<&'a ModuleLifecycleSettingsCommand> for ModuleLifecycleSettingsReceiptRequest<'a> {
+    fn from(command: &'a ModuleLifecycleSettingsCommand) -> Self {
+        Self {
+            actor_id: command.context.actor_id,
+            expected_revision: command.expected_revision,
+            module_slug: &command.module_slug,
+            settings: &command.settings,
+            expected_enabled: command.expected_enabled,
+            expected_settings: command.expected_settings.as_ref(),
+        }
+    }
+}
+
 struct OverrideOperationRequest<'a> {
     tenant_id: Uuid,
     module_slug: &'a str,
@@ -1010,12 +1045,172 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             .await
     }
 
+    /// Prepare a settings command with the immutable schema bound to its receipt.
+    /// The supplied schema is trusted host registration evidence for new work.
+    pub async fn prepare_static_settings(
+        db: &DatabaseConnection,
+        mut command: ModuleLifecycleSettingsCommand,
+        active_schema: impl FnOnce() -> Result<
+            std::collections::HashMap<String, rustok_settings::ModuleSettingSpec>,
+            ModuleLifecycleDbWriterError,
+        > + Send,
+    ) -> Result<StaticSettingsPreparation, ModuleLifecycleDbWriterError> {
+        use crate::static_settings_schema_archive::ArchivedSchema;
+        use idempotency::ReceiptObservation;
+
+        validate_settings_command(&command)?;
+        let scope = idempotency::OwnerOperationScope::Tenant(command.tenant_id);
+        let key = command.context.idempotency_key.to_string();
+        let existing =
+            idempotency::operation_for_receipt(db, scope, STATIC_LIFECYCLE_OWNER_SLUG, &key)
+                .await
+                .map_err(ModuleLifecycleDbWriterError::OperationReceipt)?;
+        let (schema, active_schema, rollout_revision) = match existing.as_deref() {
+            None => {
+                let revision = crate::distribution_rollout::settings_write_revision(db)
+                    .await
+                    .map_err(map_settings_transition_fence_error)?;
+                let schema = active_schema()?;
+                (
+                    ArchivedSchema::new(schema).map_err(database_error)?,
+                    None,
+                    Some(revision),
+                )
+            }
+            Some(STATIC_LIFECYCLE_SETTINGS_OPERATION) => {
+                // Legacy receipts can only be observed if the deployed hash
+                // matches exactly. They cannot resume work without provenance.
+                let schema = active_schema()?;
+                (
+                    ArchivedSchema::new(schema).map_err(database_error)?,
+                    None,
+                    None,
+                )
+            }
+            Some(operation) => {
+                let digest = ArchivedSchema::digest_from_operation(operation)
+                    .ok_or(ModuleLifecycleExecutionError::IdempotencyConflict)?;
+                let schema = ArchivedSchema::find(db, &command.module_slug, digest)
+                    .await
+                    .map_err(database_error)?
+                    .ok_or_else(settings_schema_evidence_unavailable)?;
+                (schema, Some(active_schema), None)
+            }
+        };
+        command.settings = rustok_settings::normalize_module_settings(
+            &command.module_slug,
+            &schema.schema,
+            command.settings,
+        )
+        .map_err(|error| {
+            if existing.is_some() {
+                ModuleLifecycleExecutionError::IdempotencyConflict.into()
+            } else {
+                ModuleLifecycleDbWriterError::InvalidSettingsCommand(error.to_string())
+            }
+        })?;
+        let rollout_revision = if let Some(operation) = existing.as_deref() {
+            match idempotency::observe_receipt(
+                db,
+                scope,
+                STATIC_LIFECYCLE_OWNER_SLUG,
+                &key,
+                operation,
+                &ModuleLifecycleSettingsReceiptRequest::from(&command),
+            )
+            .await
+            .map_err(ModuleLifecycleDbWriterError::OperationReceipt)?
+            {
+                ReceiptObservation::Completed(value) => {
+                    return decode_static_settings_receipt(value)
+                        .map(StaticSettingsPreparation::Replay);
+                }
+                ReceiptObservation::Failed(error) => {
+                    return Err(ModuleLifecycleDbWriterError::OperationReceipt(error));
+                }
+                ReceiptObservation::Missing => {
+                    return Err(ModuleLifecycleDbWriterError::OperationReceipt(
+                        PortError::unavailable(
+                            "modules.static_settings_receipt_changed",
+                            "settings receipt changed during replay",
+                        ),
+                    ));
+                }
+                ReceiptObservation::Processing | ReceiptObservation::Released => {
+                    let revision = crate::distribution_rollout::settings_write_revision(db)
+                        .await
+                        .map_err(map_settings_transition_fence_error)?;
+                    let resolve = active_schema.ok_or_else(settings_schema_evidence_unavailable)?;
+                    let active = resolve()?;
+                    if ArchivedSchema::new(active)
+                        .map_err(database_error)?
+                        .operation()
+                        != operation
+                    {
+                        return Err(settings_schema_evidence_unavailable());
+                    }
+                    revision
+                }
+            }
+        } else {
+            rollout_revision
+                .ok_or_else(|| database_error("prepared settings rollout revision missing"))?
+        };
+        Ok(StaticSettingsPreparation::Write(Box::new(
+            PreparedStaticSettings {
+                command,
+                schema,
+                rollout_revision,
+            },
+        )))
+    }
+
+    /// Persist the domain-validated document while binding the receipt to the
+    /// original schema-normalized command, before contextual transformations.
+    pub async fn update_prepared_static_settings(
+        &self,
+        prepared: &PreparedStaticSettings,
+        settings: serde_json::Value,
+        requirements: &[StaticSettingRequirement<'_>],
+    ) -> Result<ModuleLifecycleSettingsResult, ModuleLifecycleDbWriterError> {
+        if settings != prepared.command.settings {
+            let normalized = rustok_settings::normalize_module_settings(
+                &prepared.command.module_slug,
+                prepared.schema(),
+                settings.clone(),
+            )
+            .map_err(|error| {
+                ModuleLifecycleDbWriterError::InvalidSettingsCommand(error.to_string())
+            })?;
+            if normalized != settings {
+                return Err(ModuleLifecycleDbWriterError::InvalidSettingsCommand(
+                    "the domain-validated document is not materialized under the admitted schema"
+                        .into(),
+                ));
+            }
+        }
+        let mut command = prepared.command.clone();
+        command.settings = settings;
+        self.write_static_settings(command, requirements, Some(prepared))
+            .await
+    }
+
     /// Keeps dormant fields unchanged unless their prerequisites are effective.
     /// Completed receipt replay precedes this admission check.
     pub async fn update_static_settings_with_requirements(
         &self,
         command: ModuleLifecycleSettingsCommand,
         requirements: &[StaticSettingRequirement<'_>],
+    ) -> Result<ModuleLifecycleSettingsResult, ModuleLifecycleDbWriterError> {
+        self.write_static_settings(command, requirements, None)
+            .await
+    }
+
+    async fn write_static_settings(
+        &self,
+        command: ModuleLifecycleSettingsCommand,
+        requirements: &[StaticSettingRequirement<'_>],
+        prepared: Option<&PreparedStaticSettings>,
     ) -> Result<ModuleLifecycleSettingsResult, ModuleLifecycleDbWriterError> {
         validate_settings_command(&command)?;
         let catalog = self.definition_catalog()?;
@@ -1032,32 +1227,38 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
                 reason: "artifact settings must use owner-resolved admitted schema validation",
             });
         }
-        let receipt_request = ModuleLifecycleSettingsReceiptRequest {
-            actor_id: command.context.actor_id,
-            expected_revision: command.expected_revision,
-            module_slug: &command.module_slug,
-            settings: &command.settings,
-            expected_enabled: command.expected_enabled,
-            expected_settings: command.expected_settings.as_ref(),
+        let rollout_revision = match prepared {
+            Some(prepared) => prepared.rollout_revision,
+            None => crate::distribution_rollout::settings_rollout_revision(&self.db)
+                .await
+                .map_err(map_settings_transition_fence_error)?,
         };
+        let operation = if let Some(prepared) = prepared {
+            prepared
+                .schema
+                .retain(&self.db, &command.module_slug)
+                .await
+                .map_err(database_error)?;
+            prepared.schema.operation()
+        } else {
+            STATIC_LIFECYCLE_SETTINGS_OPERATION.to_string()
+        };
+        let receipt_request = ModuleLifecycleSettingsReceiptRequest::from(
+            prepared.map_or(&command, |prepared| &prepared.command),
+        );
         let lease = match idempotency::admit(
             &self.db,
             idempotency::OwnerOperationScope::Tenant(command.tenant_id),
             STATIC_LIFECYCLE_OWNER_SLUG,
             &command.context.idempotency_key.to_string(),
-            STATIC_LIFECYCLE_SETTINGS_OPERATION,
+            &operation,
             &receipt_request,
         )
         .await
         .map_err(ModuleLifecycleDbWriterError::OperationReceipt)?
         {
             Admission::Replay(value) => {
-                return serde_json::from_value(value).map_err(|error| {
-                    ModuleLifecycleDbWriterError::OperationReceipt(PortError::invariant_violation(
-                        "modules.static_lifecycle_settings_receipt_corrupt",
-                        error.to_string(),
-                    ))
-                });
+                return decode_static_settings_receipt(value);
             }
             Admission::ReplayError(error) => {
                 return Err(ModuleLifecycleDbWriterError::OperationReceipt(error));
@@ -1261,10 +1462,11 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             crate::settings_claim::lock_receipt(&transaction, lease)
                 .await
                 .map_err(map_settings_claim_error)?;
-            crate::settings_transition_fence::lock_and_check(
+            crate::settings_transition_fence::lock_and_check_at(
                 &transaction,
                 command.tenant_id,
                 &command.module_slug,
+                Some(rollout_revision),
             )
             .await
             .map_err(map_settings_transition_fence_error)?;
@@ -1277,6 +1479,7 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
                     module_slug: definition.slug.clone(),
                     settings: command.settings.clone(),
                 },
+                prepared.map(|prepared| prepared.schema.digest()),
             )
             .await
             .map_err(ModuleLifecycleDbWriterError::Settings)?;
@@ -2444,6 +2647,9 @@ fn map_settings_transition_fence_error(
         crate::settings_transition_fence::SettingsTransitionFenceError::TransitionInProgress => {
             ModuleLifecycleDbWriterError::InvalidSettingsCommand(error.to_string())
         }
+        crate::settings_transition_fence::SettingsTransitionFenceError::DistributionRolloutInProgress => {
+            ModuleLifecycleDbWriterError::OperationReceipt(crate::settings_transition_fence::distribution_rollout_error())
+        }
         crate::settings_transition_fence::SettingsTransitionFenceError::Database(message) => {
             ModuleLifecycleDbWriterError::Database(message)
         }
@@ -2539,6 +2745,24 @@ fn validate_settings_command(
 
 fn database_error(error: impl std::fmt::Display) -> ModuleLifecycleDbWriterError {
     ModuleLifecycleDbWriterError::Database(error.to_string())
+}
+
+fn settings_schema_evidence_unavailable() -> ModuleLifecycleDbWriterError {
+    ModuleLifecycleDbWriterError::OperationReceipt(PortError::unavailable(
+        "modules.static_settings_schema_unavailable",
+        "the applicable static settings schema is unavailable",
+    ))
+}
+
+fn decode_static_settings_receipt(
+    value: serde_json::Value,
+) -> Result<ModuleLifecycleSettingsResult, ModuleLifecycleDbWriterError> {
+    serde_json::from_value(value).map_err(|error| {
+        ModuleLifecycleDbWriterError::OperationReceipt(PortError::invariant_violation(
+            "modules.static_lifecycle_settings_receipt_corrupt",
+            error.to_string(),
+        ))
+    })
 }
 
 fn map_artifact_settings_error(
@@ -2828,6 +3052,7 @@ mod tests {
                 revoked.revision,
                 Uuid::new_v4(),
                 true,
+                None,
             )
             .await,
             Err(crate::lifecycle_transition_fence::LifecycleAdmissionError::GrantDenied)
@@ -3388,7 +3613,7 @@ mod tests {
             "PRAGMA foreign_keys = ON",
             "CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL); CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants",
             "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, id BLOB PRIMARY KEY NOT NULL, tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, \
-             enabled BOOLEAN, settings TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, \
+             enabled BOOLEAN, settings TEXT NOT NULL, settings_schema_digest TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, \
              UNIQUE (tenant_id, module_slug), FOREIGN KEY (tenant_id) REFERENCES tenants(id))",
             "CREATE TABLE module_static_tenant_lifecycle (tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, revision INTEGER NOT NULL, \
              active_idempotency_key BLOB, active_claimed_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, \
@@ -3412,6 +3637,7 @@ mod tests {
             .unwrap();
         let native = Uuid::new_v4();
         let text = Uuid::new_v4();
+        crate::distribution_rollout::install_unmanaged_rollout_fixture(&db).await;
         for parent in [native.into(), text.to_string().into()] {
             db.execute_raw(Statement::from_sql_and_values(
                 sea_orm::DbBackend::Sqlite,
@@ -3738,6 +3964,7 @@ mod tests {
             .await
             .unwrap();
         setup.execute_unprepared("CREATE TABLE module_artifact_activation_locks (scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL, PRIMARY KEY (scope_kind, scope_tenant_key, slug))").await.unwrap();
+        crate::distribution_rollout::install_unmanaged_rollout_fixture(&setup).await;
         setup.commit().await.unwrap();
 
         let creator = db.begin().await.unwrap();

@@ -50,12 +50,12 @@ requireContains(
 );
 requireContains(
   native,
-  "current_topic_revision(tenant.id, topic.id)",
+  "current_topic_revision(storage, topic.id)",
   "Native topic path must read Forum RevisionService after visibility",
 );
 requireContains(
   native,
-  "current_reply_revision(tenant.id, reply.id)",
+  "current_reply_revision(storage, reply.id)",
   "Native reply path must read Forum RevisionService after visibility",
 );
 requireContains(

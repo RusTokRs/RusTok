@@ -72,14 +72,13 @@ impl ForumStorefrontAudienceTopicQuery {
         locale: Option<String>,
     ) -> Result<Option<String>> {
         let (storage, topic) = load_storefront_audience_topic(ctx, id, locale.as_deref()).await?;
-        let tenant_id = storage.for_adapter();
         let Some(topic) = topic else {
             return Ok(None);
         };
 
         let db = ctx.data::<DatabaseConnection>()?;
         let revision = RevisionService::new(db.clone())
-            .current_topic_revision(tenant_id, topic.id)
+            .current_topic_revision(storage, topic.id)
             .await?;
         Ok(Some(revision.to_string()))
     }

@@ -258,7 +258,9 @@ impl ForumAttachmentRelationService {
         self.admit_cover_author_in_tx(&txn, scope, tenant_id, target, &locale)
             .await?;
         let revision = crate::services::revision::RevisionService::current_topic_revision_in(
-            &txn, tenant_id, topic_id,
+            &txn,
+            super::storage_scope(tenant_id)?,
+            topic_id,
         )
         .await?;
         let set = match self.load_head(&txn, tenant_id, target, &locale).await? {
@@ -657,12 +659,12 @@ impl ForumAttachmentRelationService {
         let current = match target.kind() {
             ForumContentTargetKind::Topic => {
                 crate::services::revision::RevisionService::new(self.db.clone())
-                    .current_topic_revision(tenant_id, target.id())
+                    .current_topic_revision(super::storage_scope(tenant_id)?, target.id())
                     .await?
             }
             ForumContentTargetKind::Reply => {
                 crate::services::revision::RevisionService::new(self.db.clone())
-                    .current_reply_revision(tenant_id, target.id())
+                    .current_reply_revision(super::storage_scope(tenant_id)?, target.id())
                     .await?
             }
         };
@@ -685,7 +687,7 @@ impl ForumAttachmentRelationService {
             ForumContentTargetKind::Topic => {
                 crate::services::revision::RevisionService::current_topic_revision_in(
                     connection,
-                    tenant_id,
+                    super::storage_scope(tenant_id)?,
                     target.id(),
                 )
                 .await?
@@ -693,7 +695,7 @@ impl ForumAttachmentRelationService {
             ForumContentTargetKind::Reply => {
                 crate::services::revision::RevisionService::current_reply_revision_in(
                     connection,
-                    tenant_id,
+                    super::storage_scope(tenant_id)?,
                     target.id(),
                 )
                 .await?

@@ -48,7 +48,7 @@ requireContains(
 );
 requireContains(
   graphql,
-  "current_topic_revision(tenant_id, topic.id)",
+  "current_topic_revision(storage, topic.id)",
   "GraphQL must read the Forum-owned revision service after visibility succeeds",
 );
 

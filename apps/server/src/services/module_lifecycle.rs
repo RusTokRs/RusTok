@@ -6,17 +6,16 @@ use thiserror::Error;
 use rustok_api::{PortError, StaticTenantModuleView};
 use rustok_core::ModuleRegistry;
 use rustok_core::events::TransactionalEventWriter;
+use rustok_distribution::registered_module_settings_schema;
 use rustok_modules::{
-    ControlPlaneInfrastructure, ModuleCommandContext, ModuleControlPlane,
+    ControlPlaneInfrastructure, ModuleCommandContext, ModuleControlPlane, ModuleLifecycleDbWriter,
     ModuleLifecycleDbWriterError, ModuleLifecycleExecutionError, ModuleLifecycleRecoveryCommand,
-    ModuleLifecycleSettingsCommand, ModuleLifecycleToggleCommand,
+    ModuleLifecycleSettingsCommand, ModuleLifecycleSettingsResult, ModuleLifecycleToggleCommand,
     ModuleOperationRecoveryError as ModulesRecoveryError, ModuleOperationRecoveryPlan,
-    ModuleOperationStoreError, ModuleToggleValidationError,
+    ModuleOperationStoreError, ModuleToggleValidationError, StaticSettingsPreparation,
 };
 
-use rustok_settings::normalize_module_settings;
-
-use crate::modules::{ManifestError, ManifestManager, map_module_settings_validation_error};
+use crate::modules::{ManifestError, ManifestManager};
 use crate::services::platform_composition::PlatformCompositionService;
 
 pub struct ModuleLifecycleService;
@@ -41,6 +40,18 @@ impl TryFrom<ModuleLifecycleStateSnapshot> for StaticTenantModuleView {
             revision: i64::try_from(snapshot.revision)
                 .map_err(|_| "static module lifecycle revision exceeds the browser-safe range")?,
         })
+    }
+}
+
+impl From<ModuleLifecycleSettingsResult> for ModuleLifecycleStateSnapshot {
+    fn from(state: ModuleLifecycleSettingsResult) -> Self {
+        Self {
+            module_slug: state.module_slug,
+            enabled: state.enabled,
+            settings: state.settings,
+            operation_id: None,
+            revision: state.revision,
+        }
     }
 }
 
@@ -135,6 +146,10 @@ pub enum UpdateModuleSettingsError {
     ModuleNotEnabled(String),
     #[error("Module settings must be a JSON object")]
     InvalidSettings,
+    #[error("Compiled module settings schema is unavailable")]
+    SettingsSchemaUnavailable,
+    #[error("Module settings writes are paused during distribution rollout")]
+    DistributionRolloutInProgress,
     #[error("Module settings idempotency key was reused for a different command")]
     IdempotencyConflict,
     #[error("Module settings changed since the reviewed snapshot")]
@@ -181,8 +196,7 @@ impl ModuleLifecycleService {
         if enabled {
             writer = writer.with_static_settings_schema_result(
                 module_slug.to_string(),
-                ManifestManager::module_settings_schema(module_slug)
-                    .map_err(|error| error.to_string()),
+                registered_module_settings_schema(registry, module_slug),
             );
         }
         let result = writer
@@ -291,8 +305,7 @@ impl ModuleLifecycleService {
             .await
             .map_err(map_lifecycle_writer_recovery_error)?;
         if !plan.requested_enabled {
-            let schema = ManifestManager::module_settings_schema(&plan.module_slug)
-                .map_err(|error| error.to_string());
+            let schema = registered_module_settings_schema(registry, &plan.module_slug);
             writer = writer.with_static_settings_schema_result(plan.module_slug, schema);
         }
         let result = writer
@@ -348,6 +361,25 @@ impl ModuleLifecycleService {
             return Err(UpdateModuleSettingsError::InvalidSettings);
         }
 
+        let prepared = match prepare_module_settings_write(
+            db,
+            registry,
+            ModuleLifecycleSettingsCommand {
+                tenant_id,
+                module_slug: module_slug.to_owned(),
+                settings,
+                context,
+                expected_revision,
+                expected_enabled: None,
+                expected_settings: None,
+            },
+        )
+        .await?
+        {
+            StaticSettingsPreparation::Replay(state) => return Ok(state.into()),
+            StaticSettingsPreparation::Write(prepared) => prepared,
+        };
+
         let manifest = PlatformCompositionService::active_manifest(db)
             .await
             .map_err(|error| UpdateModuleSettingsError::Policy(error.to_string()))?;
@@ -357,26 +389,11 @@ impl ModuleLifecycleService {
         let writer = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure)
             .lifecycle(registry, manifest.settings.default_enabled)
             .with_corequisites(co_requisites);
-        writer
-            .require_module_definition(module_slug)
-            .map_err(map_lifecycle_writer_settings_error)?;
-        let settings_schema = ManifestManager::module_settings_schema(module_slug)?;
-
-        let settings = normalize_module_settings(module_slug, &settings_schema, settings).map_err(
-            |error| {
-                let message = error.to_string();
-                match error {
-                    rustok_settings::ModuleSettingsValidationError::InvalidValue { .. } => {
-                        UpdateModuleSettingsError::Validation(message)
-                    }
-                    error => UpdateModuleSettingsError::Manifest(
-                        map_module_settings_validation_error(error),
-                    ),
-                }
-            },
-        )?;
-        let settings = validate_shop_url_settings(db, tenant_id, module_slug, settings).await?;
-        let setting_requirements = settings_schema
+        let settings =
+            validate_shop_url_settings(db, tenant_id, module_slug, prepared.settings().clone())
+                .await?;
+        let setting_requirements = prepared
+            .schema()
             .iter()
             .filter_map(|(key, spec)| {
                 let required_modules =
@@ -399,28 +416,32 @@ impl ModuleLifecycleService {
         }
 
         let state = writer
-            .update_static_settings_with_requirements(
-                ModuleLifecycleSettingsCommand {
-                    tenant_id,
-                    module_slug: module_slug.to_string(),
-                    settings,
-                    context,
-                    expected_revision,
-                    expected_enabled: None,
-                    expected_settings: None,
-                },
-                &setting_requirements,
-            )
+            .update_prepared_static_settings(&prepared, settings, &setting_requirements)
             .await
             .map_err(map_lifecycle_writer_settings_error)?;
-        Ok(ModuleLifecycleStateSnapshot {
-            module_slug: state.module_slug,
-            enabled: state.enabled,
-            settings: state.settings,
-            operation_id: None,
-            revision: state.revision,
-        })
+        Ok(state.into())
     }
+}
+
+pub(crate) async fn prepare_module_settings_write(
+    db: &DatabaseConnection,
+    registry: &ModuleRegistry,
+    command: ModuleLifecycleSettingsCommand,
+) -> Result<StaticSettingsPreparation, UpdateModuleSettingsError> {
+    let slug = command.module_slug.clone();
+    ModuleLifecycleDbWriter::prepare_static_settings(db, command, || {
+        if registry.get(&slug).is_none() {
+            return Err(ModuleLifecycleDbWriterError::UnknownModule(slug.clone()));
+        }
+        registered_module_settings_schema(registry, &slug).map_err(|_| {
+            ModuleLifecycleDbWriterError::OperationReceipt(PortError::unavailable(
+                "modules.static_settings_schema_unavailable",
+                "compiled module settings schema is unavailable",
+            ))
+        })
+    })
+    .await
+    .map_err(map_lifecycle_writer_settings_error)
 }
 
 async fn validate_shop_url_settings(
@@ -730,6 +751,12 @@ pub(crate) fn map_lifecycle_writer_settings_error(
 
 pub(crate) fn map_lifecycle_settings_receipt_error(error: PortError) -> UpdateModuleSettingsError {
     match error.code.as_str() {
+        "modules.static_settings_schema_unavailable" => {
+            UpdateModuleSettingsError::SettingsSchemaUnavailable
+        }
+        "modules.static_settings_distribution_rollout_in_progress" => {
+            UpdateModuleSettingsError::DistributionRolloutInProgress
+        }
         "outbox.operation_receipt_conflict" => UpdateModuleSettingsError::IdempotencyConflict,
         "outbox.operation_receipt_in_progress"
         | "modules.static_lifecycle_operation_in_progress" => {
@@ -975,13 +1002,16 @@ mod tests {
         }
     }
 
-    fn build_settings_registry() -> ModuleRegistry {
-        let registry = build_registry();
-        if registry.get("content").is_some() {
-            registry
-        } else {
-            registry.register(OptionalSettingsModule)
-        }
+    const CONTENT_PACKAGE: &str = r#"[module]
+slug = "content"
+version = "0.1.0"
+
+[settings]
+posts_per_page = { type = "integer", min = 1, max = 100 }
+"#;
+
+    fn build_settings_registry(package: &'static str) -> ModuleRegistry {
+        build_test_registry().register_package(OptionalSettingsModule, package)
     }
 
     fn settings_manifest(root: &std::path::Path) -> std::path::PathBuf {
@@ -1029,22 +1059,6 @@ mod tests {
         }
     }
 
-    fn write_module_manifest(crate_dir: &std::path::Path, contents: &str) {
-        std::fs::create_dir_all(crate_dir).expect("create module dir");
-        std::fs::write(crate_dir.join("rustok-module.toml"), contents)
-            .expect("write module manifest");
-    }
-
-    fn write_settings_fixture(root: &std::path::Path, slug: &str, setting: &str) {
-        let package_dir = root.join("crates/modules").join(format!("rustok-{slug}"));
-        write_module_manifest(
-            &package_dir,
-            &format!(
-                "[module]\nslug = \"{slug}\"\nname = \"Test\"\nversion = \"0.1.0\"\nownership = \"first_party\"\ntrust_level = \"verified\"\n\n[settings]\n{setting}\n"
-            ),
-        );
-    }
-
     fn build_test_registry() -> ModuleRegistry {
         ModuleRegistry::new()
             .register(IndexModule)
@@ -1072,18 +1086,29 @@ mod tests {
     #[serial]
     async fn update_module_settings_persists_dormant_settings_for_disabled_optional_module() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
-        let registry = build_settings_registry();
+        let registry = build_settings_registry(CONTENT_PACKAGE);
         let tenant =
             tenants::ActiveModel::new("Module settings tenant", "module-settings-disabled")
                 .insert(&db)
                 .await
                 .expect("insert tenant");
         let temp = tempdir().expect("tempdir");
-        write_settings_fixture(
-            temp.path(),
-            "content",
-            "posts_per_page = { type = \"integer\", min = 1, max = 100 }",
-        );
+        let package_dir = temp.path().join("crates/modules/rustok-content");
+        std::fs::create_dir_all(&package_dir).expect("create content package directory");
+        std::fs::write(
+            package_dir.join("rustok-module.toml"),
+            r#"[module]
+slug = "content"
+name = "Test"
+version = "0.1.0"
+ownership = "first_party"
+trust_level = "verified"
+
+[settings]
+posts_per_page = { type = "integer", min = 1, max = 5 }
+"#,
+        )
+        .expect("write workspace schema with a different bound");
         let manifest_path = settings_manifest(temp.path());
         let previous = set_manifest_env(&manifest_path);
 
@@ -1113,17 +1138,12 @@ mod tests {
     #[serial]
     async fn update_module_settings_persists_enabled_optional_module() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
-        let registry = build_settings_registry();
+        let registry = build_settings_registry(CONTENT_PACKAGE);
         let tenant = tenants::ActiveModel::new("Module settings tenant", "module-settings-enabled")
             .insert(&db)
             .await
             .expect("insert tenant");
         let temp = tempdir().expect("tempdir");
-        write_settings_fixture(
-            temp.path(),
-            "content",
-            "posts_per_page = { type = \"integer\", min = 1, max = 100 }",
-        );
         let manifest_path = settings_manifest(temp.path());
         let previous = set_manifest_env(&manifest_path);
 
@@ -1155,10 +1175,23 @@ mod tests {
         )
         .await
         .expect("update module settings");
+        let successor = build_settings_registry(
+            r#"[module]
+slug = "content"
+version = "0.1.0"
+
+[settings]
+posts_per_page = { type = "integer", min = 1, max = 5 }
+"#,
+        );
+        use sea_orm::ConnectionTrait;
+        db.execute_unprepared(
+            "UPDATE module_static_distribution_rollout_state SET revision = 1 WHERE state_id = 'current'",
+        ).await.expect("fence writes while the serving head is unsettled");
         let replayed = ModuleLifecycleService::update_module_settings(
             &db,
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
-            &registry,
+            &successor,
             tenant.id,
             "content",
             rustok_settings::parse_settings_json(legacy).unwrap(),
@@ -1166,7 +1199,26 @@ mod tests {
             1,
         )
         .await
-        .expect("same settings command must replay");
+        .expect("the original schema must replay its command during a rollout");
+        let blocked = ModuleLifecycleService::update_module_settings(
+            &db,
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+            &successor,
+            tenant.id,
+            "content",
+            serde_json::json!({ "posts_per_page": 4 }),
+            test_context(tenant.id, Uuid::new_v4(), Uuid::new_v4()),
+            updated.revision,
+        )
+        .await
+        .expect_err("a new write must wait for rollout convergence");
+        assert!(matches!(
+            blocked,
+            UpdateModuleSettingsError::DistributionRolloutInProgress
+        ));
+        db.execute_unprepared(
+            "UPDATE module_static_distribution_rollout_state SET revision = 0 WHERE state_id = 'current'",
+        ).await.expect("restore fixture head for the remaining revision assertions");
         let divergent_reuse = ModuleLifecycleService::update_module_settings(
             &db,
             std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
@@ -1215,17 +1267,24 @@ mod tests {
     #[serial]
     async fn update_module_settings_upserts_core_module_row() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
-        let registry = build_registry();
+        let registry = ModuleRegistry::new()
+            .register(IndexModule)
+            .register(RbacModule)
+            .register_package(
+                TenantModule,
+                r#"[module]
+slug = "tenant"
+version = "0.1.0"
+
+[settings]
+workspace_name = { type = "string" }
+"#,
+            );
         let tenant = tenants::ActiveModel::new("Module settings tenant", "module-settings-core")
             .insert(&db)
             .await
             .expect("insert tenant");
         let temp = tempdir().expect("tempdir");
-        write_settings_fixture(
-            temp.path(),
-            "tenant",
-            "workspace_name = { type = \"string\" }",
-        );
         let manifest_path = settings_manifest(temp.path());
         let previous = set_manifest_env(&manifest_path);
 
@@ -1264,33 +1323,22 @@ mod tests {
     #[serial]
     async fn update_module_settings_applies_schema_defaults() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
-        let registry = build_settings_registry();
-        let tenant = tenants::ActiveModel::new("Module settings tenant", "module-settings-schema")
-            .insert(&db)
-            .await
-            .expect("insert tenant");
-
-        let temp = tempdir().expect("tempdir");
-        let content_dir = temp
-            .path()
-            .join("crates")
-            .join("modules")
-            .join("rustok-content");
-        write_module_manifest(
-            &content_dir,
+        let registry = build_settings_registry(
             r#"[module]
 slug = "content"
-name = "Content"
 version = "0.1.0"
-ownership = "first_party"
-trust_level = "verified"
 
 [settings]
 posts_per_page = { type = "integer", default = 20, min = 1, max = 100 }
 show_summaries = { type = "boolean", default = true }
 "#,
         );
+        let tenant = tenants::ActiveModel::new("Module settings tenant", "module-settings-schema")
+            .insert(&db)
+            .await
+            .expect("insert tenant");
 
+        let temp = tempdir().expect("tempdir");
         let manifest_path = settings_manifest(temp.path());
         let previous = set_manifest_env(&manifest_path);
 

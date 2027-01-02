@@ -215,6 +215,9 @@ impl StaticSettingsSourceLocaleService {
         command: StaticSettingsSourceLocaleAssignCommand,
     ) -> Result<StaticSettingsSourceLocaleRecord, StaticSettingsSourceLocaleError> {
         validate_assign_command(&command)?;
+        let rollout_revision = crate::distribution_rollout::settings_rollout_revision(&self.db)
+            .await
+            .map_err(map_settings_transition_fence_error)?;
         let locale = canonical_locale(&command.locale)?;
         let receipt_request = AssignReceiptRequest {
             module_slug: registry.module_slug(),
@@ -289,10 +292,11 @@ impl StaticSettingsSourceLocaleService {
             crate::settings_claim::lock_receipt(&transaction, lease)
                 .await
                 .map_err(map_settings_claim_error)?;
-            crate::settings_transition_fence::lock_and_check(
+            crate::settings_transition_fence::lock_and_check_at(
                 &transaction,
                 command.tenant_id,
                 registry.module_slug(),
+                Some(rollout_revision),
             )
             .await
             .map_err(map_settings_transition_fence_error)?;
@@ -640,6 +644,9 @@ fn map_settings_transition_fence_error(
     match error {
         crate::settings_transition_fence::SettingsTransitionFenceError::TransitionInProgress => {
             StaticSettingsSourceLocaleError::TransitionInProgress
+        }
+        crate::settings_transition_fence::SettingsTransitionFenceError::DistributionRolloutInProgress => {
+            StaticSettingsSourceLocaleError::OperationReceipt(crate::settings_transition_fence::distribution_rollout_error())
         }
         crate::settings_transition_fence::SettingsTransitionFenceError::Database(message) => {
             StaticSettingsSourceLocaleError::Database(message)

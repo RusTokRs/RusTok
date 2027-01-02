@@ -1,4 +1,4 @@
-//! Compile-time package authority for static installer settings.
+//! Compile-time package authority for static settings.
 //! No runtime paths or browser-supplied schemas are read.
 use rustok_core::ModuleRegistry;
 use rustok_settings::ModuleSettingSpec;
@@ -21,6 +21,18 @@ pub fn compiled_module_settings_schemas() -> StaticModuleSettingsSchemas {
             (slug.to_owned(), schema)
         })
         .collect()
+}
+
+/// Resolve the schema of one module in the supplied serving registry.
+/// A known package with no declared settings yields an empty schema.
+pub fn registered_module_settings_schema(
+    registry: &ModuleRegistry,
+    slug: &str,
+) -> Result<HashMap<String, ModuleSettingSpec>, String> {
+    let module = registry
+        .get(slug)
+        .ok_or_else(|| format!("module {slug} is absent from the compiled registry"))?;
+    registered_schema(registry, slug, module.version())
 }
 
 fn registered_schema(
@@ -229,11 +241,18 @@ mod tests {
             );
         }
         assert!(schemas.get("not-a-compiled-module").is_none());
+        assert!(registered_module_settings_schema(&registry, "not-a-compiled-module").is_err());
         assert!(schemas["auth"].as_ref().unwrap().is_empty());
+        assert!(
+            registered_module_settings_schema(&registry, "auth")
+                .unwrap()
+                .is_empty()
+        );
         let composition = crate::composition_identity();
         let digest = settings_schema_digests(&registry, &composition.modules);
         assert!(digest["auth"].is_some());
         let unpackaged = ModuleRegistry::new().register(rustok_auth::AuthModule);
+        assert!(registered_module_settings_schema(&unpackaged, "auth").is_err());
         let unpackaged_digest = settings_schema_digests(&unpackaged, &composition.modules);
         assert_eq!(unpackaged_digest["auth"], None);
         let empty = "[module]\nslug = \"example\"\nversion = \"0.1.0\"\n";

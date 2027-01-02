@@ -6,13 +6,13 @@ use rustok_core::ModuleRegistry;
 use rustok_core::events::TransactionalEventWriter;
 use rustok_modules::{
     ControlPlaneInfrastructure, ModuleCommandContext, ModuleControlPlane,
-    ModuleLifecycleDbWriterError, ModuleLifecycleSettingsCommand,
+    ModuleLifecycleDbWriterError, ModuleLifecycleSettingsCommand, StaticSettingsPreparation,
 };
-use rustok_settings::normalize_module_settings;
 
-use crate::modules::{ManifestManager, map_module_settings_validation_error};
+use crate::modules::ManifestManager;
 use crate::services::module_lifecycle::{
     ModuleLifecycleStateSnapshot, UpdateModuleSettingsError, map_lifecycle_writer_settings_error,
+    prepare_module_settings_write,
 };
 use crate::services::platform_composition::PlatformCompositionService;
 
@@ -55,6 +55,32 @@ impl ModuleRolloutPromotionSettingsService {
             return Err(UpdateModuleSettingsError::InvalidSettings);
         }
 
+        // The expected snapshot is compared to the exact persisted document.
+        let prepared = match prepare_module_settings_write(
+            db,
+            registry,
+            ModuleLifecycleSettingsCommand {
+                tenant_id,
+                module_slug: module_slug.to_owned(),
+                settings,
+                context,
+                expected_revision,
+                expected_enabled: Some(expected_enabled),
+                expected_settings: Some(expected_settings),
+            },
+        )
+        .await
+        {
+            Ok(StaticSettingsPreparation::Replay(state)) => {
+                return Ok(ModuleRolloutPromotionSettingsOutcome::Updated(state.into()));
+            }
+            Ok(StaticSettingsPreparation::Write(prepared)) => prepared,
+            Err(UpdateModuleSettingsError::SettingsSnapshotConflict) => {
+                return Ok(ModuleRolloutPromotionSettingsOutcome::Conflict);
+            }
+            Err(error) => return Err(error),
+        };
+
         let manifest = PlatformCompositionService::active_manifest(db)
             .await
             .map_err(|error| UpdateModuleSettingsError::Policy(error.to_string()))?;
@@ -64,51 +90,12 @@ impl ModuleRolloutPromotionSettingsService {
         let writer = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure)
             .lifecycle(registry, manifest.settings.default_enabled)
             .with_corequisites(co_requisites);
-        writer
-            .require_module_definition(module_slug)
-            .map_err(map_lifecycle_writer_settings_error)?;
-
-        let settings_schema = ManifestManager::module_settings_schema(module_slug)?;
-        let normalize = |value: serde_json::Value| {
-            normalize_module_settings(module_slug, &settings_schema, value).map_err(|error| {
-                let message = error.to_string();
-                match error {
-                    rustok_settings::ModuleSettingsValidationError::InvalidValue { .. } => {
-                        UpdateModuleSettingsError::Validation(message)
-                    }
-                    error => UpdateModuleSettingsError::Manifest(
-                        map_module_settings_validation_error(error),
-                    ),
-                }
-            })
-        };
-        // The reviewed snapshot is a comparison precondition, not a write.
-        // Normalizing it would materialize defaults that may not exist in the
-        // persisted document and turn an unchanged snapshot into a conflict.
-        let settings = normalize(settings)?;
-
         let state = writer
-            .update_static_normalized_settings(ModuleLifecycleSettingsCommand {
-                tenant_id,
-                module_slug: module_slug.to_string(),
-                settings,
-                context,
-                expected_revision,
-                expected_enabled: Some(expected_enabled),
-                expected_settings: Some(expected_settings),
-            })
+            .update_prepared_static_settings(&prepared, prepared.settings().clone(), &[])
             .await;
 
         match state {
-            Ok(state) => Ok(ModuleRolloutPromotionSettingsOutcome::Updated(
-                ModuleLifecycleStateSnapshot {
-                    module_slug: state.module_slug,
-                    enabled: state.enabled,
-                    settings: state.settings,
-                    operation_id: None,
-                    revision: state.revision,
-                },
-            )),
+            Ok(state) => Ok(ModuleRolloutPromotionSettingsOutcome::Updated(state.into())),
             Err(ModuleLifecycleDbWriterError::SettingsSnapshotConflict) => {
                 Ok(ModuleRolloutPromotionSettingsOutcome::Conflict)
             }

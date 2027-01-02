@@ -2420,6 +2420,7 @@ impl TenantModuleStateStore {
             &request.module_slug,
             Some(request.enabled),
             serde_json::json!({}),
+            None,
         )
         .await?;
         Ok(TenantModuleStateRecord {
@@ -2444,6 +2445,7 @@ impl TenantModuleStateStore {
     pub(crate) async fn persist_settings<C: ConnectionTrait>(
         db: &C,
         request: TenantModuleSettingsRequest,
+        schema_digest: Option<&str>,
     ) -> Result<TenantModuleSettingsRecord, ModuleOperationStoreError> {
         let module_slug = request.module_slug.clone();
         let settings = request.settings.clone();
@@ -2455,7 +2457,7 @@ impl TenantModuleStateStore {
                 request.tenant_id,
                 &request.module_slug,
                 &state,
-                OverrideUpdate::Settings(request.settings),
+                OverrideUpdate::Settings(request.settings, schema_digest),
             )
             .await?;
             return Ok(TenantModuleSettingsRecord {
@@ -2477,6 +2479,7 @@ impl TenantModuleStateStore {
             &request.module_slug,
             None,
             request.settings,
+            schema_digest,
         )
         .await?;
         Ok(TenantModuleSettingsRecord {
@@ -2515,6 +2518,7 @@ impl TenantModuleStateStore {
         slug: &str,
         enabled: Option<bool>,
         settings: serde_json::Value,
+        schema_digest: Option<&str>,
     ) -> Result<(), ModuleOperationStoreError> {
         let backend = SupportedBackend::new(db.get_database_backend()).map_err(database_error)?;
         let mut values = vec![
@@ -2524,6 +2528,12 @@ impl TenantModuleStateStore {
             enabled.into(),
             json_value(settings),
         ];
+        let (digest_column, digest_parameter) = if let Some(digest) = schema_digest {
+            values.push(digest.into());
+            (", settings_schema_digest", ", {6}")
+        } else {
+            ("", "")
+        };
         let tenant_key = static_tenant_key_sql(
             backend,
             2,
@@ -2531,11 +2541,17 @@ impl TenantModuleStateStore {
             &mut values,
             StaticTenantRows::Overrides,
         );
-        let sql = match backend {
-            SupportedBackend::Postgres => "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings) VALUES ({1}, {2}, {3}, {4}, {5})".to_string(),
-            SupportedBackend::Sqlite => "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings) \
-                SELECT {1}, {tenant}, {3}, {4}, {5} WHERE {tenant} IS NOT NULL".replace("{tenant}", &tenant_key),
+        let insert = match backend {
+            SupportedBackend::Postgres => {
+                format!("VALUES ({{1}}, {{2}}, {{3}}, {{4}}, {{5}}{digest_parameter})")
+            }
+            SupportedBackend::Sqlite => format!(
+                "SELECT {{1}}, {tenant_key}, {{3}}, {{4}}, {{5}}{digest_parameter} WHERE {tenant_key} IS NOT NULL"
+            ),
         };
+        let sql = format!(
+            "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings{digest_column}) {insert}"
+        );
         execute_one(db, &sql, values).await
     }
 
@@ -2544,12 +2560,16 @@ impl TenantModuleStateStore {
         tenant_id: Uuid,
         slug: &str,
         state: &TenantModuleStateRecord,
-        update: OverrideUpdate,
+        update: OverrideUpdate<'_>,
     ) -> Result<(), ModuleOperationStoreError> {
         let backend = SupportedBackend::new(db.get_database_backend()).map_err(database_error)?;
-        let (column, value) = match update {
-            OverrideUpdate::Enabled(value) => ("enabled", value.into()),
-            OverrideUpdate::Settings(value) => ("settings", json_value(value)),
+        let (assignment, value, digest) = match update {
+            OverrideUpdate::Enabled(value) => ("enabled = {1}", value.into(), None),
+            OverrideUpdate::Settings(value, digest) => (
+                "settings = {1}, settings_schema_digest = {6}",
+                json_value(value),
+                Some(sea_orm::Value::from(digest)),
+            ),
         };
         let mut values = vec![
             value,
@@ -2558,6 +2578,7 @@ impl TenantModuleStateStore {
             state.enabled.into(),
             state.id.into(),
         ];
+        values.extend(digest);
         let tenant_key = static_tenant_key_sql(
             backend,
             2,
@@ -2571,16 +2592,16 @@ impl TenantModuleStateStore {
             SupportedBackend::Sqlite => "enabled IS {4}",
         };
         let sql = format!(
-            "UPDATE tenant_modules SET {column} = {{1}}, updated_at = {{now}} \
+            "UPDATE tenant_modules SET {assignment}, updated_at = {{now}} \
             WHERE tenant_id = {tenant_key} AND module_slug = {{3}} AND {enabled_match} AND {id_match}"
         );
         execute_one(db, &sql, values).await
     }
 }
 
-enum OverrideUpdate {
+enum OverrideUpdate<'a> {
     Enabled(Option<bool>),
-    Settings(serde_json::Value),
+    Settings(serde_json::Value, Option<&'a str>),
 }
 
 fn json_value(value: serde_json::Value) -> sea_orm::Value {
@@ -2794,6 +2815,7 @@ mod tests {
                     module_slug TEXT NOT NULL, \
                     enabled BOOLEAN NULL, \
                     settings JSON NOT NULL, \
+                    settings_schema_digest TEXT, \
                     updated_at TEXT\
                  )"
                 .to_string(),
@@ -2822,7 +2844,7 @@ mod tests {
             "PRAGMA foreign_keys = ON",
             "CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL); CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants",
             "CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, id BLOB PRIMARY KEY NOT NULL, tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, \
-             enabled BOOLEAN, settings TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, \
+             enabled BOOLEAN, settings TEXT NOT NULL, settings_schema_digest TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, \
              updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE (tenant_id, module_slug), FOREIGN KEY (tenant_id) REFERENCES tenants(id))",
         ] {
             db.execute_unprepared(sql).await.unwrap();
@@ -2851,6 +2873,7 @@ mod tests {
                     module_slug: "blog".into(),
                     settings: json!({"first": true}),
                 },
+                None,
             )
             .await
             .unwrap();
@@ -2881,6 +2904,7 @@ mod tests {
                     module_slug: "blog".into(),
                     settings: json!({"second": true}),
                 },
+                None,
             )
             .await
             .unwrap();
@@ -2926,7 +2950,7 @@ mod tests {
                 native,
                 "blog",
                 &before_ambiguity,
-                OverrideUpdate::Settings(json!({"must_not_persist": true}))
+                OverrideUpdate::Settings(json!({"must_not_persist": true}), None)
             )
             .await
             .is_err()
@@ -2939,6 +2963,7 @@ mod tests {
                     module_slug: "blog".into(),
                     settings: json!({"must_not_persist": true}),
                 }
+                None,
             )
             .await
             .is_err()
@@ -3023,6 +3048,7 @@ mod tests {
                 module_slug: "optional_module".to_string(),
                 settings: json!({ "value": 1 }),
             },
+            None,
         )
         .await
         .expect("settings without intent");
@@ -3055,6 +3081,7 @@ mod tests {
                 module_slug: "optional_module".to_string(),
                 settings: json!({ "value": 11 }),
             },
+            None,
         )
         .await
         .expect("refreshed settings");
@@ -3097,6 +3124,7 @@ mod tests {
                 module_slug: "blog".to_string(),
                 settings: json!({ "use_reactions": true }),
             },
+            None,
         )
         .await
         .expect("enabled Blog settings");

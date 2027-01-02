@@ -22,8 +22,9 @@ use rustok_forum::{
 };
 use rustok_notifications::NotificationsModule;
 use rustok_notifications::{
-    DescribeNotificationRequest, NotificationSourceEventRef, ResolveNotificationAudienceRequest,
-    materialize_notification_source_registry,
+    AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest,
+    DescribeNotificationRequest, NotificationProviderError, NotificationSourceEventRef,
+    ResolveNotificationAudienceRequest, materialize_notification_source_registry,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -66,6 +67,7 @@ impl ForumNotificationRecipientContextPort for StaticRecipientContextPort {
         )
         .with_role(*role)
         .with_claim(Permission::FORUM_TOPICS_READ.to_string());
+        recipient.channel = context.channel;
         recipient.causation_id = context.causation_id;
         recipient.traceparent = context.traceparent;
         recipient.deadline_ms = context.deadline_ms;
@@ -83,6 +85,9 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
     let admin = SecurityContext::new(UserRole::Admin, Some(author_id));
 
     let category = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
@@ -102,6 +107,9 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
         .expect("category should be created");
 
     ForumCategoryAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             category.id,
@@ -116,7 +124,9 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
         .await
         .expect("category should be non-public before topic creation");
 
-    let subscriptions = SubscriptionService::new(db.clone());
+    let subscriptions = SubscriptionService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     for recipient_id in [allowed_recipient, denied_recipient] {
         subscriptions
             .set_category_subscription(
@@ -135,6 +145,9 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
     }
 
     let topic = TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -165,6 +178,9 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
         .expect("public fallback extensions should initialize");
     let public_host = public_extensions.apply_to_host_runtime(
         HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+                db.clone(),
+            ))
             .with_shared_value(forum_public_settings::default_settings_reader()),
     );
     let public_providers =
@@ -173,15 +189,14 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
     let public_provider = public_providers
         .get_by_str("forum")
         .expect("Forum source should be discoverable");
-    assert!(
+    assert_eq!(
         public_provider
             .describe_event(DescribeNotificationRequest {
-                event: event_ref.clone(),
+                event: event_ref.clone()
             })
             .await
-            .expect("public fallback description should complete")
-            .is_none(),
-        "without recipient capability an initially non-public topic must remain absent"
+            .expect_err("missing selected recipient capability must retry"),
+        NotificationProviderError::CapabilityUnavailable { retryable: true },
     );
 
     let recipient_port: SharedForumNotificationRecipientContextPort =
@@ -197,6 +212,9 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
     recipient_extensions.insert(recipient_port);
     let recipient_host = recipient_extensions.apply_to_host_runtime(
         HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+                db.clone(),
+            ))
             .with_shared_value(forum_public_settings::default_settings_reader()),
     );
     let recipient_providers =
@@ -229,6 +247,43 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
         assert!(descriptor.template_data.get(forbidden).is_none());
     }
 
+    assert_eq!(
+        public_provider
+            .resolve_audience(ResolveNotificationAudienceRequest {
+                event: event_ref.clone(),
+                descriptor: descriptor.clone(),
+                cursor: None,
+                limit: 10,
+            })
+            .await
+            .expect_err("withdrawn provider must not complete the audience"),
+        NotificationProviderError::CapabilityUnavailable { retryable: true },
+    );
+    assert_eq!(
+        public_provider
+            .authorize_target_open(AuthorizeNotificationTargetRequest {
+                tenant_id,
+                recipient_id: allowed_recipient,
+                target: descriptor.target.clone(),
+            })
+            .await
+            .expect_err("withdrawn provider must not open the target"),
+        NotificationProviderError::CapabilityUnavailable { retryable: true },
+    );
+    assert_eq!(
+        public_provider
+            .authorize_candidate(AuthorizeNotificationCandidateRequest {
+                tenant_id,
+                source_event_id: event_ref.event_id(),
+                source_revision: event_ref.source_revision(),
+                recipient_id: allowed_recipient,
+                descriptor: descriptor.clone(),
+            })
+            .await
+            .expect_err("withdrawn provider must not admit delivery"),
+        NotificationProviderError::CapabilityUnavailable { retryable: true },
+    );
+
     let page = recipient_provider
         .resolve_audience(ResolveNotificationAudienceRequest {
             event: event_ref.clone(),
@@ -243,6 +298,9 @@ async fn initially_non_public_topic_descriptor_requires_recipient_capability_and
     assert_eq!(page.recipients()[0].recipient_id, allowed_recipient);
 
     ModerationService::new(db.clone(), event_bus)
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .close_topic(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,

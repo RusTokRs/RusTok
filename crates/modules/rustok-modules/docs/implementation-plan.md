@@ -453,57 +453,44 @@ reconciliation and replacement of a lost selected receipt require explicit
 fresh-allocation authority. Production storage, migration, PostgreSQL
 concurrency and interruption verification remain open; tests are unrun.
 
-The static N/N+1 settings guard is not complete. The static distribution build
-and admitted release do not retain the predecessor and candidate settings
-schemas, and the in-memory guard is not tied to an owner-held rollout fence.
-The host now rejects unknown modules and missing or unavailable package
-manifests during settings-schema resolution, rather than treating them as empty
-schemas. Both server release Docker images omit those source package manifests,
-and the schema resolver also reloads `modules.toml` from the filesystem rather
-than resolving it from the active distribution. Fresh settings and enablement
-commands therefore remain unavailable when that evidence is missing. Settings receipt
-fingerprints contain the normalized value,
-not the original input or exact schema, so simply rejecting a now-missing
-schema before receipt admission can prevent a previously completed command
-from replaying. The rollout must retain release-bound schema evidence
-and preserve or explicitly reconcile existing receipt identities; neither an
-empty-schema fallback nor guessing historical normalization is safe.
-The owner rejects both ordinary and reviewed settings writes when an unresolved
-tenant or platform checkpoint with a predecessor is detected, without treating
-an artifact descriptor as static-release schema evidence. That check is not
-atomic and static distribution rollout state is not covered. The server now
-supplies the active schema for ordinary enables and enable-direction compensation;
-the owner validates under its lifecycle claim and commits the normalized value.
-When that host schema lookup fails, the lifecycle owner checks the journal first:
-an exact completed command can replay, while a new enable fails before journal
-admission or claiming the aggregate. This ordering does not establish that a
-successfully loaded filesystem schema belongs to the serving release, nor does
-it resolve historical settings-receipt normalization. The server and writer
-still assemble composition and effective-policy context before the journal
-lookup, so failures in that earlier work can still prevent a lifecycle replay.
-The host co-requisite loader also substitutes an empty set when a package
-manifest is missing; release-owned policy evidence is needed before that
-effective-policy projection can be considered safe in those images.
-Both [server](../../../../apps/server/src/installer_execution.rs) and
-[CLI](../../../utils/rustok-installer-cli/src/lib.rs) installers supply
-[compiled schemas](../../rustok-distribution/src/static_settings.rs) for the
-selected composition. A fresh seed enable fails before journal admission on
-missing evidence. Disable and exact
-completed-command replay do not need a new schema. Deterministic replay
-recovers the original command revision from the owner journal, handles a
-concurrent same-key admission, and checks that the persisted enablement intent
-still matches after replay. A missing historic revision or changed intent fails
-closed. This post-replay read is not a fence against subsequent writes.
-Dated claims below that describe the schema guard as delivered do not
-establish those guarantees. Completion requires immutable schema evidence in
-the build and release, a rollout-owned transactional fence shared by all static
-settings and lifecycle writers, installer upgrade and replay evidence, and
-PostgreSQL race and recovery tests. Post-hook retry binds the source operation
-and compares the current settings with the digest recorded with the original
-state commit; absent historical evidence blocks retry, and the original failure
-and retry completion resolve atomically. Artifact settings writers still lack a
-shared lifecycle fence. The reviewed enabled comparison also needs
-the complete effective policy rather than defaulted tenant intent.
+Static settings history and rollout write protection are wired at the owner.
+Migration `000365` adds a digest-addressed archive of the exact schema used by
+a settings command. Ordinary and reviewed writes bind the digest in the
+shared owner receipt operation. Replays normalize with that archived schema
+and verify the original actor, module, expected revision, and reviewed
+snapshot against the receipt. They return the stored outcome before resolving
+the current build or running its contextual validation. An unfinished command
+requires matching active schema evidence to resume. A legacy receipt can
+return a terminal outcome when its original request hash matches exactly.
+Missing historical evidence cannot authorize another execution.
+
+Migration `000366` adds nullable `settings_schema_digest` to the native
+settings row. Validated edits and enables commit the archive digest with
+the document, lifecycle revision and receipt or journal evidence. Existing
+values keep an unknown digest until a verified write. Enablement reads the
+digest alongside the retained document and requires tracked values to be
+accepted unchanged. This prevents a new default from silently changing a
+retained document. A validated edit can explicitly materialize the new
+document before re-enable. The ordinary runtime settings port keeps its
+existing shape. The full active-release readiness projection and migration
+verification remain open.
+
+Normalized settings, localized values, source locale and native lifecycle
+writes share the static distribution rollout head lock with the deployment
+owner. New writes require a settled serving head or a fresh unmanaged
+installation. The owner checks the captured rollout revision inside the
+mutation transaction. Rollout staging and recovery also reject unresolved
+lifecycle journal claims under the exclusive head lock. Exact completed
+command replays remain available during the pause.
+
+This implements a write pause through the unresolved transition. Admitted
+candidate/predecessor schemas for allowing writes in their intersection,
+compatibility checks of retained values before cutover, and maintenance
+migration for incompatible rollback still need delivery. PostgreSQL race,
+process-loss and mounted installer/host flows remain unverified. Release-owned
+co-requisite metadata, artifact settings fencing, and the reviewed effective
+policy comparison remain separate gaps. The lifecycle journal still compares
+the original hook's settings digest before allowing post-hook recovery.
 
 Static normalized, localized settings and source-locale commands retain
 processing receipts on uncertain claim or cleanup, and do not release claims or

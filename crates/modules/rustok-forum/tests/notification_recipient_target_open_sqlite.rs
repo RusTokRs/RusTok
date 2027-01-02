@@ -68,6 +68,7 @@ impl ForumNotificationRecipientContextPort for StaticRecipientContextPort {
         if self.reply_read.load(Ordering::SeqCst) {
             recipient = recipient.with_claim(Permission::FORUM_REPLIES_READ.to_string());
         }
+        recipient.channel = context.channel;
         recipient.causation_id = context.causation_id;
         recipient.traceparent = context.traceparent;
         recipient.deadline_ms = context.deadline_ms;
@@ -85,6 +86,9 @@ async fn notification_target_open_uses_exact_recipient_role_for_topics_and_repli
     let admin = SecurityContext::new(UserRole::Admin, Some(author_id));
 
     let category = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
@@ -103,6 +107,9 @@ async fn notification_target_open_uses_exact_recipient_role_for_topics_and_repli
         .await
         .expect("category should be created");
     let topic = TopicService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -123,6 +130,9 @@ async fn notification_target_open_uses_exact_recipient_role_for_topics_and_repli
         .await
         .expect("topic should be created");
     let reply = ReplyService::new(db.clone(), event_bus)
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -140,6 +150,9 @@ async fn notification_target_open_uses_exact_recipient_role_for_topics_and_repli
         .expect("reply should be created");
 
     ForumTopicAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,
@@ -171,7 +184,10 @@ async fn notification_target_open_uses_exact_recipient_role_for_topics_and_repli
         });
     extensions.insert(recipient_port);
     let host = extensions.apply_to_host_runtime(
-        rustok_api::HostRuntimeContext::new(db)
+        rustok_api::HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+                db.clone(),
+            ))
             .with_shared_value(forum_public_settings::default_settings_reader()),
     );
     let providers = materialize_notification_source_registry(&mut extensions, &host)

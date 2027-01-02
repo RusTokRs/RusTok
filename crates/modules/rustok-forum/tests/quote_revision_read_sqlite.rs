@@ -183,7 +183,10 @@ async fn quote_revision_uses_global_relation_primary_key_scoped_to_exact_target_
     // Reactions' next content version is not the quote relation primary key.
     assert_eq!(
         service
-            .current_topic_revision(tenant, topic_id)
+            .current_topic_revision(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+                topic_id
+            )
             .await
             .unwrap(),
         1

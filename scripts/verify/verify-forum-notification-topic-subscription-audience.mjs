@@ -76,7 +76,7 @@ for (const delivered of [
   "sparse_all_denied_page",
   "mixed_allowed_denied_page",
   "terminal_allowed_page",
-  "public_only_fallback",
+  "retryable_capability_unavailable_on_withdrawal",
   "unavailable_recipient_skipped",
   "retryability_preserved",
   "initial_descriptor_behavior_unchanged",
@@ -109,17 +109,13 @@ assertCanonicalLedger({
 for (const marker of [
   "const TOPIC_SUBSCRIPTION_AUDIENCE_ACTOR: &str = \"forum-notification-topic-subscription-audience\"",
   "async fn load_active_topic(",
-  "async fn load_topic_for_subscription_audience(",
-  "if self.recipient_context_port.is_none()",
-  "self.load_public_topic(storage, topic_id).await",
-  "self.load_active_topic(storage, topic_id).await",
+  "async fn load_open_topic(",
   "async fn topic_subscription_recipient_visible(",
-  "return Ok(true);",
   "resolve_recipient_viewer(",
   "TOPIC_SUBSCRIPTION_AUDIENCE_ACTOR",
   "load_topic_for_viewer(storage, topic_id, &viewer)",
   "ForumTopicAudienceVisibilityService::new(self.db.clone(), self.facts_port.clone())",
-  ".is_topic_visible(storage.for_adapter(), topic_id, None, viewer)",
+  ".is_topic_visible(storage, topic_id, None, viewer)",
   ".limit((limit + 1) as u64)",
   "let has_more = subscriptions.len() > limit;",
   "subscriptions.truncate(limit);",
@@ -132,7 +128,7 @@ const audienceBlock = between(source, "async fn resolve_audience(", "async fn au
 requireOrder(
   audienceBlock,
   [
-    "load_topic_for_subscription_audience(storage, event.aggregate_id)",
+    "load_open_topic(storage, event.aggregate_id)",
     ".limit((limit + 1) as u64)",
     "let has_more = subscriptions.len() > limit;",
     "subscriptions.truncate(limit);",
@@ -144,6 +140,12 @@ requireOrder(
   ],
   "topic subscription audience must load the active source and compute raw keyset progress before exact recipient filtering",
 );
+requireText(source, "fn selected_recipient_context(", "selected recipient context must be explicit");
+requireText(source, "NotificationProviderError::CapabilityUnavailable { retryable: true }", "withdrawal is retryable");
+for (const bypass of ["load_public_topic(", "load_public_target(", "ForumTopicAudienceViewer::public()", "recipient_context_port.is_none()", "recipient_context_port.is_some()"]) {
+  rejectText(source, bypass, "notification recipient must not substitute anonymous authorization");
+}
+
 for (const forbidden of [
   "forum_category_audience_policy", "forum_category_audience_role", "forum_category_audience_channel",
   "forum_category_audience_group", "forum_category_audience_user", "forum_topic_audience_policy",
@@ -152,7 +154,7 @@ for (const forbidden of [
 ]) rejectText(source, forbidden, `forum topic subscription audience must reuse owners instead of ${forbidden}`);
 
 for (const marker of ["pub fn authenticated(", "ForumTopicVisibilityScope::storefront_for_viewer(", "resolve_for_constraints(", "Local allow/deny/role resolution intentionally skips owner-port calls"]) requireText(visibilityOwner, marker, `authenticated visibility owner is missing ${marker}`);
-for (const marker of ["pub struct ForumNotificationRecipientContextResolver", "pub async fn resolve(", "validate_caller_context(&caller_context, tenant_id)?", "validate_recipient_context(&recipient_context, tenant_id, recipient_id)?", "SecurityContext::try_from_port_context(&recipient_context)", "pub fn into_topic_viewer(self)"]) requireText(recipientOwner, marker, `recipient context owner is missing ${marker}`);
+for (const marker of ["pub struct ForumNotificationRecipientContextResolver", "pub async fn resolve(", "validate_caller_context(&caller_context, storage)?", "validate_recipient_context(&recipient_context, storage, recipient_id, &request_context)?", "SecurityContext::try_from_port_context(&recipient_context)", "pub fn into_topic_viewer(self)"]) requireText(recipientOwner, marker, `recipient context owner is missing ${marker}`);
 
 for (const marker of [
   "topic_subscription_audience_filters_exact_recipients_before_cursor_progress",

@@ -155,6 +155,21 @@ writer, with a platform write transaction and awaited rollback.
 Operator transport locale comes from the host request or neutral platform
 vocabulary, not Tenant language policy.
 
+Deferred notification recipient lookup and Reactions subject resolution
+carry one admitted `StorageScope`. The recipient host capability owns exact
+user/RBAC facts only: it must reflect the original caller locale, channel,
+correlation and tracing identity, bound roles/permission claims, and never
+extend the selected deadline. The selected resolver has a hard bounded
+wait and passes the remaining time to audience facts. Reactions uses qualified
+live-row reads, the canonical settings DTO, current audience admission and
+local revalidation, resource Read rights and the same owner content-revision
+queries as storefront and attachments. No separate reaction revision store
+or Tenant authority is introduced. The notification source requires the selected recipient authority: withdrawal
+returns retryable capability unavailable, never anonymous delivery/open or an
+empty completed audience. Topic/reply descriptors carry only identity metadata;
+real recipient permissions and current audience remain mandatory. Channel
+publication/SEO is a separate transition.
+
 Topic richer-audience policy get/set, audience admission and the post-read
 recheck use the same admitted `StorageScope`. The inherited hierarchy and
 local normalized selectors are read through one bounded policy loader;

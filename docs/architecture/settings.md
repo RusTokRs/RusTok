@@ -91,13 +91,13 @@ The static settings aggregate remains the applicable contract under the
 
 | Phase | Current behavior | Consequence |
 | --- | --- | --- |
-| Schema discovery | The host rejects an unknown module or missing package manifest. Installer uses schemas compiled into the selected distribution | An empty map does not establish that the active release has no settings; immutable release-bound schema evidence is required |
+| Schema discovery | Native settings writes and activation use the registered package embedded in the running module registry. Installer uses the same package parser for the selected distribution | An explicitly empty schema is valid evidence. Missing or invalid package evidence rejects a fresh change |
 | First toggle | Server and CLI seed paths supply [compiled schemas](../../crates/modules/rustok-distribution/src/static_settings.rs) to the [installer writer](../../crates/utils/rustok-installer-persistence/src/seaorm_ports.rs) | A fresh enable requires schema evidence. An explicitly empty schema differs from missing evidence |
-| Settings save | Host schema validates and fills defaults before the owner receipts the normalized JSON and performs revision/CAS | Saved documents are normalized at write time; receipts do not retain the original input or schema evidence needed to reconstruct every replay after schema loss |
+| Settings save | Ordinary and reviewed saves bind the admitted schema digest to the persisted document and the owner receipt. Modules retains the schema and compares an exact retry before current package or domain validation | An exact completed replay returns its stored settings and revision even after the registered schema changes |
 | Disable | Only `enabled` changes; settings JSON remains | Configuration survives disable |
 | Edit while disabled | Generic owner writer admits and validates dormant settings updates against active schema; preserves disabled state | Dormant settings can be repaired before re-enable without premature runtime activation |
-| Re-enable | Server-composed enables and enable-direction compensation validate retained settings under the lifecycle claim before hooks and commit the normalized document | Incompatible settings block activation. Exact historical schema evidence for replay and rollback remains open |
-| Static rollout write | The owner rejects both settings write paths when an unresolved tenant or platform transition with a predecessor is detected; static distribution rollout state is not checked | N/N+1 safety is not established; exact schema evidence and an atomic owner-controlled fence covering static rollout transitions are required |
+| Re-enable | Server-composed enables and enable-direction compensation validate retained settings under the lifecycle claim before hooks and commit the active digest. A previously tracked document must be accepted unchanged | Settings that require normalization changes need an explicit edit before re-enable |
+| Static rollout write | Modules pauses writes while the desired native distribution has yet to converge and checks the rollout revision inside the mutation transaction | Admitting writes during the pause still requires the exact N/N+1 schema intersection |
 | Uninstall/purge | Tenant disable is not deletion; accepted release policy retains native/static data/settings | Safe retention, but operator state needs clearer presentation |
 
 The exact operator read `tenantModuleSettings(moduleSlug: ...)` and the
@@ -458,15 +458,14 @@ Owners must document:
 
 | Priority | Gap | Required outcome |
 | --- | --- | --- |
-| P0 | Re-enable may validate retained settings against incomplete schema evidence | The lifecycle claim runs schema preflight and reports `SettingsMigrationRequired`, but the host still needs exact release-bound schema evidence when package manifests are absent |
-| P0 | Static N/N+1 schema evidence and an atomic rollout fence are absent | Resolve exact schemas through the owner and guard all writes atomically against static rollout transitions |
+| P0 | Compatible writes during native rollout have no admitted schema intersection | Modules freezes writes under the shared rollout-state lock until the desired head is observed and converged. Allowing compatible writes during that window still requires exact admitted N/N+1 schemas and intersection validation |
 | P0 | Historical generic email settings may hold secrets | Tenant writes and runtime divergence removed at source; scrub migration implemented, execution and credential rotation remain |
 | P0 | Platform settings event is published after save on a best-effort path | Resolved: Owner transaction and Events `publish_in_tx` in `SettingsService::update` |
 | P0 | Unknown manifest schema keywords are ignored; live SEO metadata uses unsupported nested-shape names | Resolved: `deny_unknown_fields` on `ModuleSettingSpec`, strict `snake_case` guardrails, SEO manifest migration, and negative tests |
 | P1 | `platform_settings.schema_version` is decorative | Resolved: Monotonically increment `schema_version` on every platform settings update in `SettingsService::update` |
 | P1 | Static settings still lack complete owner-port/effective-integration coverage | Resolved for SEO: direct SQL on `tenant_modules` replaced by `SharedStaticModuleSettingsReader`; dormant edits supported |
 | P1 | Disabled module settings cannot be repaired in Admin | Resolved: Dormant edit enabled via `update_static_normalized_settings` and `persist_settings` under active-schema validation and revision CAS |
-| P1 | Static rows do not persist exact schema digest/state | Add digest and `not_applicable/ready/migration_required` semantics |
+| P1 | Static settings lack a complete readiness projection | Validated saves and enables persist the exact archived schema digest. The owner must still expose `not_applicable`, `ready`, and `migration_required` for the active release and reconcile rows whose digest is absent |
 | P1 | Module keys include camelCase internal names | Resolved: Strict `snake_case` enforcement in `is_valid_setting_key` and manifests audited |
 | P1 | Blog has no tenant comment-surface policy after removing the Comments edge | Resolved: Blog owns `comments_mode = disabled/read_only/open` parsed through `SharedStaticModuleSettingsReader` while Comments owns comment data |
 | P1 | Blog's reduced-build API/port boundary still lacks maintainer execution evidence | Run the reduced Blog build and static FBA chain without linking provider implementation crates; retain execution evidence |

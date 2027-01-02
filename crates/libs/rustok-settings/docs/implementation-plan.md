@@ -193,6 +193,14 @@ after direct-session revocation or expiry.
 
 ### 3. Prove reuse through the existing native settings contract
 
+Server edits, reviewed writes, enables and enable-direction compensation use
+the [registered package resolver](../../../modules/rustok-distribution/src/static_settings.rs).
+It shares schema admission with the installer. A valid package can declare
+zero settings. Fresh writes require valid package evidence even in a release
+image that omits workspace files. Modules archives schemas for command replay
+and records the digest on validated values. Mounted verification and the
+active-release readiness projection remain open.
+
 - [ ] Reuse the [host integration scenario](../../../../docs/architecture/settings.md#delivery-order-and-acceptance-gates)
   as evidence that the Modules writer and Blog's scoped reader agree on
   normalized values. Library fixtures cover schema and value semantics.

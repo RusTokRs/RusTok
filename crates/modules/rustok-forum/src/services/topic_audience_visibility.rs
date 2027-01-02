@@ -100,7 +100,7 @@ impl ForumTopicAudienceViewer {
 /// Persisted admission inputs for a selected read. Do not retain external facts
 /// or treat this value as a reusable grant.
 #[derive(PartialEq)]
-pub(super) struct TopicReadAdmission {
+pub(crate) struct TopicReadAdmission {
     storage: StorageScope,
     topic_id: Uuid,
     category_id: Uuid,
@@ -274,7 +274,7 @@ impl ForumTopicAudienceVisibilityService {
     /// Capture the exact persisted inputs used by the selected read, then
     /// evaluate richer audience facts once. The caller must revalidate these
     /// inputs after hydration before releasing any content.
-    pub(super) async fn admit_exact_read(
+    pub(crate) async fn admit_exact_read(
         &self,
         storage: StorageScope,
         topic_id: Uuid,
@@ -298,7 +298,7 @@ impl ForumTopicAudienceVisibilityService {
 
     /// Re-read local policy and identity without issuing a second external
     /// facts request. A changed input is a denial, not a grant for the new state.
-    pub(super) async fn exact_read_still_current(
+    pub(crate) async fn exact_read_still_current(
         &self,
         storage: StorageScope,
         admission: &TopicReadAdmission,

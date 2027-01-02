@@ -611,14 +611,7 @@ fn map_toggle_module_error(error: ToggleModuleError) -> FieldError {
             <FieldError as GraphQLError>::internal_error("Internal server error")
         }
         ToggleModuleError::Manifest(err) => map_manifest_error(err),
-        ToggleModuleError::SettingsSchemaUnavailable(error) => {
-            tracing::error!(%error, "module settings schema is unavailable");
-            FieldError::new("Module settings schema is unavailable; restore release metadata before retrying")
-                .extend_with(|_, ext| {
-                    ext.set("code", "MODULE_SETTINGS_SCHEMA_UNAVAILABLE");
-                    ext.set("retryable_issue", true);
-                })
-        }
+        ToggleModuleError::SettingsSchemaUnavailable(_) => module_settings_schema_unavailable(),
         ToggleModuleError::SettingsMigrationRequired {
             module_slug,
             reason,
@@ -626,6 +619,25 @@ fn map_toggle_module_error(error: ToggleModuleError) -> FieldError {
             "Module '{module_slug}' cannot be enabled: settings migration is required: {reason}"
         )),
     }
+}
+
+pub(super) fn module_settings_schema_unavailable() -> FieldError {
+    tracing::error!("compiled module settings schema is unavailable");
+    FieldError::new(
+        "Module settings schema is unavailable. Deploy a build with valid module metadata before retrying.",
+    )
+    .extend_with(|_, ext| {
+        ext.set("code", "MODULE_SETTINGS_SCHEMA_UNAVAILABLE");
+        ext.set("retryable_issue", true);
+    })
+}
+
+pub(super) fn module_settings_rollout_in_progress() -> FieldError {
+    FieldError::new("Module settings writes are paused during the distribution update. Retry after it converges.")
+        .extend_with(|_, ext| {
+            ext.set("code", "MODULE_SETTINGS_ROLLOUT_IN_PROGRESS");
+            ext.set("retryable_issue", true);
+        })
 }
 
 fn map_module_operation_recovery_error(error: ModuleOperationRecoveryError) -> FieldError {
@@ -1867,6 +1879,12 @@ impl RootMutation {
                     "Module settings must be a JSON object",
                 )
             }
+            UpdateModuleSettingsError::SettingsSchemaUnavailable => {
+                module_settings_schema_unavailable()
+            }
+            UpdateModuleSettingsError::DistributionRolloutInProgress => {
+                module_settings_rollout_in_progress()
+            }
             UpdateModuleSettingsError::Validation(message) => {
                 <FieldError as GraphQLError>::bad_user_input(&message)
             }
@@ -2506,7 +2524,11 @@ mod tests {
         let error = map_toggle_module_error(ToggleModuleError::SettingsSchemaUnavailable(
             "missing /private/rustok-module.toml".into(),
         ));
-        assert!(error.message.contains("restore release metadata"));
+        assert!(
+            error
+                .message
+                .contains("Deploy a build with valid module metadata")
+        );
         assert!(!error.message.contains("/private"));
         assert_eq!(
             error_code(&error.extend()).as_deref(),

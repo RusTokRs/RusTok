@@ -1,6 +1,5 @@
 pub(crate) mod manifest;
 
-pub(crate) use manifest::map_module_settings_validation_error;
 pub use manifest::{
     CatalogManifestModule, CatalogModuleVersion, DeploymentSurfaceContract,
     InstalledManifestModule, ManifestDiff, ManifestError, ManifestManager, ManifestModuleSpec,

@@ -75,7 +75,7 @@ for (const delivered of [
   "recipient_specific_mention_audience",
   "topic_mention_target",
   "reply_mention_target",
-  "public_only_fallback",
+  "retryable_capability_unavailable_on_withdrawal",
   "unavailable_recipient_fail_closed",
   "retryability_preserved",
   "stale_descriptor_recheck",
@@ -137,16 +137,20 @@ for (const marker of [
   "async fn topic_subscription_recipient_visible(",
   "async fn resolve_recipient_viewer(",
   "recipient_operation_context(",
-  "if self.recipient_context_port.is_none()",
   "ForumNotificationRecipientContextResolver::new(Some(port))",
   ".into_topic_viewer()",
   "Err(ForumError::CapabilityFailure {",
   "retryable: false, ..",
   "ForumTopicAudienceVisibilityService::new(self.db.clone(), self.facts_port.clone())",
-  ".is_topic_visible(storage.for_adapter(), topic_id, None, viewer)",
-  "load_public_target(storage, &payload.source_kind, payload.source_id)",
+  ".is_topic_visible(storage, topic_id, None, viewer)",
 ]) {
   requireText(source, marker, `forum notification recipient mention source is missing ${marker}`);
+}
+
+requireText(source, "fn selected_recipient_context(", "selected recipient context must be explicit");
+requireText(source, "NotificationProviderError::CapabilityUnavailable { retryable: true }", "withdrawal is retryable");
+for (const bypass of ["load_public_topic(", "load_public_target(", "ForumTopicAudienceViewer::public()", "recipient_context_port.is_none()", "recipient_context_port.is_some()"]) {
+  rejectText(source, bypass, "notification recipient must not substitute anonymous authorization");
 }
 
 for (const forbidden of [
@@ -189,8 +193,8 @@ const targetOpenBlock = between(
   "forum notification authorize_target_open",
 );
 for (const [block, marker, label] of [
-  [describeBlock, "load_topic_for_description(storage, event.aggregate_id)", "topic-created audience-safe description"],
-  [audienceBlock, "load_public_topic(storage, event.aggregate_id)", "topic-created public source recheck"],
+  [describeBlock, "load_open_topic(storage, event.aggregate_id)", "topic-created audience-safe description"],
+  [audienceBlock, "load_open_topic(storage, event.aggregate_id)", "topic-created active source recheck"],
   [audienceBlock, "topic_subscription_recipient_visible(", "topic-created exact subscription audience"],
   [describeBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_DESCRIBE_ACTOR)", "exact mention description"],
   [audienceBlock, "load_mention_target_for_recipient(storage, &payload, MENTION_AUDIENCE_ACTOR)", "exact mention audience"],
@@ -210,8 +214,8 @@ for (const marker of [
 for (const marker of [
   "pub struct ForumNotificationRecipientContextResolver",
   "pub async fn resolve(",
-  "validate_caller_context(&caller_context, tenant_id)?",
-  "validate_recipient_context(&recipient_context, tenant_id, recipient_id)?",
+  "validate_caller_context(&caller_context, storage)?",
+  "validate_recipient_context(&recipient_context, storage, recipient_id, &request_context)?",
   "SecurityContext::try_from_port_context(&recipient_context)",
   "pub fn into_topic_viewer(self)",
 ]) {

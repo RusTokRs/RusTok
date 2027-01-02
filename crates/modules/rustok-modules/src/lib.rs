@@ -238,6 +238,7 @@ pub mod source_object;
 mod static_package;
 mod static_settings_localization;
 mod static_settings_reader;
+mod static_settings_schema_archive;
 mod static_settings_source_locale;
 pub mod static_settings_translation_read;
 mod storage_cutover;
@@ -706,9 +707,10 @@ pub use lifecycle::{ModuleOperationIssue, ModuleOperationRecoveryAction, ModuleO
 pub use lifecycle_writer::{
     ModuleLifecycleDbWriter, ModuleLifecycleDbWriterError, ModuleLifecycleRecoveryCommand,
     ModuleLifecycleSettingsCommand, ModuleLifecycleSettingsResult, ModuleLifecycleToggleCommand,
-    NativeModuleAssignment, NativeModuleGrant, NativeModuleGrantCommand,
+    NativeModuleAssignment, NativeModuleGrant, NativeModuleGrantCommand, PreparedStaticSettings,
     SharedStaticModuleLifecycleReader, StaticModuleLifecycleReader,
-    StaticModuleLifecycleReaderError, StaticSettingRequirement, TenantModuleOverrideSnapshot,
+    StaticModuleLifecycleReaderError, StaticSettingRequirement, StaticSettingsPreparation,
+    TenantModuleOverrideSnapshot,
 };
 pub use marketplace::{
     MODULE_MARKETPLACE_DEFAULT_LIMIT, MODULE_MARKETPLACE_MAX_LIMIT,

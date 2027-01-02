@@ -238,6 +238,14 @@ pub(crate) async fn execute_module_toggle(
                 "validated module definition disappeared".to_string(),
             )
         })?;
+    let rollout_revision = crate::lifecycle_transition_fence::native_write_revision(db, definition)
+        .await
+        .map_err(|error| match error {
+            crate::lifecycle_transition_fence::LifecycleAdmissionError::TransitionInProgress => {
+                ModuleLifecycleExecutionError::PolicyTransition(error.to_string())
+            }
+            error => ModuleLifecycleExecutionError::Persistence(error.to_string()),
+        })?;
     let operation = match ModuleOperationJournal::record_idempotent(db, operation_request.clone())
         .await
         .map_err(map_idempotency_store_error)?
@@ -265,6 +273,7 @@ pub(crate) async fn execute_module_toggle(
         expected_revision,
         idempotency_key,
         request.enabled,
+        rollout_revision,
     )
     .await
     {
@@ -413,14 +422,18 @@ pub(crate) async fn execute_module_toggle(
         )
         .await);
     }
-    settings = match load_current_lifecycle_settings(
-        db,
-        dispatcher,
-        request.tenant_id,
-        &request.module_slug,
-    )
-    .await
-    {
+    let selected_settings =
+        if request.enabled && matches!(request.static_settings_schema, Some(Ok(_))) {
+            crate::DatabaseStaticModuleSettingsReader::new(db.clone())
+                .settings_for_enablement(request.tenant_id, &request.module_slug)
+                .await
+                .map_err(|error| crate::ModuleOperationStoreError::Database(error.to_string()))
+        } else {
+            load_current_lifecycle_settings(db, dispatcher, request.tenant_id, &request.module_slug)
+                .await
+                .map(|settings| (settings, None))
+        };
+    let (retained_settings, retained_schema_digest) = match selected_settings {
         Ok(current_settings) => current_settings,
         Err(error) => {
             let primary = ModuleLifecycleExecutionError::Persistence(error.to_string());
@@ -447,20 +460,29 @@ pub(crate) async fn execute_module_toggle(
             .await);
         }
     };
+    settings = retained_settings;
 
     let normalized_static_settings = if request.enabled {
-        if let Some(Ok(schema)) = &request.static_settings_schema {
+        if let Some(Ok(schema)) = request.static_settings_schema {
             match rustok_settings::normalize_module_settings(
                 &request.module_slug,
-                schema,
+                &schema,
                 settings.clone(),
-            ) {
+            )
+            .map_err(|error| error.to_string())
+            .and_then(|normalized| {
+                if retained_schema_digest.is_some() && normalized != settings {
+                    return Err(
+                        "the active schema would change the retained settings document".into(),
+                    );
+                }
+                Ok(normalized)
+            }) {
                 Ok(normalized) => {
                     settings = normalized.clone();
-                    Some(normalized)
+                    Some((normalized, schema))
                 }
-                Err(error) => {
-                    let reason = error.to_string();
+                Err(reason) => {
                     let primary = ModuleLifecycleExecutionError::SettingsMigrationRequired {
                         module_slug: request.module_slug.clone(),
                         reason: reason.clone(),
@@ -503,6 +525,7 @@ pub(crate) async fn execute_module_toggle(
             .transaction::<_, Option<TenantModuleStateRecord>, ModuleLifecycleExecutionError>(
                 |transaction| {
                     Box::pin(async move {
+                        recheck_native_rollout(transaction, rollout_revision).await?;
                         // Same platform slug fence as serving SQL admission. Take it
                         // before touching the override, journal or aggregate revision.
                         crate::installation::acquire_artifact_activation_lock(
@@ -524,19 +547,17 @@ pub(crate) async fn execute_module_toggle(
                         .map_err(|error| {
                             ModuleLifecycleExecutionError::Persistence(error.to_string())
                         })?;
-                        if let Some(settings) = normalized_static_settings {
-                            TenantModuleStateStore::persist_settings(
+                        if let Some((settings, schema)) = normalized_static_settings {
+                            persist_enabled_settings(
                                 transaction,
                                 TenantModuleSettingsRequest {
                                     tenant_id,
                                     module_slug: module_slug.clone(),
                                     settings,
                                 },
+                                schema,
                             )
-                            .await
-                            .map_err(|error| {
-                                ModuleLifecycleExecutionError::Persistence(error.to_string())
-                            })?;
+                            .await?;
                         }
                         let committed_revision =
                             expected_revision.checked_add(1).ok_or_else(|| {
@@ -692,7 +713,6 @@ pub(crate) async fn execute_module_toggle(
     let policy_transition = request.policy_transition.clone();
     let tenant_id = request.tenant_id;
     let command_context = request.context.clone();
-    let normalized_static_settings = normalized_static_settings.clone();
     let hook_settings_digest = match hook_settings_digest(&settings) {
         Ok(digest) => digest,
         Err(error) => {
@@ -718,6 +738,7 @@ pub(crate) async fn execute_module_toggle(
         .transaction::<_, Option<TenantModuleStateRecord>, ModuleLifecycleExecutionError>(
             |transaction| {
                 Box::pin(async move {
+                    recheck_native_rollout(transaction, rollout_revision).await?;
                     lock_lifecycle_commit_authority(
                         transaction,
                         tenant_id,
@@ -736,19 +757,17 @@ pub(crate) async fn execute_module_toggle(
                     .map_err(|error| {
                         ModuleLifecycleExecutionError::Persistence(error.to_string())
                     })?;
-                    if let Some(settings) = normalized_static_settings {
-                        TenantModuleStateStore::persist_settings(
+                    if let Some((settings, schema)) = normalized_static_settings {
+                        persist_enabled_settings(
                             transaction,
                             TenantModuleSettingsRequest {
                                 tenant_id,
                                 module_slug: module_slug.clone(),
                                 settings,
                             },
+                            schema,
                         )
-                        .await
-                        .map_err(|error| {
-                            ModuleLifecycleExecutionError::Persistence(error.to_string())
-                        })?;
+                        .await?;
                     }
                     store_hook_settings_digest(transaction, operation.id, &hook_settings_digest)
                         .await
@@ -974,6 +993,35 @@ async fn lock_lifecycle_commit_authority(
     )
     .await
     .map_err(|error| ModuleLifecycleExecutionError::Persistence(error.to_string()))?;
+    Ok(())
+}
+
+async fn persist_enabled_settings(
+    transaction: &sea_orm::DatabaseTransaction,
+    request: TenantModuleSettingsRequest,
+    schema: HashMap<String, rustok_settings::ModuleSettingSpec>,
+) -> Result<(), ModuleLifecycleExecutionError> {
+    let schema = crate::static_settings_schema_archive::ArchivedSchema::new(schema)
+        .map_err(|error| ModuleLifecycleExecutionError::Persistence(error.to_string()))?;
+    schema
+        .retain(transaction, &request.module_slug)
+        .await
+        .map_err(|error| ModuleLifecycleExecutionError::Persistence(error.to_string()))?;
+    TenantModuleStateStore::persist_settings(transaction, request, Some(schema.digest()))
+        .await
+        .map_err(|error| ModuleLifecycleExecutionError::Persistence(error.to_string()))?;
+    Ok(())
+}
+
+async fn recheck_native_rollout(
+    transaction: &sea_orm::DatabaseTransaction,
+    rollout_revision: Option<u64>,
+) -> Result<(), ModuleLifecycleExecutionError> {
+    if let Some(revision) = rollout_revision {
+        crate::distribution_rollout::check_settings_write(transaction, Some(revision))
+            .await
+            .map_err(|error| ModuleLifecycleExecutionError::PolicyTransition(error.to_string()))?;
+    }
     Ok(())
 }
 
@@ -1342,6 +1390,7 @@ mod tests {
                     module_slug TEXT NOT NULL, \
                     enabled BOOLEAN NULL, \
                     settings TEXT NOT NULL DEFAULT '{}', \
+                    settings_schema_digest TEXT, \
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, \
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, \
                     UNIQUE (tenant_id, module_slug), \
@@ -1370,6 +1419,11 @@ mod tests {
             ))
             .await
             .expect("static lifecycle aggregate table: invariant validated at startup");
+        crate::distribution_rollout::install_unmanaged_rollout_fixture(&database).await;
+        crate::migrations::m20270102_000365_static_settings_schema_archive::Migration
+            .up(&sea_orm_migration::SchemaManager::new(&database))
+            .await
+            .expect("static settings schema archive");
         database
     }
 
@@ -1877,6 +1931,7 @@ mod tests {
                 module_slug: "optional_test".into(),
                 settings: serde_json::json!({"limit": "invalid"}),
             },
+            None,
         )
         .await
         .unwrap();
@@ -1929,6 +1984,7 @@ mod tests {
                 module_slug: "optional_test".into(),
                 settings: serde_json::json!({}),
             },
+            None,
         )
         .await
         .unwrap();
@@ -1943,10 +1999,67 @@ mod tests {
                 .unwrap();
         assert_eq!(persisted, result.settings);
         assert_eq!(
-            execute_module_toggle(&database, &dispatcher, None, request)
+            execute_module_toggle(&database, &dispatcher, None, request.clone())
                 .await
                 .unwrap(),
             result
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let Some(Ok(mut new_schema)) = request.static_settings_schema.clone() else {
+            panic!("fixture schema is absent");
+        };
+        let original_schema =
+            crate::static_settings_schema_archive::ArchivedSchema::new(new_schema.clone()).unwrap();
+        let reader = crate::DatabaseStaticModuleSettingsReader::new(database.clone());
+        let mut disable = request.clone();
+        disable.enabled = false;
+        disable.requested_override_enabled = Some(false);
+        disable.previous_override_enabled = Some(true);
+        disable
+            .effective_enabled_modules
+            .insert("optional_test".into());
+        disable
+            .ordering_enabled_modules
+            .insert("optional_test".into());
+        disable.expected_revision = result.revision;
+        disable.context.idempotency_key = uuid::Uuid::new_v4();
+        let disabled = execute_module_toggle(&database, &dispatcher, None, disable)
+            .await
+            .unwrap();
+        assert_eq!(
+            reader
+                .settings_for_enablement(tenant_id, "optional_test")
+                .await
+                .unwrap(),
+            (
+                result.settings.clone(),
+                Some(original_schema.digest().to_owned())
+            )
+        );
+
+        new_schema.insert(
+            "added".into(),
+            rustok_settings::ModuleSettingSpec {
+                value_type: "boolean".into(),
+                default: Some(serde_json::json!(true)),
+                ..Default::default()
+            },
+        );
+        request.expected_revision = disabled.revision;
+        request.previous_override_enabled = Some(false);
+        request.context.idempotency_key = uuid::Uuid::new_v4();
+        request.static_settings_schema = Some(Ok(new_schema));
+        assert!(matches!(
+            execute_module_toggle(&database, &dispatcher, None, request).await,
+            Err(ModuleLifecycleExecutionError::SettingsMigrationRequired { .. })
+        ));
+        assert_eq!(
+            reader
+                .settings_for_enablement(tenant_id, "optional_test")
+                .await
+                .unwrap(),
+            (result.settings, Some(original_schema.digest().to_owned()))
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
@@ -2112,6 +2225,7 @@ mod tests {
             0,
             key,
             false,
+            None,
         )
         .await
         .unwrap();
@@ -2174,6 +2288,7 @@ mod tests {
                 0,
                 uuid::Uuid::new_v4(),
                 false,
+                None,
             )
             .await,
             Err(crate::lifecycle_transition_fence::LifecycleAdmissionError::TransitionInProgress)
@@ -2357,6 +2472,7 @@ mod tests {
                 module_slug: "optional_test".into(),
                 settings: settings.clone(),
             },
+            None,
         )
         .await
         .unwrap();
@@ -2552,7 +2668,9 @@ mod tests {
             "CREATE TEMP TABLE module_operations (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, requested_enabled BOOLEAN NOT NULL, previous_effective_enabled BOOLEAN NOT NULL, status TEXT NOT NULL, requested_by TEXT, trace_id TEXT, correlation_id TEXT, idempotency_key UUID, expected_revision BIGINT, error_message TEXT, result_snapshot TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
             "CREATE UNIQUE INDEX ON module_operations (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL",
             "CREATE TEMP TABLE module_operation_override_states (operation_id UUID PRIMARY KEY, previous_override_enabled BOOLEAN, requested_override_enabled BOOLEAN)",
-            "CREATE TEMP TABLE tenant_modules (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, enabled BOOLEAN, allowed BOOLEAN NOT NULL DEFAULT TRUE, settings JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (tenant_id, module_slug))",
+            "CREATE TEMP TABLE tenant_modules (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, enabled BOOLEAN, allowed BOOLEAN NOT NULL DEFAULT TRUE, settings JSONB NOT NULL DEFAULT '{}'::jsonb, settings_schema_digest TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (tenant_id, module_slug))",
+            "CREATE TEMP TABLE module_static_distribution_rollout_state (state_id TEXT PRIMARY KEY, revision BIGINT NOT NULL, desired_rollout_id UUID, observed_rollout_id UUID)",
+            "INSERT INTO module_static_distribution_rollout_state VALUES ('current', 0, NULL, NULL)",
             "CREATE TEMP TABLE module_static_tenant_lifecycle (tenant_id UUID NOT NULL, module_slug TEXT NOT NULL, revision BIGINT NOT NULL, active_idempotency_key UUID, active_claimed_at TIMESTAMPTZ, claim_owner TEXT NOT NULL DEFAULT 'journal', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (tenant_id, module_slug))",
             "CREATE TEMP TABLE module_transition_checkpoints (operation_id UUID PRIMARY KEY, revision BIGINT NOT NULL, module_slug TEXT NOT NULL, tenant_id UUID, predecessor_digest TEXT, candidate_digest TEXT NOT NULL, state JSONB NOT NULL, security_epoch BIGINT NOT NULL, fences JSONB NOT NULL, recovery_attempt_count INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL)",
             "CREATE TEMP TABLE module_artifact_activation_locks (scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL, PRIMARY KEY (scope_kind, scope_tenant_key, slug))",
@@ -2580,6 +2698,7 @@ mod tests {
                 module_slug: "optional_test".into(),
                 settings: settings.clone(),
             },
+            None,
         )
         .await
         .unwrap();

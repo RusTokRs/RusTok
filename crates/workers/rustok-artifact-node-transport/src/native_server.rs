@@ -693,6 +693,9 @@ fn native_owner_status(error: ModuleStaticDistributionRolloutError) -> Status {
         Error::AuthorizationDenied(_) => {
             Status::permission_denied("native rollout authorization was denied")
         }
+        Error::LifecycleHookInProgress => {
+            Status::aborted("an unresolved lifecycle hook blocks the native rollout")
+        }
         Error::ClaimConflict
         | Error::ObservationRevisionConflict { .. }
         | Error::IdempotencyConflict

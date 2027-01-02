@@ -209,6 +209,7 @@ pub(crate) async fn sqlite_settings_receipt_fixture(tenants: &[Uuid]) -> Databas
         .up(&SchemaManager::new(&db))
         .await
         .unwrap();
+    crate::distribution_rollout::install_unmanaged_rollout_fixture(&db).await;
     db
 }
 

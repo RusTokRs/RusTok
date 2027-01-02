@@ -418,6 +418,12 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
         content = (forum / name).read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
         if "tenant.default_locale" in content or "TenantContext" in content:
             errors.append(f"Forum {name}: use the shared operator admission and host locale.")
+    reaction = (forum / "reaction_subject.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+    if re.search(r"\btenant_id\s*:\s*Uuid\b|Statement::from_string|::Column::TenantId", reaction):
+        errors.append("Forum Reactions: native owner must use admitted bound rows.")
+    recipient = (forum / "notification_recipient.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+    if not re.search(r"pub async fn resolve\([^)]*storage:\s*StorageScope", recipient):
+        errors.append("Forum notification recipient resolver: pass the admitted binding.")
     # Import/export orchestration is native, not a second caller-supplied
     # partition field. The serialized export fragment remains the wire adapter.
     for name, expected_count in (

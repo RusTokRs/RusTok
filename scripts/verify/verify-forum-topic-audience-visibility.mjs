@@ -121,9 +121,9 @@ for (const marker of [
   "pub async fn is_topic_visible(",
   "ForumTopicVisibilityScope::storefront_for_viewer(",
   "ForumTopicVisibilityService::new(self.db.clone())",
-  ".is_topic_visible(tenant_id, topic_id, &scope)",
-  "find_topic(&self.db, tenant_id, topic_id)",
-  "load_policy_for_topic(connection, tenant_id, topic)",
+  ".is_topic_visible(storage, topic_id, &scope)",
+  "find_topic(&self.db, storage, topic_id)",
+  "let policy = load_policy_for_topic_with_port(",
   "for layer in &policy.inherited_category_layers",
   "policy.configured_constraints",
   ".resolve_for_constraints(",
@@ -154,8 +154,8 @@ for (const forbidden of [
   rejectText(owner, forbidden, `exact richer topic visibility owner must reuse policy owners instead of direct storage access ${forbidden}`);
 }
 
-const baseIndex = owner.indexOf(".is_topic_visible(tenant_id, topic_id, &scope)");
-const policyIndex = owner.indexOf("load_policy_for_topic(connection, tenant_id, topic)");
+const baseIndex = owner.indexOf(".is_topic_visible(storage, topic_id, &scope)");
+const policyIndex = owner.indexOf("let policy = load_policy_for_topic_with_port(");
 const providerIndex = owner.indexOf(".resolve_for_constraints(");
 if (baseIndex < 0 || policyIndex < 0 || baseIndex > policyIndex) {
   failures.push("current exact storefront visibility must run before richer policy materialization");
@@ -167,9 +167,9 @@ if (baseIndex < 0 || providerIndex < 0 || baseIndex > providerIndex) {
 for (const marker of [
   "pub struct ForumTopicVisibilityService",
   "pub async fn is_topic_visible",
-  "self.hidden_category_ids_for_scope(tenant_id, scope)",
+  "self.hidden_category_ids_for_scope(storage, scope)",
   "forum_topic::Column::Status.eq(TopicStatus::Open)",
-  "all_topic_channel_access_subquery(tenant_id)",
+  "all_topic_channel_access_subquery(storage)",
 ]) {
   requireText(baseOwner, marker, `base topic visibility owner is missing ${marker}`);
 }
@@ -201,9 +201,9 @@ for (const marker of [
   "ForumTopicAudienceVisibilityService",
   "async fn load_topic_for_viewer(",
   "ForumTopicAudienceVisibilityService::new(self.db.clone(), self.facts_port.clone())",
-  ".is_topic_visible(tenant_id, topic_id, None, viewer)",
-  "async fn load_public_topic(",
-  "ForumTopicAudienceViewer::public()",
+  ".is_topic_visible(storage, topic_id, None, viewer)",
+  "fn selected_recipient_context(",
+  "NotificationProviderError::CapabilityUnavailable { retryable: true }",
   "async fn resolve_recipient_viewer(",
   "async fn load_mention_target_for_recipient(",
   "async fn topic_subscription_recipient_visible(",
@@ -258,7 +258,8 @@ for (const marker of [
 }
 for (const marker of [
   "topic_subscription_audience_filters_exact_recipients_before_cursor_progress",
-  "deny_user_ids: vec![denied_first, denied_fourth]",
+  "deny_user_ids: vec![denied_fourth]",
+  "revoked_topic_read: denied_first",
   "first_page.recipients().is_empty()",
   "BTreeSet::from([allowed_third, allowed_fifth])",
 ]) {

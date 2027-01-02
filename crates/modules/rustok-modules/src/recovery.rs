@@ -345,6 +345,14 @@ pub(crate) async fn retry_failed_post_hook_operation(
         .catalog()
         .get(&plan.module_slug)
         .ok_or_else(|| ModuleOperationRecoveryError::NotRetryable("unknown_module".to_string()))?;
+    let rollout_revision = crate::lifecycle_transition_fence::native_write_revision(db, definition)
+        .await
+        .map_err(|error| match error {
+            crate::lifecycle_transition_fence::LifecycleAdmissionError::TransitionInProgress => {
+                ModuleOperationRecoveryError::NotRetryable("release_transition_unresolved".into())
+            }
+            error => ModuleOperationRecoveryError::Persistence(error.to_string()),
+        })?;
     let operation = match ModuleOperationJournal::record_idempotent(db, journal_request)
         .await
         .map_err(|error| match error {
@@ -366,6 +374,7 @@ pub(crate) async fn retry_failed_post_hook_operation(
         request.expected_revision,
         request.context.idempotency_key,
         plan.requested_enabled,
+        rollout_revision,
     )
     .await
     {

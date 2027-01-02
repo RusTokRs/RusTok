@@ -73,6 +73,9 @@ impl ForumNotificationRecipientContextPort for RecordingRecipientContextPort {
         };
         if clear {
             SubscriptionService::new(self.db.clone())
+                .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+                    self.db.clone(),
+                ))
                 .clear_category_subscription(
                     rustok_api::StorageScope::try_from(request.tenant_id).unwrap(),
                     self.category_id,
@@ -105,6 +108,7 @@ impl ForumNotificationRecipientContextPort for RecordingRecipientContextPort {
         if request.recipient_id != self.revoked_topic_read {
             recipient = recipient.with_claim(Permission::FORUM_TOPICS_READ.to_string());
         }
+        recipient.channel = context.channel;
         recipient.causation_id = context.causation_id;
         recipient.traceparent = context.traceparent;
         recipient.deadline_ms = context.deadline_ms;
@@ -127,6 +131,9 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
     let admin = SecurityContext::new(UserRole::Admin, Some(author_id));
 
     let category = CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             admin.clone(),
@@ -145,7 +152,9 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
         .await
         .expect("category should be created");
 
-    let subscriptions = SubscriptionService::new(db.clone());
+    let subscriptions = SubscriptionService::new(db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(db.clone()),
+    );
     for recipient_id in [
         denied_first,
         unavailable_second,
@@ -170,6 +179,7 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
     }
 
     let topic = TopicService::new(db.clone(), event_bus)
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(db.clone()))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .create(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
@@ -227,6 +237,9 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
     extensions.insert(recipient_port);
     let host = extensions.apply_to_host_runtime(
         rustok_api::HostRuntimeContext::new(db.clone())
+            .with_shared_value(rustok_distribution::in_process_forum_taxonomy_port(
+                db.clone(),
+            ))
             .with_shared_value(forum_public_settings::default_settings_reader()),
     );
     let providers = materialize_notification_source_registry(&mut extensions, &host)
@@ -244,6 +257,9 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
         .expect("public topic should materialize a descriptor");
 
     ForumTopicAudiencePolicyService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
         .set(
             rustok_api::StorageScope::try_from(tenant_id).expect("fixture storage"),
             topic.id,

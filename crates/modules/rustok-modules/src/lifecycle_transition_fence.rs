@@ -28,9 +28,34 @@ pub(crate) enum LifecycleAdmissionError {
     Database(String),
 }
 
+pub(crate) async fn native_write_revision(
+    db: &DatabaseConnection,
+    definition: &ModuleDefinition,
+) -> Result<Option<u64>, LifecycleAdmissionError> {
+    if matches!(definition.source, ModuleDefinitionSource::Artifact { .. }) {
+        return Ok(None);
+    }
+    crate::distribution_rollout::settings_write_revision(db)
+        .await
+        .map(Some)
+        .map_err(map_distribution_fence_error)
+}
+
+fn map_distribution_fence_error(
+    error: crate::settings_transition_fence::SettingsTransitionFenceError,
+) -> LifecycleAdmissionError {
+    match error {
+        crate::settings_transition_fence::SettingsTransitionFenceError::Database(message) => {
+            LifecycleAdmissionError::Database(message)
+        }
+        _ => LifecycleAdmissionError::TransitionInProgress,
+    }
+}
+
 /// Atomically checks for transitions and acquires a durable journal claim. The
 /// platform lock is always acquired before the aggregate row; it is released
 /// only after the claim transaction commits or rolls back.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn claim(
     db: &DatabaseConnection,
     tenant: Uuid,
@@ -39,6 +64,7 @@ pub(crate) async fn claim(
     revision: u64,
     key: Uuid,
     enabling: bool,
+    rollout_revision: Option<u64>,
 ) -> Result<(), LifecycleAdmissionError> {
     if definition.slug != slug {
         return Err(LifecycleAdmissionError::StaleDefinition);
@@ -50,6 +76,10 @@ pub(crate) async fn claim(
         crate::backend::set_tenant_scope(&tx, tenant)
             .await
             .map_err(|error| LifecycleAdmissionError::Database(error.to_string()))?;
+        if !matches!(definition.source, ModuleDefinitionSource::Artifact { .. }) {
+            crate::distribution_rollout::check_settings_write(&tx, rollout_revision)
+                .await.map_err(map_distribution_fence_error)?;
+        }
         crate::installation::acquire_artifact_activation_lock(
             &tx,
             &ModuleInstallationScope::Platform,
@@ -162,25 +192,8 @@ pub(crate) async fn has_journal_claim(
     scope: &ModuleInstallationScope,
     slug: &str,
 ) -> Result<bool, sea_orm::DbErr> {
+    prove_journal_claim_visibility(tx).await?;
     let backend = SupportedBackend::new(tx.get_database_backend())?;
-    if backend == SupportedBackend::Postgres {
-        // A tenant-filtered policy could silently hide another tenant's active
-        // journal claim from a platform transition. Until an auditable
-        // cross-tenant owner policy is part of the protocol, reject active RLS
-        // rather than treating an incomplete query as proof of no claims. The
-        // table reference also retains an AccessShareLock through the caller's
-        // transaction, preventing policy DDL between this check and the read.
-        let row = tx.query_one_raw(Statement::from_string(
-            backend.db_backend(),
-            "SELECT row_security_active('module_static_tenant_lifecycle'::regclass) AS enforced \
-             FROM (SELECT count(*) FROM module_static_tenant_lifecycle WHERE FALSE) AS locked".to_string(),
-        )).await?.ok_or_else(|| sea_orm::DbErr::Custom("could not verify lifecycle aggregate row security".to_string()))?;
-        if row.try_get::<bool>("", "enforced")? {
-            return Err(sea_orm::DbErr::Custom(
-                "lifecycle aggregate RLS visibility cannot be proven for the transition/serving fence".to_string(),
-            ));
-        }
-    }
     let mut values: Vec<sea_orm::Value> = vec![slug.into()];
     let tenant_filter = match (backend, scope) {
         (_, ModuleInstallationScope::Platform) => String::new(),
@@ -205,6 +218,45 @@ pub(crate) async fn has_journal_claim(
         ))
         .await?
         .is_some())
+}
+
+/// The caller holds the exclusive distribution head lock. Native claims
+/// acquire its shared lock before writing the lifecycle aggregate.
+pub(crate) async fn has_distribution_blocking_claim(
+    tx: &DatabaseTransaction,
+) -> Result<bool, sea_orm::DbErr> {
+    prove_journal_claim_visibility(tx).await?;
+    Ok(tx
+        .query_one_raw(Statement::from_string(
+            tx.get_database_backend(),
+            "SELECT 1 AS present FROM module_static_tenant_lifecycle \
+         WHERE active_idempotency_key IS NOT NULL AND claim_owner = 'journal' LIMIT 1",
+        ))
+        .await?
+        .is_some())
+}
+
+async fn prove_journal_claim_visibility(tx: &DatabaseTransaction) -> Result<(), sea_orm::DbErr> {
+    let backend = SupportedBackend::new(tx.get_database_backend())?;
+    if backend == SupportedBackend::Postgres {
+        // A tenant-filtered policy could silently hide another tenant's active
+        // journal claim from a platform transition. Until an auditable
+        // cross-tenant owner policy is part of the protocol, reject active RLS
+        // rather than treating an incomplete query as proof of no claims. The
+        // table reference also retains an AccessShareLock through the caller's
+        // transaction, preventing policy DDL between this check and the read.
+        let row = tx.query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            "SELECT row_security_active('module_static_tenant_lifecycle'::regclass) AS enforced \
+             FROM (SELECT count(*) FROM module_static_tenant_lifecycle WHERE FALSE) AS locked".to_string(),
+        )).await?.ok_or_else(|| sea_orm::DbErr::Custom("could not verify lifecycle aggregate row security".to_string()))?;
+        if row.try_get::<bool>("", "enforced")? {
+            return Err(sea_orm::DbErr::Custom(
+                "lifecycle aggregate RLS visibility cannot be proven for the transition/serving fence".to_string(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
