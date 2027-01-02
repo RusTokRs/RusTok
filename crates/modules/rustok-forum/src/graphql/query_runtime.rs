@@ -48,7 +48,8 @@ impl ForumContentQuery {
             &[Permission::FORUM_CATEGORIES_LIST],
             "Permission denied: forum_categories:list required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let tenant_id = storage.for_adapter();
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let requested_limit = pagination.requested_limit();
@@ -127,7 +128,8 @@ impl ForumContentQuery {
             &[Permission::FORUM_TOPICS_LIST],
             "Permission denied: forum_topics:list required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let tenant_id = storage.for_adapter();
         let requested_limit = per_page.map(|value| value.max(0) as u64);
         let per_page = match requested_limit {
@@ -228,7 +230,8 @@ impl ForumContentQuery {
             &[Permission::FORUM_CATEGORIES_READ],
             "Permission denied: forum_categories:read required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let tenant_id = storage.for_adapter();
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let audience_context = category_read_audience_port_context(
@@ -273,7 +276,8 @@ impl ForumContentQuery {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let tenant_id = storage.for_adapter();
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let audience_context = topic_read_audience_port_context(
@@ -330,7 +334,8 @@ impl ForumContentQuery {
             &[Permission::FORUM_REPLIES_LIST],
             "Permission denied: forum_replies:list required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let tenant_id = storage.for_adapter();
         let requested_limit = per_page.map(|value| value.max(0) as u64);
         let per_page = match requested_limit {

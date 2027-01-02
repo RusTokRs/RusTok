@@ -70,7 +70,7 @@ pub async fn get_category_tree(
         fallback_locale: Some(
             params
                 .fallback_locale
-                .unwrap_or_else(|| tenant.default_locale.clone()),
+                .unwrap_or_else(|| rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned()),
         ),
     };
     let context = category_read_audience_port_context(

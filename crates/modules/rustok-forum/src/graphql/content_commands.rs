@@ -91,7 +91,8 @@ impl ForumContentCommandMutation {
             &[Permission::FORUM_TOPICS_CREATE],
             "Permission denied: forum_topics:create required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = input.locale.as_str();
         let tenant_id = storage.for_adapter();
         let audience_context = topic_create_audience_port_context(
             ForumTopicCreateTransport::Graphql,
@@ -143,7 +144,8 @@ impl ForumContentCommandMutation {
             &[Permission::FORUM_TOPICS_UPDATE],
             "Permission denied: forum_topics:update required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = input.locale.as_str();
         let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<rustok_api::RequestContext>();
         let quote_context = topic_read_audience_port_context(
@@ -197,7 +199,8 @@ impl ForumContentCommandMutation {
             &[Permission::FORUM_REPLIES_CREATE],
             "Permission denied: forum_replies:create required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = input.locale.as_str();
         let tenant_id = storage.for_adapter();
         let audience_context = reply_create_audience_port_context(
             ForumReplyCreateTransport::Graphql,
@@ -245,7 +248,8 @@ impl ForumContentCommandMutation {
             &[Permission::FORUM_REPLIES_UPDATE],
             "Permission denied: forum_replies:update required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = input.locale.as_str();
         let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<rustok_api::RequestContext>();
         let quote_context = topic_read_audience_port_context(

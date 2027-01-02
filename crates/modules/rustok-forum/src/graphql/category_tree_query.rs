@@ -54,7 +54,8 @@ impl ForumCategoryTreeQuery {
             &[Permission::FORUM_CATEGORIES_LIST],
             "Permission denied: forum_categories:list required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let tenant_id = storage.for_adapter();
         let requested_locale = resolve_graphql_locale(ctx, locale.as_deref());
         let fallback_locale = fallback_locale.unwrap_or_else(|| default_locale.to_owned());

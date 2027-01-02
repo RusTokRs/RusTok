@@ -36,6 +36,7 @@ pub struct ForumQuoteContentReadService {
     audience_facts: Option<SharedForumAudienceFactsPort>,
     settings: ForumSettingsProviders,
     taxonomy_port: Arc<dyn ForumTaxonomyPort>,
+    publication: Option<rustok_api::SiteLocaleAdmission>,
 }
 
 impl ForumQuoteContentReadService {
@@ -48,7 +49,16 @@ impl ForumQuoteContentReadService {
             audience_facts,
             settings: ForumSettingsProviders::default(),
             taxonomy_port: Arc::new(crate::NoopForumTaxonomyPort),
+            publication: None,
         }
+    }
+
+    pub fn with_publication_locales(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.publication = policy.cloned();
+        self
     }
 
     pub fn with_settings_providers(mut self, settings: ForumSettingsProviders) -> Self {
@@ -161,6 +171,14 @@ impl ForumQuoteContentReadService {
         let Some(locale) = normalize_locale_tag(locale) else {
             return Ok(None);
         };
+        if !owner_read
+            && self.publication.as_ref().is_some_and(|policy| {
+                !channel_slug
+                    .is_some_and(|slug| policy.matches_publication(tenant_id, slug, &locale))
+            })
+        {
+            return Ok(None);
+        }
         let visibility =
             ForumTopicAudienceVisibilityService::new(self.db.clone(), self.audience_facts.clone())
                 .with_taxonomy_port(self.taxonomy_port.clone())

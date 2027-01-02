@@ -92,7 +92,7 @@ pub async fn list_unread_topics(
     let fallback_locale = query
         .fallback_locale
         .clone()
-        .or(Some(tenant.default_locale.clone()));
+        .or(Some(rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned()));
     query.fallback_locale = fallback_locale.clone();
     let audience_context = topic_read_audience_port_context(
         ForumTopicReadTransport::Rest,

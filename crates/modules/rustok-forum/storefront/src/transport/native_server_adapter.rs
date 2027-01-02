@@ -2427,6 +2427,24 @@ async fn resolve_quote_content_native(
     };
     let locale = normalize_locale_tag(locale.trim())
         .ok_or_else(|| ServerFnError::new("Quote content locale is invalid"))?;
+    let publication = if owner_read {
+        None
+    } else {
+        let storage = rustok_api::StorageScope::admitted(&tenant, auth.as_ref(), None)
+            .map_err(ServerFnError::new)?;
+        let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+            .await
+            .ok();
+        let Some(publication) = rustok_forum::ForumPublicationLocale::admit(
+            storage,
+            Some(&request),
+            admission.as_ref(),
+            Some(&locale),
+        ) else {
+            return Ok(None);
+        };
+        Some(publication)
+    };
     let db = runtime.db_clone();
     let service =
         ForumQuoteContentReadService::new(db, runtime.shared_get::<SharedForumAudienceFactsPort>())
@@ -2434,7 +2452,12 @@ async fn resolve_quote_content_native(
                 runtime.shared_get::<rustok_api::SharedStaticModuleSettingsReader>(),
                 runtime.shared_get::<rustok_api::SharedStaticModuleSettingsTransactionReader>(),
             ))
-            .with_taxonomy_port(forum_taxonomy_port(&runtime));
+            .with_taxonomy_port(forum_taxonomy_port(&runtime))
+            .with_publication_locales(
+                publication
+                    .as_ref()
+                    .and_then(|publication| publication.policy()),
+            );
 
     let response = if owner_read {
         let auth = auth.ok_or_else(|| ServerFnError::new("Authentication required"))?;

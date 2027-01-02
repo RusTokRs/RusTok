@@ -96,7 +96,7 @@ pub async fn list_replies(
     let effective_locale = filter
         .locale
         .as_deref()
-        .unwrap_or(binding.default_locale.as_str());
+        .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
     let audience_context = reply_read_audience_port_context(
         ForumReplyReadTransport::Rest,
         ForumReplyReadOperation::ReplyList,
@@ -115,7 +115,7 @@ pub async fn list_replies(
             audience_context,
             topic_id,
             filter,
-            Some(binding.default_locale.as_str()),
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
@@ -208,7 +208,7 @@ pub async fn get_reply(
             forum_security(&auth),
             audience_context,
             id,
-            Some(binding.default_locale.as_str()),
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;

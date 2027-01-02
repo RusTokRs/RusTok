@@ -70,7 +70,7 @@ pub async fn mark_topic_solution(
         tenant.id,
         &auth,
         Some(&request_context),
-        tenant.default_locale.as_str(),
+        rustok_api::PLATFORM_FALLBACK_LOCALE,
     )
     .map_err(crate::controllers::map_forum_error)?;
 
@@ -137,7 +137,7 @@ pub async fn clear_topic_solution(
         tenant.id,
         &auth,
         Some(&request_context),
-        tenant.default_locale.as_str(),
+        rustok_api::PLATFORM_FALLBACK_LOCALE,
     )
     .map_err(crate::controllers::map_forum_error)?;
 

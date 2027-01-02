@@ -150,7 +150,7 @@ pub async fn list_topics(
         filter
             .locale
             .as_deref()
-            .unwrap_or(binding.default_locale.as_str()),
+            .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE),
     )
     .map_err(crate::controllers::map_forum_error)?;
     let list_started_at = Instant::now();
@@ -160,7 +160,7 @@ pub async fn list_topics(
             forum_security(&auth),
             audience_context,
             filter,
-            Some(binding.default_locale.as_str()),
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
@@ -308,7 +308,7 @@ pub async fn get_topic(
             forum_security(&auth),
             audience_context,
             id,
-            Some(binding.default_locale.as_str()),
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
@@ -573,7 +573,7 @@ pub async fn subscribe_topic(
             forum_security(&auth),
             read_context,
             topic_id,
-            Some(tenant.default_locale.as_str()),
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;

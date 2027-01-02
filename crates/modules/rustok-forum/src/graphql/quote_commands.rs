@@ -70,7 +70,8 @@ impl ForumQuoteCommandMutation {
             &[Permission::FORUM_TOPICS_UPDATE],
             "Permission denied: forum_topics:update required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = input.locale.as_str();
         let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<rustok_api::RequestContext>();
         let quote_context = topic_read_audience_port_context(
@@ -113,7 +114,8 @@ impl ForumQuoteCommandMutation {
             &[Permission::FORUM_REPLIES_UPDATE],
             "Permission denied: forum_replies:update required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = input.locale.as_str();
         let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<rustok_api::RequestContext>();
         let quote_context = topic_read_audience_port_context(

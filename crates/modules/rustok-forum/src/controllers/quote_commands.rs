@@ -109,7 +109,7 @@ pub async fn set_topic_quotes(
         &auth,
         Some(&request_context),
         if request_context.locale.trim().is_empty() {
-            tenant.default_locale.as_str()
+            input.locale.as_str()
         } else {
             request_context.locale.as_str()
         },
@@ -183,7 +183,7 @@ pub async fn set_reply_quotes(
         &auth,
         Some(&request_context),
         if request_context.locale.trim().is_empty() {
-            tenant.default_locale.as_str()
+            input.locale.as_str()
         } else {
             request_context.locale.as_str()
         },

@@ -96,7 +96,7 @@ pub async fn list_categories(
             context,
             pagination.page,
             pagination.limit(),
-            Some(tenant.default_locale.as_str()),
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
@@ -180,7 +180,7 @@ pub async fn get_category(
             forum_security(&auth),
             context,
             id,
-            Some(tenant.default_locale.as_str()),
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
@@ -397,7 +397,7 @@ pub async fn subscribe_category(
             forum_security(&auth),
             context.clone(),
             id,
-            Some(tenant.default_locale.as_str()),
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;
@@ -468,7 +468,7 @@ pub async fn unsubscribe_category(
             forum_security(&auth),
             context.clone(),
             id,
-            Some(tenant.default_locale.as_str()),
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
         )
         .await
         .map_err(crate::controllers::map_forum_error)?;

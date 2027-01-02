@@ -1,5 +1,5 @@
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, Query, State},
     http::StatusCode,
 };
@@ -125,6 +125,7 @@ pub async fn get_public_quote_content(
     tenant: TenantContext,
     auth: OptionalAuthContext,
     request: RequestContext,
+    admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     Path((target_kind, target_id, revision_id)): Path<(String, Uuid, i64)>,
     Query(query): Query<ForumQuoteContentQuery>,
 ) -> HttpResult<Json<ForumQuoteContentResponse>> {
@@ -141,7 +142,20 @@ pub async fn get_public_quote_content(
     validate_quote_read_context(tenant.id, auth.0.as_ref(), Some(&request))
         .map_err(crate::controllers::map_forum_error)?;
     ensure_public_channel_enabled(&runtime, tenant.id, &request).await?;
-    let service = runtime.quote_content_read_service();
+    let storage =
+        rustok_api::StorageScope::admitted(&tenant, auth.0.as_ref(), None).map_err(|_| {
+            HttpError::forbidden("forum_storage_denied", "Forum storage admission refused")
+        })?;
+    let publication = crate::ForumPublicationLocale::admit(
+        storage,
+        Some(&request),
+        admission.as_ref().map(|proof| &proof.0),
+        Some(&locale),
+    )
+    .ok_or_else(not_found)?;
+    let service = runtime
+        .quote_content_read_service()
+        .with_publication_locales(publication.policy());
     let response = if let Some(auth) = auth.0.as_ref() {
         let context = topic_read_audience_port_context(
             ForumTopicReadTransport::Rest,

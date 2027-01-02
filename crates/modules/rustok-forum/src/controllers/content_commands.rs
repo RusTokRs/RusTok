@@ -63,7 +63,7 @@ pub async fn create_topic(
         binding.scope.for_adapter(),
         &auth,
         Some(&request_context),
-        binding.default_locale.as_str(),
+        input.locale.as_str(),
     )
     .map_err(command_error)?;
     let topic = runtime
@@ -122,7 +122,7 @@ pub async fn update_topic(
         &auth,
         Some(&request_context),
         if request_context.locale.trim().is_empty() {
-            binding.default_locale.as_str()
+            input.locale.as_str()
         } else {
             request_context.locale.as_str()
         },
@@ -176,7 +176,7 @@ pub async fn create_reply(
         binding.scope.for_adapter(),
         &auth,
         Some(&request_context),
-        binding.default_locale.as_str(),
+        input.locale.as_str(),
     )
     .map_err(command_error)?;
     let reply = runtime
@@ -236,7 +236,7 @@ pub async fn update_reply(
         &auth,
         Some(&request_context),
         if request_context.locale.trim().is_empty() {
-            binding.default_locale.as_str()
+            input.locale.as_str()
         } else {
             request_context.locale.as_str()
         },

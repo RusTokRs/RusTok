@@ -45,7 +45,8 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:create required",
         )?;
 
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = input.locale.as_str();
 
         let tenant_id = storage.for_adapter();
         let audience_context = topic_create_audience_port_context(
@@ -106,7 +107,8 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:update required",
         )?;
 
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = input.locale.as_str();
 
         let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<RequestContext>();
@@ -219,7 +221,8 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:manage required",
         )?;
 
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
 
         let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
@@ -258,7 +261,8 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:manage required",
         )?;
 
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
 
         let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
@@ -297,7 +301,8 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:manage required",
         )?;
 
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
 
         let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
@@ -329,7 +334,8 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:manage required",
         )?;
 
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
 
         let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
@@ -418,7 +424,8 @@ impl ForumContentMutation {
             "Permission denied: forum_replies:moderate required",
         )?;
 
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
 
         let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
@@ -461,7 +468,8 @@ impl ForumContentMutation {
             "Permission denied: forum_replies:moderate required",
         )?;
 
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
 
         let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
@@ -502,7 +510,8 @@ impl ForumContentMutation {
             "Permission denied: forum_categories:read required",
         )?;
 
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let context = category_read_audience_port_context(
             ForumCategoryReadTransport::Graphql,
             ForumCategoryReadOperation::Subscription,
@@ -550,7 +559,8 @@ impl ForumContentMutation {
             "Permission denied: forum_categories:read required",
         )?;
 
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let context = category_read_audience_port_context(
             ForumCategoryReadTransport::Graphql,
             ForumCategoryReadOperation::Subscription,
@@ -597,7 +607,8 @@ impl ForumContentMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let resolved_locale = locale.unwrap_or_else(|| default_locale.to_owned());
         let mut response = subscription_topic_response(
             ctx,
@@ -679,7 +690,8 @@ impl ForumContentMutation {
             "Permission denied: forum_replies:create required",
         )?;
 
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = input.locale.as_str();
 
         let tenant_id = storage.for_adapter();
         let audience_context = reply_create_audience_port_context(
@@ -759,7 +771,8 @@ impl ForumContentMutation {
             "Permission denied: forum_topics:read required",
         )?;
         let reason_code = parse_report_reason_code(&reason_code)?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let tenant_id = storage.for_adapter();
         let resolved_locale = locale.unwrap_or_else(|| default_locale.to_owned());
 
@@ -807,7 +820,8 @@ impl ForumContentMutation {
             "Permission denied: forum_replies:read required",
         )?;
         let reason_code = parse_report_reason_code(&reason_code)?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let tenant_id = storage.for_adapter();
         let resolved_locale = locale.unwrap_or_else(|| default_locale.to_owned());
 
@@ -852,7 +866,8 @@ impl ForumContentMutation {
             &[Permission::FORUM_TOPICS_READ],
             "Permission denied: forum_topics:read required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let resolved_locale = locale.unwrap_or_else(|| default_locale.to_owned());
 
         let write_context = topic_read_audience_port_context(
@@ -919,7 +934,8 @@ impl ForumContentMutation {
             &[Permission::FORUM_REPLIES_READ],
             "Permission denied: forum_replies:read required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let resolved_locale = locale.unwrap_or_else(|| default_locale.to_owned());
 
         let write_context = topic_read_audience_port_context(
@@ -985,7 +1001,8 @@ impl ForumContentMutation {
             .data::<AuthContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?
             .clone();
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,
@@ -1030,7 +1047,8 @@ impl ForumContentMutation {
             .data::<AuthContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?
             .clone();
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let tenant_id = storage.for_adapter();
         let audience_context = moderation_audience_port_context(
             ForumModerationTransport::Graphql,

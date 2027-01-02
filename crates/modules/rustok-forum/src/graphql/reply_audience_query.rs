@@ -43,7 +43,8 @@ impl ForumReplyAudienceQuery {
         )?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;
         let tenant_id = storage.for_adapter();
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let requested_limit = per_page.map(|value| value.max(0) as u64);

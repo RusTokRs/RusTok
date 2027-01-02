@@ -69,11 +69,21 @@ impl ForumQuoteContentQuery {
             .ok_or_else(|| crate::ForumError::Validation("Invalid quote content locale".into()))?;
         let target = content_target(target_kind, target_id);
         let runtime = super::forum_graphql_runtime(ctx);
-        let service = runtime.quote_content_read_service(db.clone());
         let request = ctx.data_opt::<RequestContext>();
         let auth = ctx.data_opt::<AuthContext>();
         validate_quote_read_context(tenant_id, auth, request)?;
         super::require_public_forum_channel_enabled(ctx).await?;
+        let Some(publication) = crate::ForumPublicationLocale::admit(
+            storage,
+            request,
+            ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
+            Some(&locale),
+        ) else {
+            return Ok(None);
+        };
+        let service = runtime
+            .quote_content_read_service(db.clone())
+            .with_publication_locales(publication.policy());
 
         let response = if let Some(auth) = auth {
             let context = topic_read_audience_port_context(

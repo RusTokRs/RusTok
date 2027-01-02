@@ -1365,6 +1365,58 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
         "fr"
     );
 
+    // Historical quotes assert their exact saved locale, rather than
+    // substituting an enabled fallback for the pinned revision.
+    let relation_revision = translated
+        .quote_revision_id
+        .as_ref()
+        .unwrap()
+        .parse::<i64>()
+        .unwrap();
+    let target = rustok_forum::ForumContentTarget::reply(reply_ids[2]);
+    let quote_reader = |policy: &rustok_api::SiteLocaleAdmission| {
+        rustok_forum::ForumQuoteContentReadService::new(runtime.db.clone(), None)
+            .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+                runtime.db.clone(),
+            ))
+            .with_settings_providers(settings.clone())
+            .with_publication_locales(Some(policy))
+    };
+    let selected = quote_reader(&warm)
+        .resolve_public_storefront_visible(tenant, target, relation_revision, "fr", Some("a"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected.locale, "fr");
+    assert_eq!(selected.content_plain_text, "Réponse traduite");
+    assert!(
+        quote_reader(&closed)
+            .resolve_public_storefront_visible(tenant, target, relation_revision, "fr", Some("a"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        quote_reader(&closed)
+            .resolve_public_storefront_visible(tenant, target, relation_revision, "en", Some("a"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        quote_reader(&warm)
+            .resolve_public_storefront_visible(tenant, target, relation_revision, "fr", Some("b"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let restored_quote = quote_reader(&restored)
+        .resolve_public_storefront_visible(tenant, target, relation_revision, "fr", Some("a"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected.snapshot_id, restored_quote.snapshot_id);
+
     runtime.static_settings_reader = None;
     assert!(
         topic_provider

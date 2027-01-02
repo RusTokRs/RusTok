@@ -105,7 +105,7 @@ pub(crate) async fn redirect_merged_topic(
             security,
             audience_context,
             resolution.canonical_topic_id,
-            Some(tenant.default_locale.as_str()),
+            Some(rustok_api::PLATFORM_FALLBACK_LOCALE),
         )
         .await
         .map_err(super::map_forum_error)?;
@@ -330,6 +330,103 @@ mod tests {
             canonical_topic_location(topic_id, None),
             format!("/api/forum/topics/{topic_id}")
         );
+    }
+
+    #[tokio::test]
+    async fn independent_rest_and_graphql_topic_reads_ignore_tenant_language() -> TestResult<()> {
+        use async_graphql::{EmptyMutation, EmptySubscription, Schema};
+        use rustok_api::HostRuntimeContext;
+        let (db, event_bus) = setup().await?;
+        let tenant_id = Uuid::new_v4();
+        let actor_id = Uuid::new_v4();
+        insert_user(&db, tenant_id, actor_id).await?;
+        let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
+        let category = create_category(&db, tenant_id, admin.clone()).await?;
+        let topic_id = create_topic(
+            &db,
+            &event_bus,
+            tenant_id,
+            category,
+            admin.clone(),
+            "locale",
+        )
+        .await?;
+        let storage = rustok_api::StorageScope::try_from(tenant_id)?;
+        TopicService::new(db.clone(), event_bus.clone())
+            .update(
+                storage,
+                topic_id,
+                admin,
+                crate::UpdateTopicInput {
+                    locale: "de".into(),
+                    title: Some("Deutsch".into()),
+                    body: Some(rustok_api::RichTextDocument::single_paragraph(
+                        "Deutscher Text",
+                    )),
+                    metadata: None,
+                    tags: None,
+                    channel_slugs: None,
+                },
+            )
+            .await?;
+        let runtime = ForumHttpRuntime::from_host(
+            &HostRuntimeContext::new(db.clone()).with_shared_value(event_bus.clone()),
+        )?;
+        let app = Router::new()
+            .route(
+                "/api/forum/topics/{id}",
+                get(crate::controllers::topics::get_topic),
+            )
+            .with_state(runtime);
+        let mut tenant = tenant_context(tenant_id);
+        // A divergent historical Tenant default must not supply a missing translation.
+        tenant.default_locale = "de".into();
+        let auth = auth_context(tenant_id, actor_id, vec![Permission::FORUM_TOPICS_READ]);
+        for (requested, expected) in [("fr", "en"), ("de", "de")] {
+            let response = app
+                .clone()
+                .oneshot(request(
+                    format!("/api/forum/topics/{topic_id}?locale={requested}"),
+                    tenant.clone(),
+                    auth.clone(),
+                ))
+                .await?;
+            assert_eq!(response.status(), StatusCode::OK);
+            let body: TopicResponse =
+                serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?;
+            assert_eq!(body.effective_locale, expected);
+        }
+
+        db.execute_unprepared("CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled INTEGER)").await?;
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?, 'forum', 1)",
+            [tenant_id.to_string().into()],
+        ))
+        .await?;
+        let host = HostRuntimeContext::new(db.clone()).with_shared_value(event_bus.clone());
+        let schema = Schema::build(
+            crate::ForumQuery::default(),
+            EmptyMutation,
+            EmptySubscription,
+        )
+        .data(db)
+        .data(event_bus)
+        .data(tenant)
+        .data(auth)
+        .data(crate::graphql::attach_schema_data(
+            &rustok_api::graphql::GraphqlRuntimeInputs::new(host),
+        )?)
+        .finish();
+        for (requested, expected) in [("fr", "en"), ("de", "de")] {
+            let response = schema.execute(format!("{{ forumTopic(id: \"{topic_id}\", locale: \"{requested}\") {{ effectiveLocale }} }}")).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            assert_eq!(
+                response.data.into_json()?["forumTopic"]["effectiveLocale"],
+                expected
+            );
+        }
+        Ok(())
     }
 
     #[tokio::test]
