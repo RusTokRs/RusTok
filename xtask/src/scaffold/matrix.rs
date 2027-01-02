@@ -273,6 +273,14 @@ fn verify_draft_report(
         .context("Missing operation results")?;
     ensure!(
         preview["plan"] == run["plan"]
+            && preview["fixture"] == run["fixture"]
+            && preview["selection_sha256"] == run["selection_sha256"]
+            && run["selection_sha256"]
+                .as_str()
+                .is_some_and(|value| value.len() == 64)
+            && run["plan"]["cargo_graphs"]
+                .as_array()
+                .is_some_and(|graphs| graphs.len() == expected.len())
             && preview["selected"] == expected_selection
             && run["selected"] == expected_selection
             && preview["owner_revision_sha256"] == run["owner_revision_sha256"]
@@ -301,6 +309,7 @@ fn generated_postgres_parity_preview(offline: bool) -> serde_json::Value {
     serde_json::json!({
         "profile": "generated-api-postgres-parity-only",
         "operation": "draft",
+        "reviewed_selection": "resolved graph and fixture digest pinned via --expect-selection; stale selection refused",
         "case": GENERATED_POSTGRES_PARITY_TEST,
         "fixture": GENERATED_API_FIXTURE,
         "dependency_graph": preview_cargo(offline, "tree", GENERATED_API_TREE_ARGS),
@@ -342,6 +351,7 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         "fixture": GENERATED_API_FIXTURE,
         "operation": DRAFT_CHECK,
         "operation_cases": GENERATED_DRAFT_CASES,
+        "reviewed_selection": "resolved graph and fixture digest pinned via --expect-selection; stale selection refused",
         "comparison_negative": { "command": parity_command,
             "expected_failure": "response field mismatch" },
         "comparison_restored": parity_command,
@@ -1328,6 +1338,23 @@ impl Matrix {
             .output()?;
         let report: serde_json::Value = serde_json::from_slice(&output.stdout)
             .context("Expected an API report from the disposable owner")?;
+        if !options.contains(&"--dry-run") {
+            // JSON consumers get the unchanged selection on stderr before
+            // the child test starts, and the final report on stdout. A
+            // failed comparison may append a diagnostic after the JSON.
+            let initial = serde_json::Deserializer::from_slice(&output.stderr)
+                .into_iter::<serde_json::Value>()
+                .next()
+                .context("Missing pre-execution API selection")??;
+            let mut executed = report.clone();
+            let object = executed.as_object_mut().context("Malformed API report")?;
+            object.remove("results");
+            object.remove("totals");
+            ensure!(
+                initial == executed,
+                "Pre-execution API selection differs from final report"
+            );
+        }
         ensure!(
             output.status.success() == success,
             "Unexpected draft result: {report}"
@@ -1335,9 +1362,26 @@ impl Matrix {
         Ok(report)
     }
 
+    fn execute_reviewed_draft(
+        &self,
+        command: &[&str],
+        flags: &[&str],
+        preview: &serde_json::Value,
+        success: bool,
+    ) -> Result<serde_json::Value> {
+        let selection = preview["selection_sha256"]
+            .as_str()
+            .context("Missing reviewed selection SHA-256")?;
+        self.draft_report(
+            command,
+            &[flags, &["--expect-selection", selection]].concat(),
+            success,
+        )
+    }
+
     fn verify_draft_operation(&self) -> Result<()> {
         let preview = self.draft_report(DRAFT_CHECK, &["--dry-run"], true)?;
-        let run = self.draft_report(DRAFT_CHECK, &[], true)?;
+        let run = self.execute_reviewed_draft(DRAFT_CHECK, &[], &preview, true)?;
         verify_draft_report(&preview, &run, &GENERATED_DRAFT_CASES)?;
         println!("{run}");
         let path = self
@@ -1358,7 +1402,25 @@ impl Matrix {
                 "title: String::from(\"wrong scaffold response title\"),",
             ),
         )?;
-        let negative = self.draft_report(DRAFT_CHECK, &["--parity"], false);
+        let negative = (|| -> Result<serde_json::Value> {
+            self.unchanged(
+                &[
+                    DRAFT_CHECK,
+                    &[
+                        "--expect-selection",
+                        preview["selection_sha256"]
+                            .as_str()
+                            .context("Missing reviewed digest")?,
+                    ],
+                ]
+                .concat(),
+                "Reviewed API selection changed",
+                false,
+            )?;
+            let negative_preview =
+                self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
+            self.execute_reviewed_draft(DRAFT_CHECK, &["--parity"], &negative_preview, false)
+        })();
         fs::write(path, original)?;
         let negative = negative?;
         ensure!(
@@ -1375,7 +1437,8 @@ impl Matrix {
         );
         println!("{negative}");
         let restored_preview = self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
-        let restored = self.draft_report(DRAFT_CHECK, &["--parity"], true)?;
+        let restored =
+            self.execute_reviewed_draft(DRAFT_CHECK, &["--parity"], &restored_preview, true)?;
         verify_draft_report(&restored_preview, &restored, &[GENERATED_DRAFT_CASES[2]])?;
         ensure!(
             restored["owner_revision_sha256"] == run["owner_revision_sha256"],
@@ -1397,7 +1460,7 @@ impl Matrix {
         let flags = POSTGRES_PARITY_FLAGS;
         let preview = self.draft_report(DRAFT_CHECK, &[flags, &["--dry-run"]].concat(), true)?;
         let expected = [("parity", GENERATED_POSTGRES_PARITY_TEST)];
-        let run = self.draft_report(DRAFT_CHECK, flags, true)?;
+        let run = self.execute_reviewed_draft(DRAFT_CHECK, flags, &preview, true)?;
         verify_draft_report(&preview, &run, &expected)?;
         ensure!(
             run["profile"] == "database"
@@ -1437,7 +1500,26 @@ impl Matrix {
                 "title: String::from(\"wrong scaffold response title\"),",
             ),
         )?;
-        let negative = self.draft_report(DRAFT_CHECK, flags, false);
+        let negative = (|| -> Result<serde_json::Value> {
+            self.unchanged(
+                &[
+                    DRAFT_CHECK,
+                    flags,
+                    &[
+                        "--expect-selection",
+                        preview["selection_sha256"]
+                            .as_str()
+                            .context("Missing reviewed digest")?,
+                    ],
+                ]
+                .concat(),
+                "Reviewed API selection changed",
+                false,
+            )?;
+            let negative_preview =
+                self.draft_report(DRAFT_CHECK, &[flags, &["--dry-run"]].concat(), true)?;
+            self.execute_reviewed_draft(DRAFT_CHECK, flags, &negative_preview, false)
+        })();
         fs::write(source, original)?;
         let negative = negative?;
         ensure!(
@@ -1449,7 +1531,7 @@ impl Matrix {
             "Expected exact PostgreSQL comparison disagreement, not fixture failure: {negative}"
         );
         println!("{negative}");
-        let restored = self.draft_report(DRAFT_CHECK, flags, true)?;
+        let restored = self.execute_reviewed_draft(DRAFT_CHECK, flags, &preview, true)?;
         verify_draft_report(&preview, &restored, &expected)?;
         println!("{restored}");
         Ok(())
@@ -1486,7 +1568,8 @@ impl Matrix {
             for command in owner_unreviewed_commands() {
                 self.unchanged(&command, "Unsupported API selection", false)?;
             }
-            let selected = self.draft_report(DRAFT_CHECK, &["--parity"], true)?;
+            let selected =
+                self.execute_reviewed_draft(DRAFT_CHECK, &["--parity"], &edited, true)?;
             verify_draft_report(&edited, &selected, &[GENERATED_DRAFT_CASES[2]])?;
             println!("{selected}");
             Ok(())
@@ -1554,7 +1637,7 @@ impl Matrix {
             ],
         )?;
         let preview = self.draft_report(GRAPHQL_ONLY_CHECK, &["--dry-run"], true)?;
-        let run = self.draft_report(GRAPHQL_ONLY_CHECK, &[], true)?;
+        let run = self.execute_reviewed_draft(GRAPHQL_ONLY_CHECK, &[], &preview, true)?;
         verify_draft_report(&preview, &run, &[GENERATED_DRAFT_CASES[0]])?;
         println!("{run}");
         for flags in [
@@ -2274,8 +2357,10 @@ mod generated_api_tests {
     fn generated_draft_report_requires_every_reviewed_case_once() {
         let selected = serde_json::to_value(GENERATED_DRAFT_CASES).unwrap();
         let preview = serde_json::json!({
-            "plan": {"commands": ["exact"]},
+            "plan": {"commands": ["exact"], "cargo_graphs": [1,2,3,4,5]},
             "selected": selected,
+            "fixture": {"features":["graphql","rest"]},
+            "selection_sha256": "b".repeat(64),
             "owner_revision_sha256": "a".repeat(64)
         });
         let mut run = preview.clone();
