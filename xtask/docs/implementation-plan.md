@@ -478,7 +478,7 @@ Implementation order for the scaffold maintainer:
    and resources) separate from comparison kind (contract, parity or
    shared-state direction). Select by owner, operation and applicable
    pair. Accept PostgreSQL only via the reviewed disposable path.
-5. [ ] Make preview and execution use the same resolved selection.
+5. [x] Make preview and execution use the same resolved selection.
    Show target, exact cases, features, migration owners, provider choices,
    services, client/host requirements and reasons for omissions before
    running. Reject unknown, conflicting or unsupported choices before
@@ -636,6 +636,65 @@ UI hosts and unrelated owners. Step 4 is closed; remaining preview/report
 requirements and separately authorized affected-case CI (steps 5–7)
 remain open. No overall scaffold matrix, full workspace tests, or CI
 workflow edits were performed.
+
+**Executed resolved operation preview and execution, 2027-01-02.**
+PR [#4986](https://github.com/RusTokRs/RusTok/pull/4986) tested code head
+`fb6758145ba12f95d4fc5579fb23fa6af0b676ef` (tree
+`fb271a22be71d2284208f787ae6d961bf53ce4b0`), Rust 1.100.1. Six exact
+xtask tests passed, covering selection digest and invalid choices,
+reviewed case/result drift, preview commands, emitted profiles and the
+Cargo graph command feature boundary.
+
+Operation preview and execution now both resolve the locked narrow
+Cargo graph only after validating the reviewed operation/target/filter.
+The stable `selection_sha256` binds exact cases and commands, selected
+migration owners/foundations, fixture/providers, features, external
+services, host/client requirements, omitted checks and reasons, owner
+revision, project manifest and lock SHA-256, and observed package/feature
+graph (excluding transient resolution timing). The graph is an observation,
+not a claim of linked package units. Use
+`module test <slug> --operation <name> --parity --dry-run --json` to review
+a comparison and the same selection without `--dry-run`, with
+`--expect-selection <selection_sha256>`, to reject stale selection before
+the test child is launched. With `--json` the initial selection is emitted
+on stderr before execution; stdout retains the final result JSON. The
+matrix verifies that the initial selection is identical to the final
+report without result/totals fields.
+
+Both `--generated-api-tests-only` and the isolated
+`--generated-api-postgres-parity-only --postgres` executed successfully
+from disposable source snapshot SHA-256
+`2d0fb9404a233117da551887c98574cb82c56ad6688cf2ab541642b2c6ab88db`.
+The generated draft owner revision was
+`1b5357c21553ad631616708d65306c48b4441b38085b9f2ab0eb9b2a7536afd0`.
+The SQLite all-five comparison preview and final execution shared selection
+`d1fbefe3966a84c2df353582d7d7bbf1eb6f706f758b4ff5ccd2c9ddc80f5fb9`
+and 479 unique package instances per exact command: 5 selected, 5 passed,
+zero failed/missing/unverified. The source mutation refused the old
+selection without changing the workspace; a fresh preview selected the
+negative case and reported the intended response-field mismatch, and
+restored parity passed 1/1. The edited-owner and GraphQL-only cases also
+passed 1/1 with pinned selections; the latter observed 478 package
+instances and the four unselected choices were refused. Identity omission,
+public GraphQL and independent title assertion controls remained green.
+
+On private PostgreSQL 17.12, the database/parity profile had an identical
+preview and execution selection
+`a27add23c1d230448e3694033b0ca5c102a279ee969a9efd38439dd5cb56d4e0`
+and 479 package instances. All four fixture databases and the two
+cross-transport directions ran inside the exact selected case, 1/1.
+Four incompatible selections refused. The same selection digest was
+rejected on edited owner source; fresh negative selection
+`1f619fa236aae9ab77a71d85c6497cce93220aab8f17bd2d076c65afe7c5a336`
+reported exactly one response-field mismatch. Restoration passed and
+recovered the original selection digest; final catalog contained only
+postgres, template0 and template1 and the server stopped. Both graphs
+omitted the default server, Distribution, UI hosts and unrelated owners;
+fixture report distinguished SQLite with no external service from the
+disposable loopback PostgreSQL dependency. Step 5 is closed. Step 6
+(report completeness and per-direction evidence) and separately authorized
+affected-case CI (step 7) remain open. No general workspace/matrix or new
+CI workflow was run.
 
 #### Existing generated API evidence
 
