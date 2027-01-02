@@ -472,7 +472,7 @@ Implementation order for the scaffold maintainer:
    empty selection or unrelated failure cannot satisfy this control.
    Prove a headless and single-interface profile still omit the other
    transport, unrelated services and UI hosts.
-4. [ ] Extend the existing planner for exact owner integration targets
+4. [x] Extend the existing planner for exact owner integration targets
    when required. The current Integration path expects a library case.
    Blog uses Cargo integration targets. Keep execution profile (fixtures
    and resources) separate from comparison kind (contract, parity or
@@ -585,6 +585,57 @@ omitted the server, Distribution, UI hosts and unrelated owners. Steps
 1–2 are closed from this and the preceding generated consumer evidence;
 steps 4–7 remain open. No PostgreSQL, general matrix, or CI workflow
 changes were selected.
+
+**Executed exact generated PostgreSQL draft parity, 2027-01-02.**
+PR [#4984](https://github.com/RusTokRs/RusTok/pull/4984) tested code head
+`751fbbf91e66195a1ebe72425ad25bdecf7afbab` (tree
+`8c59e2cd0e9c0f8bd8cf1819d5dc97ae466c167b`), Rust 1.100.1.
+Six exact xtask unit cases passed: PostgreSQL preview, emitted API profile
+metadata, existing Blog database fixture selection, invalid option refusal,
+loopback disposable URL restriction and the golden preview/application
+contract. The generated comparable draft recipe binds database execution
+to the independent comparison kind `parity`, with qualified case
+`graphql::rest::postgres_draft_parity` in directory integration target
+`record`, explicit features `graphql,rest`, owner-specific fixture URL,
+canonical supervisor and migration selections. The prior Blog aggregate
+database selection remains available; no new independent PostgreSQL Blog
+operation coverage is claimed.
+
+`cargo xtask module verify-scaffold --generated-api-postgres-parity-only`
+with `--dry-run` succeeded without a fixture after the server stopped;
+execution without the dedicated URL was refused before generation. Actual execution with
+`--postgres` selected only that one reviewed operation through
+`module test scaffold_matrix_localized --operation draft --profile database --parity --json`.
+The equivalent exact command on the disposable owner is
+`cargo test --locked -p rustok-scaffold-matrix-localized --no-default-features --features graphql,rest --test record graphql::rest::postgres_draft_parity -- --ignored --exact --show-output`.
+Source snapshot SHA-256
+`c1d142d84aaa8f417fb5c89dc96d7422067f101f826b11a9f0abcda579b9aaf2`;
+owner revision
+`88b5189a64cbfa32bf7161fb04061907c56a9c74a5b3e3805f77ffdfb5da67a5`.
+Private PostgreSQL 17.12 used four independent, exclusively created
+databases with identity, Outbox, generated owner and the three reviewed
+Modules migrations. Both wire contracts and both cross-transport read-back
+directions run inside the one named parity case, with exact projection,
+denials, tenant isolation and row/translation/event counts checked by the
+owner. The report selected parity 1/1, with equal preview and execution
+plan/revision. Unsupported separate REST, GraphQL, REST-to-GraphQL and
+SQLite case selections refused without source mutation (4/4). They are
+not separate reviewed PostgreSQL cases. The disposable GraphQL title
+regression returned one failed comparison of category
+`response field mismatch`, not an unavailable fixture or empty match;
+the restored identical case passed 1/1 at the original revision. The
+canonical supervisor cleaned all test databases; final catalog contained
+only postgres, template0 and template1, then the private server stopped.
+
+The shared fixture change was also exercised by the selected
+`--generated-api-tests-only` SQLite regression: five draft cases 5/5,
+negative/restored parity, edited-owner controls, identity/GraphQL-only
+omissions, GraphQL-only 1/1, public GraphQL 1/1, and independent title
+negative passed. Both selected graphs omitted default server, Distribution,
+UI hosts and unrelated owners. Step 4 is closed; remaining preview/report
+requirements and separately authorized affected-case CI (steps 5–7)
+remain open. No overall scaffold matrix, full workspace tests, or CI
+workflow edits were performed.
 
 #### Existing generated API evidence
 
