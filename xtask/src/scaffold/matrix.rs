@@ -287,6 +287,14 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
     } else {
         Vec::new()
     };
+    let parity_command = [DRAFT_CHECK, &["--parity"]].concat();
+    let refused = [
+        &["--contract", "rest", "--dry-run"][..],
+        &["--parity", "--dry-run"],
+        &["--cross-transport", "rest-to-graphql", "--dry-run"],
+        &["--cross-transport", "graphql-to-rest", "--dry-run"],
+    ]
+    .map(|flags| [GRAPHQL_ONLY_CHECK, flags].concat());
     serde_json::json!({
         "profile": "generated-api-tests-only",
         "owner_package": GENERATED_API_OWNER,
@@ -295,19 +303,14 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         "fixture": GENERATED_API_FIXTURE,
         "operation": DRAFT_CHECK,
         "operation_cases": GENERATED_DRAFT_CASES,
-        "comparison_negative": { "command": [DRAFT_CHECK, &["--parity"]].concat(),
+        "comparison_negative": { "command": parity_command,
             "expected_failure": "response field mismatch" },
-        "comparison_restored": [DRAFT_CHECK, &["--parity"]].concat(),
+        "comparison_restored": parity_command,
         "omission_controls": {
             "identity_fixture": IDENTITY_API_FIXTURE,
             "graphql_only_fixture": GRAPHQL_ONLY_FIXTURE,
             "graphql_only_positive": GRAPHQL_ONLY_CHECK,
-            "graphql_only_refused": [
-                [GRAPHQL_ONLY_CHECK, &["--contract", "rest", "--dry-run"]].concat(),
-                [GRAPHQL_ONLY_CHECK, &["--parity", "--dry-run"]].concat(),
-                [GRAPHQL_ONLY_CHECK, &["--cross-transport", "rest-to-graphql", "--dry-run"]].concat(),
-                [GRAPHQL_ONLY_CHECK, &["--cross-transport", "graphql-to-rest", "--dry-run"]].concat()
-            ]
+            "graphql_only_refused": refused
         },
         "database": if postgres {
             "disposable in-memory SQLite and two exclusively created PostgreSQL databases"
