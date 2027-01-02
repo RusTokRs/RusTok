@@ -6,7 +6,8 @@ import { DEFAULT_THEME, META_THEME_COLORS } from '@/shared/lib/themes/theme.conf
 import ThemeProvider from '@/shared/lib/themes/theme-provider';
 import { cn } from '@/shared/lib/utils';
 import type { Metadata, Viewport } from 'next';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
+import { CSP_NONCE_HEADER, isValidCspNonce } from '@rustok/next-security';
 import { FluentProvider } from '@rustok/next-fluent/client';
 import { getLocale, getMessages } from '@rustok/next-fluent/server';
 import '@/i18n/request';
@@ -27,6 +28,8 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const headerNonce = (await headers()).get(CSP_NONCE_HEADER);
+  const nonce = isValidCspNonce(headerNonce) ? headerNonce : undefined;
   const cookieStore = await cookies();
   const activeThemeValue = cookieStore.get('active_theme')?.value;
   const themeToApply = activeThemeValue || DEFAULT_THEME;
@@ -45,6 +48,7 @@ export default async function RootLayout({
         <FluentProvider messages={messages} locale={locale}>
           <NuqsAdapter>
             <ThemeProvider
+              nonce={nonce}
               attribute='class'
               defaultTheme='system'
               enableSystem

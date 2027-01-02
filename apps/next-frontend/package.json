@@ -46,6 +46,7 @@
     "@rustok/cart-frontend": "file:./packages/rustok-cart",
     "@rustok/comments-frontend": "file:./packages/rustok-comments",
     "@rustok/forum-frontend": "file:./packages/rustok-forum",
+    "@rustok/next-security": "file:../../packages/rustok-next-security",
     "@rustok/next-fluent": "github:RusTokRs/next-fluent#87ec3d224203dbae5e911938c43763df1b05fcb4",
     "@rustok/notifications-frontend": "file:./packages/rustok-notifications",
     "@rustok/order-frontend": "file:./packages/rustok-order",

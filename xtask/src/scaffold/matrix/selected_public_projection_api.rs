@@ -21,6 +21,13 @@ const SUPPORT: &str = include_str!("selected_public_projection_support.rs.in");
 pub(super) const WIRE: &str = include_str!("selected_public_projection_wire.rs.in");
 pub(super) const CONTROL: &str = include_str!("selected_public_projection_control.rs.in");
 const EXPECTED_FAILURE: &str = "generated actual mounted Index title";
+const LOCALE_FAILURE: &str = "generated selected native Channel locale admission";
+const LOCALE_MARKER: &str = r#"selected.locale = SiteLocaleAdmission::resolve(
+        Some(admission),
+        locale,
+        Some(&request.locale),
+        admission.default_locale(),
+    );"#;
 
 fn test_args(manifest: &str) -> Vec<&str> {
     vec![
@@ -58,12 +65,13 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
         "requires_postgres": true,
         "postgres_selected": postgres,
         "external_services": [format!("explicit disposable PostgreSQL with CREATE DATABASE and pg_trgm via {GENERATED_POSTGRES_URL}")],
-        "providers": ["selected rustok-distribution native generated owner", "actual PostgreSQL Index and Search projection sources and query ports", "actual Channel and database module settings", "explicit fixture effective policy and request/channel context"],
+        "providers": ["selected rustok-distribution native generated owner", "actual PostgreSQL Index and Search projection sources and query ports", "actual Channel and database module settings", "explicit fixture effective policy and exact Channel language projection"],
         "delivery": "direct replay of persisted owner envelopes into actual registered listeners; not broker/relay or default host evidence",
         "lock_resolution_graph": cargo("tree", &port_api::external_graph(manifest)[1..]),
         "feature_graph": cargo("tree", &features_args(manifest)),
         "positive": positive,
-        "negative": {"mutation": "replace generated mounted native response title mapping", "command": positive, "expected_failure": EXPECTED_FAILURE}
+        "negative": {"mutation": "replace generated mounted native response title mapping", "command": positive, "expected_failure": EXPECTED_FAILURE},
+        "locale_negative": {"mutation": "bypass generated native Channel locale selection before real Index/Search dispatch", "command": positive, "expected_failure": LOCALE_FAILURE}
     })
 }
 
@@ -341,6 +349,42 @@ impl Matrix {
         println!(
             "Generated selected projection transport regression rejected by real Index response assertion."
         );
+
+        let path = self
+            .source
+            .join("crates/modules")
+            .join(OWNER)
+            .join("src/services/record/public_list.rs");
+        let original = fs::read_to_string(&path)?;
+        ensure!(
+            original.matches(LOCALE_MARKER).count() == 1,
+            "Expected one native public locale selection marker"
+        );
+        fs::write(
+            &path,
+            original.replace(
+                LOCALE_MARKER,
+                "selected.locale = locale.unwrap_or(admission.default_locale()).to_owned();",
+            ),
+        )?;
+        let result = self.cargo_process("test").args(&args).output();
+        fs::write(path, original)?;
+        let result = result?;
+        let log = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        ensure!(
+            !result.status.success()
+                && log.contains(&format!("test {CASE} ... FAILED"))
+                && log.contains("test result: FAILED. 0 passed; 1 failed")
+                && log.contains(LOCALE_FAILURE),
+            "Expected real projection locale admission assertion:\n{log}"
+        );
+        println!(
+            "Generated selected projection locale bypass rejected by real Index response assertion."
+        );
         Ok(())
     }
 }
@@ -354,6 +398,10 @@ mod tests {
         assert_eq!(plan["requires_postgres"], true);
         assert_eq!(plan["postgres_selected"], false);
         assert_eq!(plan["positive"], plan["negative"]["command"]);
+        assert_eq!(plan["positive"], plan["locale_negative"]["command"]);
+        assert_eq!(plan["locale_negative"]["expected_failure"], LOCALE_FAILURE);
+        assert!(include_str!("../persistence/public_list.rs.in").contains(LOCALE_MARKER));
+        assert!(SOURCE.contains(LOCALE_FAILURE));
         assert!(
             plan["positive"]
                 .as_array()

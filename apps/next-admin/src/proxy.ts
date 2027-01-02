@@ -1,5 +1,6 @@
 // Next.js 16 Proxy entry point.
 import { auth } from '@/auth';
+import { adminDocumentCsp } from '@/shared/security/admin-csp';
 import {
   adminSignInHref,
   withoutAuthJsSessionCookieWrites
@@ -23,7 +24,12 @@ const authenticatedProxy = auth((req, _event: NextFetchEvent) => {
     hasSessionIdentity && sessionUser?.emailVerificationRequired === true;
   const isAuthenticated =
     hasSessionIdentity && sessionUser?.emailVerificationRequired === false;
-  const requestHeaders = new Headers(req.headers);
+  const { headers: requestHeaders, policy } = adminDocumentCsp(
+    nextUrl.pathname,
+    req.headers,
+    process.env.NODE_ENV === 'production',
+    process.env.RUSTOK_STRICT_CSP === '1'
+  );
   const locale = resolveEffectiveLocale({
     query: req.nextUrl.searchParams.get('locale'),
     cookie: req.cookies.get(LOCALE_COOKIE)?.value,
@@ -59,11 +65,16 @@ const authenticatedProxy = auth((req, _event: NextFetchEvent) => {
     return NextResponse.redirect(new URL(destination, req.url));
   }
 
-  return NextResponse.next({
+  const response = NextResponse.next({
     request: {
       headers: requestHeaders
     }
   });
+  if (policy) {
+    response.headers.set(policy.name, policy.value);
+    response.headers.set('Cache-Control', 'private, no-store');
+  }
+  return response;
 });
 
 // The Auth.js wrapper appends its session cookies *after* the callback.
@@ -80,6 +91,7 @@ export default async function proxy(
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|api/auth|richtext/frame).*)'
+    '/',
+    '/((?!_next(?:/|$)|_vercel(?:/|$)|favicon\\.ico$|api/auth(?:/|$)|richtext/frame(?:/|$)).*)'
   ]
 };

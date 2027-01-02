@@ -61,8 +61,17 @@ messages through it, and upload operations use the promise API. The root
 Toaster uses normal CSS flow, localized dismissal and accessible messages;
 timer lifetime pauses on hover, focus and document visibility.
 No runtime toast stylesheet or dynamic positioning is used.
-This is not full admin CSP enforcement: framework and next-themes nonce
-integration and authenticated interaction/deployment validation remain open.
+The Next proxy now issues one request-local nonce and forwards the strict
+target CSP to the renderer, including next-themes. In production the
+response policy is **report-only** by default while authenticated dashboard
+and third-party interaction evidence is incomplete. Set
+`RUSTOK_STRICT_CSP=1` to enforce the same policy in controlled production-like
+validation; no unsafe-inline, eval or plaintext connection source in that
+production policy. Development remains unprotected unless opted in, with
+dev-only eval/WebSockets. Nonce-bearing documents are private/no-store.
+The richtext frame retains its separate isolated policy.
+Full authenticated interaction, default enforcement and deployed evidence
+remain open.
 
 ## Docs
 

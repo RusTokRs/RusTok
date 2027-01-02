@@ -536,7 +536,12 @@ The native generated Search source carries the owner revision and verifies
 locale, revision and title through its exact owner reader before exposing a
 projection hit; ID-only candidates cannot establish visibility.
 The dependency graph excludes unrelated owners and non-durable test fallback.
-The negative control changes the generated mounted title mapping.
+The selected fixture also narrows its exact Channel language projection:
+a disabled French preference must select the real English Index/Search
+rows, missing or foreign projections must refuse, and a French continuation
+must not be accepted for English. The two negative controls change the
+mounted title mapping and bypass Channel locale selection before provider
+dispatch.
 Use `--dry-run` to inspect the exact test, dependency graph and disposable
 PostgreSQL requirements (`pg_trgm`). This does not test broker
 delivery, host middleware or remote projection providers.

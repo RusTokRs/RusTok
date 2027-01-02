@@ -9,7 +9,7 @@
  */
 
 import { headers } from "next/headers";
-import { CSP_NONCE_HEADER, isValidCspNonce } from "./csp";
+import { CSP_NONCE_HEADER, isValidCspNonce } from "@rustok/next-security";
 
 /**
  * Reads the request-local nonce the proxy issued. A missing, malformed or

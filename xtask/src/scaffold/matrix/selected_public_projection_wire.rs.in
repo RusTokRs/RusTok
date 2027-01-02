@@ -85,18 +85,50 @@ fn context(tenant: Uuid, channel: Option<Uuid>) -> RequestContext {
 // locale middleware). The two admitted locales allow the existing cursor
 // cross-locale refusal control to exercise a different legitimate locale.
 fn site_admission(tenant: Uuid, channel: Uuid) -> rustok_api::SiteLocaleAdmission {
-    rustok_api::SiteLocaleAdmission::new(["en", "fr"], "en".into())
-        .with_channel_policy(rustok_api::ChannelPublicationScope {
-            tenant_id: tenant, channel_id: channel, slug: channel.to_string(), revision: 1,
-        }, Default::default()).unwrap()
+    site_admission_for(tenant, channel, &["en", "fr"])
+}
+
+fn site_admission_for(
+    tenant: Uuid,
+    channel: Uuid,
+    enabled: &[&str],
+) -> rustok_api::SiteLocaleAdmission {
+    rustok_api::SiteLocaleAdmission::new(enabled.iter().copied(), "en".into())
+        .with_channel_policy(
+            rustok_api::ChannelPublicationScope {
+                tenant_id: tenant,
+                channel_id: channel,
+                slug: channel.to_string(),
+                revision: 1,
+            },
+            Default::default(),
+        )
+        .unwrap()
 }
 
 fn list_request(tenant: Uuid, channel: Option<Uuid>, vars: Value) -> GraphqlRequest {
+    list_request_with_admission(
+        tenant,
+        channel,
+        vars,
+        channel.map(|id| site_admission(tenant, id)),
+    )
+}
+
+fn list_request_with_admission(
+    tenant: Uuid,
+    channel: Option<Uuid>,
+    vars: Value,
+    admission: Option<rustok_api::SiteLocaleAdmission>,
+) -> GraphqlRequest {
     let request = GraphqlRequest::new(LIST_DOCUMENT)
         .variables(Variables::from_json(vars))
         .data(tenant_context(tenant))
         .data(context(tenant, channel));
-    match channel { Some(id) => request.data(site_admission(tenant, id)), None => request }
+    match admission {
+        Some(policy) => request.data(policy),
+        None => request,
+    }
 }
 
 fn detail_request(tenant: Uuid, channel: Uuid, id: Uuid) -> GraphqlRequest {
@@ -160,6 +192,25 @@ async fn http(
     route: Value,
     expected: StatusCode,
 ) -> rustok_test_utils::response::axum::CollectedResponse {
+    http_with_admission(
+        host,
+        tenant,
+        channel,
+        route,
+        expected,
+        channel.map(|id| site_admission(tenant, id)),
+    )
+    .await
+}
+
+async fn http_with_admission(
+    host: HostRuntimeContext,
+    tenant: Uuid,
+    channel: Option<Uuid>,
+    route: Value,
+    expected: StatusCode,
+    admission: Option<rustok_api::SiteLocaleAdmission>,
+) -> rustok_test_utils::response::axum::CollectedResponse {
     let mut request = Request::post(ENDPOINT)
         .header("content-type", "application/json")
         .header("accept", "application/json")
@@ -184,7 +235,9 @@ async fn http(
                 resolution_source: ChannelResolutionSource::Host,
                 resolution_trace: Vec::new(),
             }));
-        request.extensions_mut().insert(site_admission(tenant, id));
+    }
+    if let Some(policy) = admission {
+        request.extensions_mut().insert(policy);
     }
     request.extensions_mut().insert(ResolvedRequestLocale {
         requested_locale: Some("en".into()),
