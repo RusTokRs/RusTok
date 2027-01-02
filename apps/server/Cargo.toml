@@ -400,6 +400,8 @@ rustok-modules = { workspace = true, features = ["test-support"] }
 jsonwebtoken.workspace = true
 tower = { workspace = true, features = ["util"] }
 tokio = { workspace = true, features = ["test-util"] }
+# Loopback client for actual GraphQL WebSocket upgrade tests (matches Axum).
+tokio-tungstenite = "=0.29.0"
 serial_test = "4.0"
 rustok-test-utils = { workspace = true, features = ["test-transport-fallback", "jwt", "translation"] }
 rustok-translation-admin = { path = "../../crates/modules/rustok-translation/admin", default-features = false, features = ["ssr"] }

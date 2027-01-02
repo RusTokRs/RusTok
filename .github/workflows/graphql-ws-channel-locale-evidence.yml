@@ -1,0 +1,85 @@
+name: GraphQL WebSocket Channel locale evidence
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/graphql-ws-channel-locale-evidence.yml"
+      - "apps/server/src/controllers/graphql_ws_channel_locale_tests.rs"
+      - "apps/server/src/controllers/graphql.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selected-transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "4"
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: channel-host-locale-evidence
+          cache-on-failure: true
+      - name: Run only the real WebSocket Channel locale contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git rev-parse HEAD)" = "$expected"
+          case='controllers::graphql::ws_channel_locale_tests::real_graphql_ws_channel_policy_change_closes_and_readmits'
+          cargo test --locked -p rustok-server --no-default-features --lib "$case" -- --exact 2>&1 | tee "$RUNNER_TEMP/ws-locale.log"
+          grep -F "test $case ... ok" "$RUNNER_TEMP/ws-locale.log"
+          grep -F "1 passed; 0 failed" "$RUNNER_TEMP/ws-locale.log"
+      - name: Refuse stale delivery when durable authority guards are removed
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=apps/server/src/controllers/graphql.rs
+          trap 'git restore -- "$source"' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("apps/server/src/controllers/graphql.rs")
+          text = path.read_text()
+          old = """            require_ws_channel_generation(
+                          auth_runtime.runtime_ctx().db(),
+                          self.channel_generation,
+                          self.remaining(),
+                      )
+                      .await?;
+                      self.locale_policy
+                          .revalidate(auth_runtime.runtime_ctx(), self.remaining())
+                          .await?;"""
+          assert text.count(old) == 1
+          path.write_text(text.replace(old, "            // Disposable test mutation: omit durable Channel/locale revalidation."))
+          PY
+          case='controllers::graphql::ws_channel_locale_tests::real_graphql_ws_channel_policy_change_closes_and_readmits'
+          args=(--locked -p rustok-server --no-default-features --lib)
+          if cargo test "${args[@]}" "$case" -- --exact 2>&1 | tee "$RUNNER_TEMP/ws-locale-negative.log"; then
+            echo "Expected rejection of stale socket data" >&2
+            exit 1
+          fi
+          grep -F "test $case ... FAILED" "$RUNNER_TEMP/ws-locale-negative.log"
+          grep -F "old WebSocket must close instead of yielding stale locale data" "$RUNNER_TEMP/ws-locale-negative.log"
+          git restore -- "$source"
+          cargo test "${args[@]}" "$case" -- --exact 2>&1 | tee "$RUNNER_TEMP/ws-locale-restored.log"
+          grep -F "test $case ... ok" "$RUNNER_TEMP/ws-locale-restored.log"
+          grep -F "1 passed; 0 failed" "$RUNNER_TEMP/ws-locale-restored.log"
+          git diff --exit-code

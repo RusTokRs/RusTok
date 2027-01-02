@@ -669,6 +669,30 @@ removed only the local fence, retaining publication, and failed at
 No general test suite, credential extraction, actual WebSocket socket,
 remote replica, or PostgreSQL deployment acceptance is claimed.
 
+**Executed real GraphQL WebSocket Channel locale evidence, 2027-01-02.**
+PR [#4976](https://github.com/RusTokRs/RusTok/pull/4976), tested code head
+`e83bee1aa946cf034eaaba2446a53a2862d85a7e` (tree
+`d624b6ff014b60dea8db6061ff5139325f124594`), passed the
+[exact transport CI](https://github.com/RusTokRs/RusTok/actions/runs/53284569274)
+on SQLite and Rust 1.100.1. The exact
+`controllers::graphql::ws_channel_locale_tests::real_graphql_ws_channel_policy_change_closes_and_readmits`
+case passed 1/1 with `rustok-server --no-default-features --lib`. Private
+loopback TCP sockets exercise production GraphQL upgrade, signed direct-user
+JWT/session/RBAC connection initialization and both GraphQL WebSocket
+subprotocols, using a test-built merged schema and native Channel owner.
+Two same-tenant host routes return their exact and disjoint language
+selections. Native policy CAS for the French host advances the durable
+generation without a local notification; both old sockets close with 4401
+and reconnect reason rather than emit stale data. Fresh connections return
+Japanese and unchanged Serbian-Latin respectively, with no Tenant language
+reads; rejected stale CAS preserves fresh admission and shutdown drains.
+The disposable negative control removed durable Channel generation and
+locale revalidation while keeping authentication and local checks. The
+identical test failed at the intended socket assertion, observing an
+actual `next` frame for `after-cas` with stale `fr-FR`. Restoring the
+original source yielded 1/1 again. No general suite, full deployment,
+HTTP credential middleware, or cross-replica listener acceptance claimed.
+
 **Generated mounted native HTTP increment.** The generated Leptos admin
 SSR tests use the registered server function handler, real owner migrations,
 explicit injected fixture tenant and actor, and the shared bounded Axum
