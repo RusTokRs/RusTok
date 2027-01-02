@@ -79,7 +79,7 @@ jobs:
       - name: Typecheck Next Admin
         run: npm run typecheck
       - name: Lint affected shell
-        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts src/shared/ui/toast/store.ts src/shared/ui/toast/toaster.tsx src/shared/security/admin-csp.ts src/proxy.ts src/widgets/app-shell/language-select.tsx src/shared/ui/shadcn/collapsible.tsx src/shared/ui/shadcn/scroll-area.tsx src/widgets/app-shell/page-container.tsx src/shared/ui/file-uploader.tsx src/shared/lib/zod.ts src/shared/lib/parsers.ts
+        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts src/shared/ui/toast/store.ts src/shared/ui/toast/toaster.tsx src/shared/security/admin-csp.ts src/proxy.ts src/widgets/app-shell/language-select.tsx src/shared/ui/shadcn/collapsible.tsx src/shared/ui/shadcn/scroll-area.tsx src/widgets/app-shell/page-container.tsx src/shared/ui/file-uploader.tsx src/shared/lib/zod.ts src/shared/lib/parsers.ts src/widgets/app-shell/account-menu.tsx src/widgets/app-shell/header.tsx src/widgets/app-shell/app-sidebar.tsx
       - name: Install Chromium
         run: npx --no-install playwright install --with-deps chromium
       - name: Build production host and verify focused browser shell cases

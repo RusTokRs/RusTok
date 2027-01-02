@@ -57,7 +57,10 @@ Local documentation for `apps/next-admin`.
   and keyboard scrolling instead of Radix viewport-injected styles. Admin
   schema consumers use the host Zod facade with jitless validation configured
   before construction, preventing dynamic JavaScript compilation without
-  relaxing validation.
+  relaxing validation. Header and sidebar share a class-positioned account
+  menu instead of the Radix popup: keyboard navigation, outside dismissal,
+  focus return, profile navigation and the existing confirmed logout
+  boundary are preserved.
   Default enforcement, remaining overlay interactions and deployed evidence
   remain open;
 

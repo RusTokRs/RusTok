@@ -166,7 +166,14 @@ probe on construction of object schemas (including shared table parsers).
 The host facade configures jitless mode before schema construction; all
 admin-owned schema imports are migrated, preserving validation rules. A
 unit regression rejects even attempted dynamic JavaScript compilation.
-The scoped browser rerun is pending. Other
+[Admin CI 53271355963](https://github.com/RusTokRs/RusTok/actions/runs/53271355963)
+passed all 46 focused cases including the three authenticated Chromium
+scenarios; [Storefront CI 53271356006](https://github.com/RusTokRs/RusTok/actions/runs/53271356006)
+passed 98/98. Header and sidebar now share a static-positioned account
+menu: native buttons, hidden state and ARIA association, keyboard navigation,
+outside dismissal, and the original confirmed logout action. New Chromium
+evidence checks both menus, profile navigation, an unconfirmed owner
+logout and confirmed retry. Scoped rerun pending. Other
 authenticated overlays, default enforcement and real-service/deployed
 acceptance remain open; the fixture is not deployed evidence.
 

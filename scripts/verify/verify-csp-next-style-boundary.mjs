@@ -373,6 +373,24 @@ requireMarkers("apps/next-admin/src/shared/lib/zod.ts", ["z.config({ jitless: tr
 for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/") && file !== "apps/next-admin/src/shared/lib/zod.ts")) {
   forbidMarkers(file, ["from 'zod'", 'from "zod"', "from 'zod/v4", 'from "zod/v4']);
 }
+requireMarkers("apps/next-admin/src/widgets/app-shell/account-menu.tsx", [
+  "aria-expanded",
+  "aria-controls",
+  "role='menu'",
+  "role='menuitem'",
+  "hidden={!open}",
+  "useConfirmedSignOut",
+]);
+for (const file of [
+  "apps/next-admin/src/widgets/app-shell/account-menu.tsx",
+  "apps/next-admin/src/widgets/app-shell/header.tsx",
+  "apps/next-admin/src/widgets/app-shell/app-sidebar.tsx",
+]) {
+  forbidMarkers(file, ["@/shared/ui/shadcn/dropdown-menu", "DropdownMenuContent"]);
+}
+if (exists("apps/next-admin/src/widgets/app-shell/header-user-menu.tsx")) {
+  failures.push("Legacy independent header account menu still exists");
+}
 requireMarkers("apps/next-admin/src/shared/ui/shadcn/progress.tsx", [
   "const progressValue = Math.min(100, Math.max(0, numericValue))",
   "viewBox='0 0 100 2'",

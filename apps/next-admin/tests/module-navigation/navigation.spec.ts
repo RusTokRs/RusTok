@@ -89,11 +89,19 @@ test('authenticated sidebar disclosures preserve keyboard and ARIA behavior unde
   await checkPolicy();
 });
 
-async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'shell') {
+test('both account menus support keyboard dismissal and confirmed logout under strict CSP', async ({ page }) => {
+  const checkPolicy = await observeStrictPolicy(page);
+  await runWithFixture(page, 'account');
+  await checkPolicy();
+});
+
+async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'shell' | 'account') {
   let loginMode: 'select' | 'fixed' | 'unavailable' = 'select';
   let brandEnabled = true;
   let mcpAllowed = false;
   let brandReads = 0;
+  let logoutRequests = 0;
+  let allowLogout = false;
   const mcpReads = new Set<string>();
   const fixture = createServer(async (request, response) => {
     const json = (body: unknown, status = 200) => {
@@ -157,6 +165,21 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
           email_verification_required: false
         }
       });
+    }
+    if (request.method === 'POST' && request.url === '/api/auth/session/logout') {
+      const expectedRefresh = encodeRustokRefreshCredential({
+        token: 'a1'.repeat(32),
+        retrySeed: 'b2'.repeat(32)
+      });
+      if (
+        request.headers['x-rustok-expected-session-id'] !== sessionId ||
+        request.headers['x-rustok-session-request'] !== '1' ||
+        request.headers['x-tenant-id'] !== tenantId ||
+        request.headers['x-tenant-slug'] !== 'navigation-fixture' ||
+        request.headers.cookie !== `rustok-session=${expectedRefresh}`
+      ) return json({ status: 'rejected' }, 409);
+      logoutRequests++;
+      return allowLogout ? json({ status: 'ok' }) : json({ status: 'rejected' }, 503);
     }
     if (request.url !== '/api/graphql' || request.method !== 'POST')
       return json({}, 404);
@@ -297,6 +320,98 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
     await expect(
       page.getByText('Fixture Brand', { exact: true })
     ).toBeVisible();
+
+    if (scenario === 'account') {
+      const header = page.locator('header').getByRole('button', { name: 'User', exact: true });
+      const sidebar = page.locator('[data-slot="sidebar"][data-side="left"]');
+      const sidebarTrigger = sidebar.getByRole('button', { name: 'User', exact: true });
+      const menu = page.getByRole('menu');
+      const profile = menu.getByRole('menuitem', { name: 'Profile', exact: true });
+      const logout = menu.getByRole('menuitem', { name: 'Sign out', exact: true });
+
+      await header.focus();
+      await header.press('ArrowDown');
+      await expect(header).toHaveAttribute('aria-expanded', 'true');
+      await expect(menu).toBeVisible();
+      await expect(menu.getByText(email, { exact: true })).toBeVisible();
+      await expect(profile).toBeFocused();
+      const headerMenuId = await header.getAttribute('aria-controls');
+      if (!headerMenuId) throw new Error('Missing header menu association');
+      await expect(menu).toHaveAttribute('id', headerMenuId);
+      await profile.press('ArrowDown');
+      await expect(logout).toBeFocused();
+      await logout.press('Home');
+      await expect(profile).toBeFocused();
+      await profile.press('End');
+      await expect(logout).toBeFocused();
+      await logout.press('Escape');
+      await expect(menu).toHaveCount(0);
+      await expect(header).toBeFocused();
+
+      // Mouse interaction and light dismissal retain the regular page.
+      await header.click();
+      await expect(menu).toBeVisible();
+      await page.getByRole('button', { name: 'Toggle theme' }).click();
+      await expect(menu).toHaveCount(0);
+      expect(logoutRequests).toBe(0);
+
+      await header.click();
+      await expect(profile).toBeFocused();
+      await profile.press('Tab');
+      await expect(menu).toHaveCount(0);
+      await header.click();
+      await profile.click();
+      await expect(page).toHaveURL(/\/dashboard\/profile(?:[?]|$)/);
+      await brandLink.click();
+      await expect(page).toHaveURL(/\/dashboard\/brands(?:[?]|$)/);
+      await expect(page.getByText('Fixture Brand', { exact: true })).toBeVisible();
+
+      // The compact sidebar opens in the opposite static placement and
+      // reaches the real host logout endpoint without hiding a failed owner reply.
+      await sidebarTrigger.focus();
+      await sidebarTrigger.press('ArrowUp');
+      await expect(logout).toBeFocused();
+      const sidebarMenuId = await sidebarTrigger.getAttribute('aria-controls');
+      if (!sidebarMenuId) throw new Error('Missing sidebar menu association');
+      expect(sidebarMenuId).not.toBe(headerMenuId);
+      await expect(menu).toHaveAttribute('id', sidebarMenuId);
+      const panel = await menu.boundingBox();
+      if (!panel) throw new Error('Account menu layout is unavailable');
+      const viewport = page.viewportSize();
+      if (!viewport) throw new Error('Browser viewport is unavailable');
+      expect(panel.x).toBeGreaterThanOrEqual(0);
+      expect(panel.y).toBeGreaterThanOrEqual(0);
+      expect(panel.x + panel.width).toBeLessThanOrEqual(viewport.width);
+      expect(panel.y + panel.height).toBeLessThanOrEqual(viewport.height);
+      expect(await menu.locator('[style]').count()).toBe(0);
+      expect(await menu.getAttribute('style')).toBeNull();
+      const rejected = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/auth/signout' &&
+        response.request().method() === 'POST'
+      );
+      await logout.click();
+      expect((await rejected).status()).toBe(503);
+      await expect(page.getByText('Sign-out could not be confirmed.', { exact: false })).toBeVisible();
+      await expect(page).toHaveURL(/\/dashboard\/brands(?:[?]|$)/);
+      expect(logoutRequests).toBe(1);
+      await expect(menu).toHaveCount(0);
+
+      // Retry from the header with the displayed lineage. A confirmed owner
+      // receipt must clear both cookie sets and establish a fresh sign-in page.
+      allowLogout = true;
+      await header.click();
+      const confirmed = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/auth/signout' &&
+        response.request().method() === 'POST'
+      );
+      await logout.press('Enter');
+      expect((await confirmed).status()).toBe(200);
+      await expect(page).toHaveURL(/\/auth\/sign-in(?:[?]|$)/);
+      expect(logoutRequests).toBe(2);
+      const cookies = await page.context().cookies();
+      expect(cookies.filter(cookie => /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$|^rustok-(?:access|session)$/.test(cookie.name))).toEqual([]);
+      return;
+    }
 
     if (scenario === 'shell') {
       const sidebar = page.locator('[data-slot="sidebar"][data-side="left"]');
