@@ -720,3 +720,26 @@ actual Channel writer to change policy afterward. Re-read historical
 Order language and accept the other Channel's own explicitly admitted
 locale. No mock locale provider, full host graph or general suite.
 Record executable evidence separately.
+
+**Executed PostgreSQL authoring fence evidence, 2027-01-02.** PR
+[#4974](https://github.com/RusTokRs/RusTok/pull/4974), base `68eaf094`,
+code head `0b77c3cdbc126127086f9b66c3bb2e98ab7e4e3d`. The exact ignored
+`postgres_order_channel_authoring_pins_policy_until_commit_and_rolls_back`
+passed 1/1 on private PostgreSQL 17.12. The first run reached the real lock
+witness and caught a fixture error classification: a trusted mismatched
+Channel slug is an invariant refusal, not a locale validation error. The
+fixture-only correction asserts that exact code; no production change.
+Actual policy CAS waited for Order commit, the unrelated same-tenant
+Channel CAS proceeded, the stored script/region title and sealed event
+remained exact, and disabled/invalid/mismatched requests changed no rows.
+A late real Outbox insertion failure rolled back Order, line, translation
+and event, and the actual Channel writer could then acquire the released
+fence. In a disposable local copy, substituting snapshot-only `read_in`
+for `read_for_authoring_in` made the same named test fail on its exact
+"actual Channel locale CAS must wait" assertion (1/1 expected failure).
+The original owner source was restored and the exact positive passed again.
+The preexisting selected native policy/Order case and selected checkout
+lifecycle exact-identity replay case both passed (2/2 targeted SQLite).
+Post-run database catalog contained only `postgres`, `template0`,
+`template1`; server stopped. Latest main remained `68eaf094`. No general
+test suite, whole deployment or real host middleware claim.
