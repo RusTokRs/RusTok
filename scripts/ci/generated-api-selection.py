@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Select and run only reviewed Generated API operation-parity CI jobs.
 
-No workflow configuration or broad scaffold/module/workspace test fallback.
+No broad scaffold/module/workspace test fallback.
 The plan is machine-readable; --run-job executes one selected job and writes
 a redacted evidence packet, never raw child output.
 """
@@ -21,6 +21,7 @@ BLOG_PG = "blog-postgres"
 FBA = "generated-fba"
 RESPONSE = "response-utility"
 PG_FIXTURE = "postgres-fixture-utility"
+WORKFLOW = ".github/workflows/generated-api-affected.yml"
 JOBS = {
     SQLITE: ["cargo", "xtask", "module", "verify-scaffold", "--generated-api-tests-only"],
     POSTGRES: ["cargo", "xtask", "module", "verify-scaffold", "--generated-api-postgres-parity-only", "--postgres"],
@@ -118,6 +119,8 @@ def clean_path(value):
 
 def affected(path):
     """Reviewed routing only; unrelated owner files do not trigger a suite."""
+    if path == WORKFLOW:
+        return NATIVE + (FBA,), "reviewed generated CI wiring smoke profiles"
     if path in SHARED:
         return OPERATIONS, "shared operation planner or locked graph"
     if path.startswith(UTILITY + "src/") or path.startswith(UTILITY + "tests/response") or path == UTILITY + "Cargo.toml":
@@ -163,6 +166,22 @@ def plan_for(paths, revision=None):
             "omitted_jobs": [{"id": job, "reason": "no reviewed affected path"} for job in ALL if not routed[job]],
             "omitted_paths": omitted_paths,
             "scope": "generated native draft parity, selected FBA binding, reviewed Blog pilot and exact utility contracts; no full scaffold, workspace or platform suite"}
+
+
+def github_outputs(plan):
+    """Pass only fixed reviewed job IDs and fixture requirements to Actions."""
+    include = []
+    for item in plan["selected"]:
+        job = item["id"]
+        require(job in ALL and job not in {row["job"] for row in include}, "unknown or duplicate CI job")
+        needs_postgres = job in {POSTGRES, BLOG_PG}
+        require(item["external_services"] == (["disposable loopback PostgreSQL"] if needs_postgres else []),
+                "unsupported CI fixture requirement")
+        include.append({"job": job, "postgres": needs_postgres})
+    return {
+        "has_jobs": "true" if include else "false",
+        "matrix": json.dumps({"include": include}, separators=(",", ":")),
+    }
 
 
 def changed_paths(base, head):
@@ -353,15 +372,23 @@ def main():
     parser.add_argument("--path", action="append", default=[])
     parser.add_argument("--run-job", choices=ALL)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--github-output", type=Path, help="append reviewed matrix outputs for an exact CI preview")
     args = parser.parse_args()
     require(bool(args.path) != bool(args.base or args.head), "supply changed paths OR exact base/head SHAs")
     require(not (args.base or args.head) or (args.base and args.head), "both base and head required")
     require(bool(args.run_job) == bool(args.output), "--run-job requires a new --output path")
+    require(not args.github_output or (args.base and args.head and not args.run_job),
+            "--github-output requires an exact base/head preview")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if args.head:
         require(revision == args.head, "checkout does not match requested CI head")
     plan = plan_for(args.path or changed_paths(args.base, args.head), revision)
+    plan["base_revision"] = args.base
     if not args.run_job:
+        if args.github_output:
+            with args.github_output.open("a", encoding="utf-8") as out:
+                for key, value in github_outputs(plan).items():
+                    out.write(f"{key}={value}\n")
         print(json.dumps(plan, indent=2))
         return
     require(args.run_job in {job["id"] for job in plan["selected"]}, "job is outside affected selection")
@@ -371,7 +398,7 @@ def main():
             "run from a clean committed checkout so evidence identifies the tested source")
     # Reserve the result before running so existing evidence is never overwritten.
     with args.output.open("x", encoding="utf-8") as out:
-        packet = {"schema": 1, "job": args.run_job, "revision": revision}
+        packet = {"schema": 1, "job": args.run_job, "revision": revision, "base_revision": args.base}
         try:
             packet.update(execute(args.run_job), status="passed")
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):

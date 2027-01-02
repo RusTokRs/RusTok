@@ -679,9 +679,20 @@ reviewed affected consumer jobs. Shared selection/graph changes select
 reviewed operations, never a general suite. Navigation/Commerce examples
 without reviewed operation recipes and unrelated UI changes are recorded
 as omissions, not silently broadened. PostgreSQL jobs require the already
-reviewed disposable fixture URL. No workflow has been added or edited by
-this work; scheduling, provisioning and uploading these packets from
-GitHub Actions require the separate workflow authorization noted above.
+reviewed disposable fixture URL. The original selector change did not
+modify workflows. With explicit maintainer authorization, the separate
+[Generated API affected cases workflow](../../.github/workflows/generated-api-affected.yml)
+now previews every PR to main on the exact event head against its merge
+base, without a second path-filter table or a broad fallback. The preview
+exports only reviewed job IDs and fixture requirements as a dynamic
+matrix. Unrelated PRs retain the omission report and skip the runtime jobs;
+a change to the wiring itself selects the SQLite, PostgreSQL and embedded
+FBA smoke profiles. Only disposable database jobs provision a pinned
+loopback PostgreSQL container; both successful and failed execution
+check the catalog and remove the container. Each job reselects from the
+same base/head and uploads only its redacted result packet, and the
+selection report records the exact base/head, reasons and omissions.
+The separately scheduled full scaffold matrix is unchanged.
 
 **Executed selector acceptance, 2027-01-02.** PR
 [#4989](https://github.com/RusTokRs/RusTok/pull/4989), refreshed against
@@ -718,7 +729,7 @@ cleanup evidence, without raw test logs or fixture URLs. Packet SHA-256
 `d87453d4db30e0062015d820cae29d3cd4994a885e6ab88660ea1f09d6e3c828`.
 The Generated API operation-parity checklist is 7/7 complete for the
 reviewed local acceptance scope and executable affected-case selection.
-Automatic CI workflow wiring remains a separately authorizable action.
+Automatic CI workflow wiring was authorized separately and is described above.
 
 **Executed exact generated PostgreSQL draft parity, 2027-01-02.**
 PR [#4984](https://github.com/RusTokRs/RusTok/pull/4984) tested code head
