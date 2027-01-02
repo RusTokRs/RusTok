@@ -21,6 +21,14 @@ function requireText(source, needle, message) {
   if (!source.includes(needle)) throw new Error(message);
 }
 
+const platformWriterSource = fs.readFileSync("crates/libs/rustok-api/src/bound_table.rs", "utf8");
+const writerStart = platformWriterSource.indexOf("pub async fn begin_storage_write(");
+const writerEnd = platformWriterSource.indexOf("\n///", writerStart);
+const platformWriter = writerStart < 0 ? "" : platformWriterSource.slice(writerStart, writerEnd);
+for (const marker of ["SqliteTransactionMode::Immediate", "IsolationLevel::ReadCommitted", "db.begin_with_options(options)"]) {
+  requireText(platformWriter, marker, `canonical storage writer is missing ${marker}`);
+}
+
 for (const marker of [
   "postgres_concurrent_content_edits_fence_topic_lock_and_reply_hide",
   "topic_translation_edit_fences_permanent_lock",
@@ -63,7 +71,7 @@ for (const forbidden of ["tokio::spawn", "PostgresForumTestDb::setup", ".cleanup
 }
 
 for (const marker of [
-  "IsolationLevel::ReadCommitted",
+  "begin_storage_write(&self.db)",
   "FOR UPDATE",
   "forum.moderation_subject_revision_conflict",
   "reviewed_revision != command.subject.revision",

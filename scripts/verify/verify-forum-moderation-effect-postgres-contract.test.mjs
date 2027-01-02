@@ -20,13 +20,26 @@ for (const [name, helper, before, after, error] of [
   ["missing topic invalidation", "apply_reply_non_public_status_effect_in_tx", "publish_forum_topic_projection_on_postgres_in_tx", "missing_projection", "hide/reject effects"],
   ["missing removal invalidation", "apply_reply_removed_effect_in_tx", "publish_forum_topic_projection_on_postgres_in_tx", "missing_projection", "removed effects"],
   ["missing category fence", "lock_active_subject_and_revision", "lock_category_tree_in_tx", "missing_fence", "adapter admission"],
-  ["missing SQLite writer reservation", "lock_active_subject_and_revision", "SET revision = revision", "SET other = other", "adapter admission"],
+  ["missing platform writer reservation", "execute_apply", "begin_storage_write(&self.db)", "missing_writer", "adapter writer and receipt"],
+  ["missing receipt completion", "execute_apply", "idempotency::complete", "missing_receipt", "adapter writer and receipt"],
+  ["missing awaited rollback", "execute_apply", "transaction.rollback", "missing_rollback", "adapter writer and receipt"],
   ["missing moved-parent check", "lock_active_subject_and_revision", "reply.topic_id != parent_topic_id", "false", "adapter admission"],
   ["missing solution scope", "lock_subject_parent_scopes_in_tx", "lock_topic_solution_scopes_in_tx", "missing_scope", "parent lock order"],
 ]) {
   test(`trusted effects guard rejects ${name}`, () => {
     const changed = mutate(adapter, helper, before, after);
     assert.ok(inspectEffects(changed, publication).some((failure) => failure.includes(error)));
+  });
+}
+for (const marker of [
+  "application.validate().is_err()",
+  "application.decision_id != command.decision_id",
+  "application.subject != command.subject",
+  "application.applied_revision != command.subject.revision",
+]) {
+  test(`trusted effects guard rejects removal of ${marker}`, () => {
+    assert.ok(adapter.includes(marker));
+    assert.ok(inspectEffects(adapter.replace(marker, "false"), publication).some((failure) => failure.includes("exact replay identity")));
   });
 }
 for (const [name, before] of [

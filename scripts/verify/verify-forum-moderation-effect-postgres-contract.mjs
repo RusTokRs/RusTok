@@ -29,8 +29,23 @@ export function inspectEffects(adapter, publication) {
     "publish_forum_category_projection_on_postgres_in_tx", "outcome.was_public || outcome.solution_removed",
     "publish_forum_topic_projection_on_postgres_in_tx",
   ], "removed effects");
+  ordered(body("apply_moderation_decision"), [
+    "validate_trusted_caller(&context)", "parse_storage_scope(&context)",
+    "idempotency::admit", "storage.into()", "decode_replay(value, &command)",
+    "execute_apply(storage, actor_id, lease, &command)",
+  ], "bound decision admission");
+  const replayStart = adapter.indexOf("fn decode_replay(");
+  const replayEnd = adapter.indexOf("\nfn forum_error(", replayStart);
+  const replay = replayStart < 0 ? "" : adapter.slice(replayStart, replayEnd);
+  for (const marker of ["application.validate().is_err()", "application.decision_id != command.decision_id", "application.subject != command.subject", "application.applied_revision != command.subject.revision"]) {
+    if (!spaced(replay).includes(spaced(marker))) failures.push(`exact replay identity: missing ${marker}`);
+  }
+  ordered(body("execute_apply"), [
+    "begin_storage_write(&self.db)", "apply_inside_transaction", "idempotency::complete",
+    "transaction.commit", "transaction.rollback",
+  ], "adapter writer and receipt");
   ordered(body("lock_active_subject_and_revision"), [
-    "lock_category_tree_in_tx", "SET revision = revision", "lock_subject_parent_scopes_in_tx",
+    "lock_category_tree_in_tx", "lock_subject_parent_scopes_in_tx",
     "FOR UPDATE", "reply.topic_id != parent_topic_id",
   ], "adapter admission");
   ordered(body("lock_subject_parent_scopes_in_tx"), [

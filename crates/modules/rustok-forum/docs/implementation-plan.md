@@ -184,8 +184,32 @@ The native storefront SSR library and the selected server `mod-forum,mod-seo`
 profile (including Starter Forum and both deletion-ACL and translation-moderation
 PostgreSQL integration test targets) compiled; live PostgreSQL was not run.
 
-Remaining trusted moderation effect adapter and category audience policy
-management, import/export
+2027-01-02 continuation (trusted moderation effects): CodeGraph traced
+the portable subject adapter, effect dispatch, parent/subject/revision
+locks and shared publication/removal owners. Trusted wire admission binds
+one `StorageScope` through the existing scoped operation receipt, exact
+reviewed subject, locks, revision reads, mutations and projection events.
+The physical partition and receipt namespace/key remain unchanged.
+The canonical platform writer reserves SQLite immediately, replacing the
+adapter's redundant no-op revision UPDATE; PostgreSQL remains READ COMMITTED.
+The same transaction completes the leased receipt after effects; failures
+in effects or completion explicitly roll back. A successful historical
+receipt is decoded and verified against the exact admitted decision,
+subject and non-regressing revision before replay; no current owner lookup
+is required to return that historical evidence. No new owner edge or schema.
+The first grouped run returned 385 successful Rust case results (379 executed,
+six PostgreSQL fixture bodies not run without a configured disposable DB).
+A final focused rerun of nine library moderation cases and the SQLite trusted
+effect matrix passed after adopting `StorageScope::from_port`. The matrix
+checks foreign storage refusal, original receipt scope, rollback on injected
+event and receipt-completion failures, preserved counters and exact replay.
+60 source mutation cases, targeted PostgreSQL evidence guards, strict locked
+FBA inventory (71/48/104/4) and documentation governance passed.
+All Forum test targets, the distribution Forum/Moderation lost-response
+PostgreSQL test target and the server `mod-forum,mod-moderation,mod-seo`
+library compiled on the refreshed checkout; live PostgreSQL was not run.
+
+Remaining category audience policy management, import/export
 envelopes, projection/worker adapters, Channel-owned Forum language selection
 and PostgreSQL live concurrency still require separate evidence.
 

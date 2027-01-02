@@ -120,6 +120,40 @@ async fn fail_status_publication(db: &DatabaseConnection, install: bool) {
     db.execute_unprepared(sql).await.unwrap();
 }
 
+// A failure in receipt finalization happens after owner effects, not before
+// them. The outer owner transaction must roll back all effects and Outbox work.
+async fn fail_receipt_completion(db: &DatabaseConnection, install: bool) {
+    let sql = match (db.get_database_backend(), install) {
+        (DatabaseBackend::Postgres, true) => {
+            r#"
+            CREATE FUNCTION forum_test_fail_receipt() RETURNS trigger AS $$
+            BEGIN
+                IF NEW.owner_slug = 'forum' AND NEW.operation = 'apply_moderation_decision'
+                   AND NEW.status = 'completed' THEN
+                    RAISE EXCEPTION 'injected Forum receipt completion failure';
+                END IF;
+                RETURN NEW;
+            END; $$ LANGUAGE plpgsql;
+            CREATE TRIGGER forum_test_fail_receipt BEFORE UPDATE ON owner_operation_receipts
+            FOR EACH ROW EXECUTE FUNCTION forum_test_fail_receipt();
+        "#
+        }
+        (DatabaseBackend::Postgres, false) => {
+            "DROP TRIGGER forum_test_fail_receipt ON owner_operation_receipts; DROP FUNCTION forum_test_fail_receipt();"
+        }
+        (DatabaseBackend::Sqlite, true) => {
+            r#"
+            CREATE TRIGGER forum_test_fail_receipt BEFORE UPDATE ON owner_operation_receipts
+            WHEN NEW.owner_slug = 'forum' AND NEW.operation = 'apply_moderation_decision' AND NEW.status = 'completed'
+            BEGIN SELECT RAISE(ABORT, 'injected Forum receipt completion failure'); END;
+        "#
+        }
+        (DatabaseBackend::Sqlite, false) => "DROP TRIGGER forum_test_fail_receipt;",
+        _ => panic!("unsupported test backend"),
+    };
+    db.execute_unprepared(sql).await.unwrap();
+}
+
 async fn exercise(db: &DatabaseConnection, events: TransactionalEventBus) {
     for archived in [false, true] {
         for solution in [false, true] {
@@ -240,6 +274,65 @@ async fn exercise(db: &DatabaseConnection, events: TransactionalEventBus) {
                 let status_before = event_count(db, tenant, "forum.reply.status_changed").await;
                 let topic_projection = projection_count(db, tenant, topic).await;
                 let category_projection = projection_count(db, tenant, category).await;
+                if !archived && !solution && expected == "hidden" {
+                    // A foreign partition cannot act on a local subject or replay
+                    // its decision. Its failure receipt stays in its own scope.
+                    let foreign = Uuid::new_v4();
+                    let rejected = adapter
+                        .apply_moderation_decision(
+                            context(foreign, command.decision_id),
+                            command.clone(),
+                        )
+                        .await
+                        .unwrap_err();
+                    assert_eq!(rejected.code, "forum.moderation_subject_unavailable");
+                    assert_eq!(
+                        receipt_status(db, foreign, command.decision_id).await,
+                        "failed"
+                    );
+                    assert_eq!(
+                        reply_restore_checkpoint(db, tenant, topic, reply.id).await,
+                        source_before
+                    );
+                    assert_eq!(revision(db, tenant, reply.id).await, reviewed);
+                    assert_eq!(
+                        event_count(db, tenant, "forum.reply.status_changed").await,
+                        status_before
+                    );
+                }
+                if !archived && solution && expected == "rejected" {
+                    fail_receipt_completion(db, true).await;
+                    let failed = adapter
+                        .apply_moderation_decision(
+                            context(tenant, command.decision_id),
+                            command.clone(),
+                        )
+                        .await;
+                    fail_receipt_completion(db, false).await;
+                    assert!(
+                        failed.is_err(),
+                        "receipt failure must reject the application"
+                    );
+                    assert_eq!(
+                        reply_restore_checkpoint(db, tenant, topic, reply.id).await,
+                        source_before
+                    );
+                    assert_eq!(revision(db, tenant, reply.id).await, reviewed);
+                    assert_eq!(
+                        event_count(db, tenant, "forum.reply.status_changed").await,
+                        status_before
+                    );
+                    assert_eq!(projection_count(db, tenant, topic).await, topic_projection);
+                    assert_eq!(
+                        projection_count(db, tenant, category).await,
+                        category_projection
+                    );
+                    assert_ne!(
+                        receipt_status(db, tenant, command.decision_id).await,
+                        "completed"
+                    );
+                    command.decision_id = Uuid::new_v4();
+                }
                 let first = adapter
                     .apply_moderation_decision(
                         context(tenant, command.decision_id),

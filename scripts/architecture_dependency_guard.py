@@ -384,7 +384,7 @@ def check_application_storage(errors: list[str], root: Path = ROOT) -> None:
         "services/topic_reply_create_audience.rs", "services/topic_create_audience_authorization.rs",
         "services/reply_create_audience_authorization.rs",
         "services/category_moderation_audience.rs", "services/moderation_audience_authorization.rs",
-        "services/moderation_owner.rs", "services/moderation_report.rs",
+        "services/moderation_owner.rs", "services/moderation_report.rs", "moderation_subject.rs",
     ):
         path = forum / name
         production = path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]

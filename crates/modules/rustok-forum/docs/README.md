@@ -136,6 +136,10 @@ admitted storage scope, not a raw installation identity. Reports bind
 reporter and scope before target lookup, preserve the selected hierarchy and
 revision in the read transaction, then call selected Moderation intake only
 after releasing it. Native SSR and GraphQL use the same Taxonomy selection.
+The trusted moderation application likewise binds storage once at ingress.
+The platform writer holds the original parent/subject/revision lock order;
+receipt completion is atomic with owner effects, and exact historical replay
+validates the stored decision and revision without opening a new write.
 
 Category route reads use the admitted `StorageScope` for Taxonomy's alias
 lookup and Forum's active-category check. GraphQL accepts

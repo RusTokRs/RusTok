@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use rustok_api::{HostRuntimeContext, PortActorKind, PortCallPolicy, PortContext, PortError};
+use rustok_api::{
+    HostRuntimeContext, PortActorKind, PortCallPolicy, PortContext, PortError, StorageScope,
+    bound_table::{PARTITION, begin_storage_write},
+};
 use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
 use rustok_moderation_embedded::{
@@ -15,8 +18,7 @@ use rustok_moderation_ports::{
 };
 use rustok_outbox_storage::idempotency;
 use sea_orm::{
-    AccessMode, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    IsolationLevel, Statement, TransactionTrait,
+    ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, Statement,
 };
 use uuid::Uuid;
 
@@ -101,7 +103,7 @@ impl ModerationSubjectCommandPort for ForumModerationSubjectAdapter {
         context.require_policy(PortCallPolicy::write())?;
         validate_trusted_caller(&context)?;
         validate_command_for_adapter(&self.key, &command)?;
-        let tenant_id = parse_tenant_id(&context)?;
+        let storage = parse_storage_scope(&context)?;
         let actor_id = trusted_actor_uuid(&context);
 
         let expected_idempotency_key = command.decision_id.to_string();
@@ -114,7 +116,7 @@ impl ModerationSubjectCommandPort for ForumModerationSubjectAdapter {
 
         let lease = match idempotency::admit(
             &self.db,
-            idempotency::OwnerOperationScope::Tenant(tenant_id),
+            storage.into(),
             FORUM_OWNER_SLUG,
             expected_idempotency_key.as_str(),
             APPLY_MODERATION_DECISION_OPERATION,
@@ -123,13 +125,11 @@ impl ModerationSubjectCommandPort for ForumModerationSubjectAdapter {
         .await?
         {
             idempotency::Admission::Run(lease) => lease,
-            idempotency::Admission::Replay(value) => return decode_replay(value),
+            idempotency::Admission::Replay(value) => return decode_replay(value, &command),
             idempotency::Admission::ReplayError(error) => return Err(error),
         };
 
-        let result = self
-            .execute_apply(tenant_id, actor_id, lease, &command)
-            .await;
+        let result = self.execute_apply(storage, actor_id, lease, &command).await;
         if let Err(error) = &result {
             // Retryable storage/serialization failures leave the processing lease
             // reclaimable instead of freezing a transient failure into the
@@ -152,24 +152,32 @@ impl ModerationSubjectCommandPort for ForumModerationSubjectAdapter {
 impl ForumModerationSubjectAdapter {
     async fn execute_apply(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         actor_id: Option<Uuid>,
         lease: idempotency::Lease,
         command: &ApplyModerationDecisionCommand,
     ) -> Result<ModerationDecisionApplication, PortError> {
-        let transaction = begin_application_transaction(&self.db).await?;
-        let result = apply_inside_transaction(
-            &self.event_bus,
-            &transaction,
-            tenant_id,
-            actor_id,
-            &self.key,
-            command,
-        )
+        // The platform writer reserves SQLite before any read and uses
+        // READ COMMITTED on PostgreSQL, preserving the Outbox clock fence.
+        let transaction = begin_storage_write(&self.db)
+            .await
+            .map_err(database_error)?;
+        let result = async {
+            let application = apply_inside_transaction(
+                &self.event_bus,
+                &transaction,
+                storage,
+                actor_id,
+                &self.key,
+                command,
+            )
+            .await?;
+            idempotency::complete(&transaction, lease, &application).await?;
+            Ok(application)
+        }
         .await;
         match result {
             Ok(application) => {
-                idempotency::complete(&transaction, lease, &application).await?;
                 transaction.commit().await.map_err(database_error)?;
                 Ok(application)
             }
@@ -189,20 +197,14 @@ impl ForumModerationSubjectAdapter {
 async fn apply_inside_transaction(
     event_bus: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     key: &ModerationSubjectAdapterKey,
     command: &ApplyModerationDecisionCommand,
 ) -> Result<ModerationDecisionApplication, PortError> {
-    lock_active_subject_and_revision(transaction, tenant_id, key.kind(), command.subject.id)
-        .await?;
-    let reviewed_revision = current_subject_revision(
-        transaction,
-        rustok_api::StorageScope::try_from(tenant_id)?,
-        key.kind(),
-        command.subject.id,
-    )
-    .await?;
+    lock_active_subject_and_revision(transaction, storage, key.kind(), command.subject.id).await?;
+    let reviewed_revision =
+        current_subject_revision(transaction, storage, key.kind(), command.subject.id).await?;
     if reviewed_revision != command.subject.revision {
         return Err(PortError::conflict(
             "forum.moderation_subject_revision_conflict",
@@ -218,28 +220,19 @@ async fn apply_inside_transaction(
                 effective_until: None,
             },
         ) => {
-            let topic = TopicService::find_topic_in_tx(
-                transaction,
-                rustok_api::StorageScope::try_from(tenant_id)?,
-                command.subject.id,
-            )
-            .await
-            .map_err(forum_error)?;
+            let topic = TopicService::find_topic_in_tx(transaction, storage, command.subject.id)
+                .await
+                .map_err(forum_error)?;
             if topic.is_locked {
                 false
             } else {
-                TopicService::set_locked_in_tx(
-                    transaction,
-                    rustok_api::StorageScope::try_from(tenant_id)?,
-                    command.subject.id,
-                    true,
-                )
-                .await
-                .map_err(forum_error)?;
+                TopicService::set_locked_in_tx(transaction, storage, command.subject.id, true)
+                    .await
+                    .map_err(forum_error)?;
                 publish_forum_topic_projection_on_postgres_in_tx(
                     Some(event_bus),
                     transaction,
-                    rustok_api::StorageScope::try_from(tenant_id)?,
+                    storage,
                     actor_id,
                     command.subject.id,
                 )
@@ -267,7 +260,7 @@ async fn apply_inside_transaction(
         ) => apply_reply_hidden_effect_in_tx(
             event_bus,
             transaction,
-            tenant_id,
+            storage,
             actor_id,
             command.subject.id,
         )
@@ -281,7 +274,7 @@ async fn apply_inside_transaction(
         ) => apply_reply_removed_effect_in_tx(
             event_bus,
             transaction,
-            tenant_id,
+            storage,
             actor_id,
             command.subject.id,
         )
@@ -291,7 +284,7 @@ async fn apply_inside_transaction(
             apply_reply_rejected_effect_in_tx(
                 event_bus,
                 transaction,
-                tenant_id,
+                storage,
                 actor_id,
                 command.subject.id,
             )
@@ -306,13 +299,8 @@ async fn apply_inside_transaction(
         }
     };
 
-    let applied_revision = current_subject_revision(
-        transaction,
-        rustok_api::StorageScope::try_from(tenant_id)?,
-        key.kind(),
-        command.subject.id,
-    )
-    .await?;
+    let applied_revision =
+        current_subject_revision(transaction, storage, key.kind(), command.subject.id).await?;
     if changed && applied_revision <= reviewed_revision {
         return Err(PortError::invariant_violation(
             "forum.moderation_subject_revision_not_advanced",
@@ -337,14 +325,14 @@ async fn apply_inside_transaction(
 async fn apply_reply_hidden_effect_in_tx(
     event_bus: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     reply_id: Uuid,
 ) -> ForumResult<bool> {
     apply_reply_non_public_status_effect_in_tx(
         event_bus,
         transaction,
-        tenant_id,
+        storage,
         actor_id,
         reply_id,
         ReplyStatus::Hidden,
@@ -355,14 +343,14 @@ async fn apply_reply_hidden_effect_in_tx(
 async fn apply_reply_rejected_effect_in_tx(
     event_bus: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     reply_id: Uuid,
 ) -> ForumResult<bool> {
     apply_reply_non_public_status_effect_in_tx(
         event_bus,
         transaction,
-        tenant_id,
+        storage,
         actor_id,
         reply_id,
         ReplyStatus::Rejected,
@@ -373,17 +361,12 @@ async fn apply_reply_rejected_effect_in_tx(
 async fn apply_reply_non_public_status_effect_in_tx(
     event_bus: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     reply_id: Uuid,
     target: ReplyStatus,
 ) -> ForumResult<bool> {
-    let reply = ReplyService::find_reply_in_tx(
-        transaction,
-        crate::services::storage_scope(tenant_id)?,
-        reply_id,
-    )
-    .await?;
+    let reply = ReplyService::find_reply_in_tx(transaction, storage, reply_id).await?;
     if reply.status == target {
         return Ok(false);
     }
@@ -391,24 +374,10 @@ async fn apply_reply_non_public_status_effect_in_tx(
     reply.status.validate_transition(&target)?;
     let topic_id = reply.topic_id;
     let old_status = reply.status.to_string();
-    ReplyService::set_status_in_tx(
-        transaction,
-        crate::services::storage_scope(tenant_id)?,
-        reply_id,
-        target,
-    )
-    .await?;
+    ReplyService::set_status_in_tx(transaction, storage, reply_id, target).await?;
 
     let changed_category_id = if reply.status == ReplyStatus::Approved {
-        Some(
-            apply_publication_change_in_tx(
-                transaction,
-                crate::services::storage_scope(tenant_id)?,
-                &reply,
-                false,
-            )
-            .await?,
-        )
+        Some(apply_publication_change_in_tx(transaction, storage, &reply, false).await?)
     } else {
         None
     };
@@ -416,7 +385,7 @@ async fn apply_reply_non_public_status_effect_in_tx(
     event_bus
         .publish_in_tx(
             transaction,
-            tenant_id,
+            storage.for_adapter(),
             actor_id,
             DomainEvent::ForumReplyStatusChanged {
                 reply_id,
@@ -432,7 +401,7 @@ async fn apply_reply_non_public_status_effect_in_tx(
         publish_forum_category_projection_on_postgres_in_tx(
             Some(event_bus),
             transaction,
-            crate::services::storage_scope(tenant_id)?,
+            storage,
             actor_id,
             category_id,
         )
@@ -441,7 +410,7 @@ async fn apply_reply_non_public_status_effect_in_tx(
     publish_forum_topic_projection_on_postgres_in_tx(
         Some(event_bus),
         transaction,
-        crate::services::storage_scope(tenant_id)?,
+        storage,
         actor_id,
         topic_id,
     )
@@ -453,11 +422,10 @@ async fn apply_reply_non_public_status_effect_in_tx(
 async fn apply_reply_removed_effect_in_tx(
     event_bus: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     actor_id: Option<Uuid>,
     reply_id: Uuid,
 ) -> ForumResult<bool> {
-    let storage = crate::services::storage_scope(tenant_id)?;
     let outcome = ReplyService::remove_in_tx(
         transaction,
         storage,
@@ -469,7 +437,7 @@ async fn apply_reply_removed_effect_in_tx(
     event_bus
         .publish_in_tx(
             transaction,
-            tenant_id,
+            storage.for_adapter(),
             actor_id,
             DomainEvent::ForumReplyStatusChanged {
                 reply_id,
@@ -505,26 +473,9 @@ async fn apply_reply_removed_effect_in_tx(
     Ok(true)
 }
 
-async fn begin_application_transaction(
-    db: &DatabaseConnection,
-) -> Result<DatabaseTransaction, PortError> {
-    if db.get_database_backend() == DatabaseBackend::Postgres {
-        // Outbox's clock fence reads committed database time. The category,
-        // parent, subject and revision locks fence the reviewed owner state.
-        db.begin_with_config(
-            Some(IsolationLevel::ReadCommitted),
-            Some(AccessMode::ReadWrite),
-        )
-        .await
-        .map_err(database_error)
-    } else {
-        db.begin().await.map_err(database_error)
-    }
-}
-
 async fn lock_active_subject_and_revision(
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     kind: ModerationSubjectKind,
     subject_id: Uuid,
 ) -> Result<(), PortError> {
@@ -532,37 +483,22 @@ async fn lock_active_subject_and_revision(
     let subject_table = subject_table(kind)?;
     let (revision_table, revision_id_column) = revision_table(kind)?;
 
-    lock_category_tree_in_tx(transaction, tenant_id)
+    lock_category_tree_in_tx(transaction, storage.for_adapter())
         .await
         .map_err(forum_error)?;
-    if backend == DatabaseBackend::Sqlite {
-        // Category policy uses no SQLite advisory lock. Reserve the writer
-        // before reading a parent, without firing source UPDATE triggers.
-        let reserve_sql = format!(
-            "UPDATE {revision_table} SET revision = revision WHERE tenant_id = ? AND {revision_id_column} = ?"
-        );
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                backend,
-                reserve_sql,
-                vec![tenant_id.into(), subject_id.into()],
-            ))
-            .await
-            .map_err(database_error)?;
-    }
     let parent_topic_id =
-        lock_subject_parent_scopes_in_tx(transaction, tenant_id, kind, subject_id).await?;
+        lock_subject_parent_scopes_in_tx(transaction, storage, kind, subject_id).await?;
 
     match backend {
         DatabaseBackend::Postgres => {
             let subject_sql = format!(
-                "SELECT id FROM {subject_table} WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE"
+                "SELECT id FROM {subject_table} WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE"
             );
             let subject = transaction
                 .query_one_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
                     subject_sql,
-                    vec![tenant_id.into(), subject_id.into()],
+                    vec![storage.for_adapter().into(), subject_id.into()],
                 ))
                 .await
                 .map_err(database_error)?;
@@ -571,13 +507,13 @@ async fn lock_active_subject_and_revision(
             }
 
             let revision_sql = format!(
-                "SELECT revision FROM {revision_table} WHERE tenant_id = $1 AND {revision_id_column} = $2 FOR UPDATE"
+                "SELECT revision FROM {revision_table} WHERE {PARTITION} = $1 AND {revision_id_column} = $2 FOR UPDATE"
             );
             let revision = transaction
                 .query_one_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
                     revision_sql,
-                    vec![tenant_id.into(), subject_id.into()],
+                    vec![storage.for_adapter().into(), subject_id.into()],
                 ))
                 .await
                 .map_err(database_error)?;
@@ -589,13 +525,13 @@ async fn lock_active_subject_and_revision(
             // The writer was reserved before parent admission. Verify the
             // revision/source without changing their canonical state.
             let revision_sql = format!(
-                "SELECT revision FROM {revision_table} WHERE tenant_id = ? AND {revision_id_column} = ?"
+                "SELECT revision FROM {revision_table} WHERE {PARTITION} = ? AND {revision_id_column} = ?"
             );
             let revision = transaction
                 .query_one_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Sqlite,
                     revision_sql,
-                    vec![tenant_id.into(), subject_id.into()],
+                    vec![storage.for_adapter().into(), subject_id.into()],
                 ))
                 .await
                 .map_err(database_error)?;
@@ -604,13 +540,13 @@ async fn lock_active_subject_and_revision(
             }
 
             let subject_sql = format!(
-                "SELECT id FROM {subject_table} WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL"
+                "SELECT id FROM {subject_table} WHERE {PARTITION} = ? AND id = ? AND deleted_at IS NULL"
             );
             let subject = transaction
                 .query_one_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Sqlite,
                     subject_sql,
-                    vec![tenant_id.into(), subject_id.into()],
+                    vec![storage.for_adapter().into(), subject_id.into()],
                 ))
                 .await
                 .map_err(database_error)?;
@@ -626,13 +562,9 @@ async fn lock_active_subject_and_revision(
         }
     }
     if kind == ModerationSubjectKind::ForumPost {
-        let reply = ReplyService::find_reply_in_tx(
-            transaction,
-            rustok_api::StorageScope::try_from(tenant_id)?,
-            subject_id,
-        )
-        .await
-        .map_err(forum_error)?;
+        let reply = ReplyService::find_reply_in_tx(transaction, storage, subject_id)
+            .await
+            .map_err(forum_error)?;
         if reply.topic_id != parent_topic_id {
             return Err(PortError::conflict(
                 "forum.moderation_subject_parent_changed",
@@ -648,7 +580,7 @@ async fn lock_active_subject_and_revision(
 // deletion, content edits and reply-moving owners acquire these in this order.
 async fn lock_subject_parent_scopes_in_tx(
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
+    storage: StorageScope,
     kind: ModerationSubjectKind,
     subject_id: Uuid,
 ) -> Result<Uuid, PortError> {
@@ -656,8 +588,8 @@ async fn lock_subject_parent_scopes_in_tx(
     let topic_id = if kind == ModerationSubjectKind::ForumPost {
         let row = transaction.query_one_raw(Statement::from_sql_and_values(
             backend,
-            "SELECT topic_id FROM forum_replies WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
-            vec![tenant_id.into(), subject_id.into()],
+            format!("SELECT topic_id FROM forum_replies WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL"),
+            vec![storage.for_adapter().into(), subject_id.into()],
         )).await.map_err(database_error)?.ok_or_else(subject_unavailable)?;
         row.try_get::<Uuid>("", "topic_id")
             .map_err(database_error)?
@@ -666,10 +598,14 @@ async fn lock_subject_parent_scopes_in_tx(
     };
     let topic_sql = match backend {
         DatabaseBackend::Postgres => {
-            "SELECT id FROM forum_topics WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE"
+            format!(
+                "SELECT id FROM forum_topics WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE"
+            )
         }
         DatabaseBackend::Sqlite => {
-            "SELECT id FROM forum_topics WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL"
+            format!(
+                "SELECT id FROM forum_topics WHERE {PARTITION} = $1 AND id = $2 AND deleted_at IS NULL"
+            )
         }
         _ => {
             return Err(PortError::unavailable(
@@ -682,7 +618,7 @@ async fn lock_subject_parent_scopes_in_tx(
         .query_one_raw(Statement::from_sql_and_values(
             backend,
             topic_sql,
-            vec![tenant_id.into(), topic_id.into()],
+            vec![storage.for_adapter().into(), topic_id.into()],
         ))
         .await
         .map_err(database_error)?
@@ -691,20 +627,16 @@ async fn lock_subject_parent_scopes_in_tx(
         return Err(subject_unavailable());
     }
     if kind == ModerationSubjectKind::ForumPost {
-        lock_topic_solution_scopes_in_tx(
-            transaction,
-            rustok_api::StorageScope::try_from(tenant_id)?,
-            &[topic_id],
-        )
-        .await
-        .map_err(forum_error)?;
+        lock_topic_solution_scopes_in_tx(transaction, storage, &[topic_id])
+            .await
+            .map_err(forum_error)?;
     }
     Ok(topic_id)
 }
 
 pub(crate) async fn current_subject_revision(
     transaction: &DatabaseTransaction,
-    storage: rustok_api::StorageScope,
+    storage: StorageScope,
     kind: ModerationSubjectKind,
     subject_id: Uuid,
 ) -> Result<i64, PortError> {
@@ -712,10 +644,10 @@ pub(crate) async fn current_subject_revision(
     let (table, id_column) = revision_table(kind)?;
     let sql = match backend {
         DatabaseBackend::Postgres => {
-            format!("SELECT revision FROM {table} WHERE tenant_id = $1 AND {id_column} = $2")
+            format!("SELECT revision FROM {table} WHERE {PARTITION} = $1 AND {id_column} = $2")
         }
         DatabaseBackend::Sqlite => {
-            format!("SELECT revision FROM {table} WHERE tenant_id = ? AND {id_column} = ?")
+            format!("SELECT revision FROM {table} WHERE {PARTITION} = ? AND {id_column} = ?")
         }
         _ => {
             return Err(PortError::unavailable(
@@ -817,29 +749,40 @@ fn trusted_actor_uuid(context: &PortContext) -> Option<Uuid> {
         .filter(|actor_id| !actor_id.is_nil())
 }
 
-fn parse_tenant_id(context: &PortContext) -> Result<Uuid, PortError> {
-    let tenant_id = Uuid::parse_str(context.tenant_id.trim()).map_err(|_| {
+fn parse_storage_scope(context: &PortContext) -> Result<StorageScope, PortError> {
+    StorageScope::from_port(context).map_err(|_| {
         PortError::validation(
             "forum.moderation_tenant_invalid",
-            "moderation application tenant must be a UUID",
-        )
-    })?;
-    if tenant_id.is_nil() {
-        return Err(PortError::validation(
-            "forum.moderation_tenant_invalid",
-            "moderation application tenant must be non-nil",
-        ));
-    }
-    Ok(tenant_id)
-}
-
-fn decode_replay(value: serde_json::Value) -> Result<ModerationDecisionApplication, PortError> {
-    serde_json::from_value(value).map_err(|_| {
-        PortError::invariant_violation(
-            "forum.moderation_application_receipt_corrupt",
-            "stored Forum moderation application receipt is invalid",
+            "moderation application storage identity must be a non-nil UUID",
         )
     })
+}
+
+fn decode_replay(
+    value: serde_json::Value,
+    command: &ApplyModerationDecisionCommand,
+) -> Result<ModerationDecisionApplication, PortError> {
+    let application: ModerationDecisionApplication =
+        serde_json::from_value(value).map_err(|_| {
+            PortError::invariant_violation(
+                "forum.moderation_application_receipt_corrupt",
+                "stored Forum moderation application receipt is invalid",
+            )
+        })?;
+    if application.validate().is_err()
+        || application.decision_id != command.decision_id
+        || application.subject != command.subject
+        || (matches!(
+            command.effect.action,
+            ModerationDecisionEffectAction::NoDomainMutation
+        ) && application.applied_revision != command.subject.revision)
+    {
+        return Err(PortError::invariant_violation(
+            "forum.moderation_application_receipt_corrupt",
+            "stored Forum moderation application receipt does not match the admitted decision",
+        ));
+    }
+    Ok(application)
 }
 
 fn forum_error(error: ForumError) -> PortError {
@@ -930,6 +873,64 @@ mod tests {
         assert!(validate_command_for_adapter(&factory.adapter_key(), &topic).is_ok());
         let reply = command(ModerationSubjectKind::ForumPost);
         assert!(validate_command_for_adapter(&factory.adapter_key(), &reply).is_err());
+    }
+
+    #[test]
+    fn replay_receipt_must_match_the_admitted_decision() {
+        let mut reviewed = command(ModerationSubjectKind::ForumPost);
+        reviewed.subject.revision = 4;
+        let application = ModerationDecisionApplication {
+            decision_id: reviewed.decision_id,
+            subject: reviewed.subject.clone(),
+            applied_revision: reviewed.subject.revision,
+            applied_at: Utc::now(),
+        };
+        let value = serde_json::to_value(&application).unwrap();
+        assert_eq!(decode_replay(value, &reviewed).unwrap(), application);
+        let mut foreign_decision = application.clone();
+        foreign_decision.decision_id = Uuid::new_v4();
+        let mut foreign_subject = application.clone();
+        foreign_subject.subject.id = Uuid::new_v4();
+        let mut foreign_review = application.clone();
+        foreign_review.subject.revision -= 1;
+        let mut regressed = application.clone();
+        regressed.applied_revision -= 1;
+        let mut unexpected_advance = application.clone();
+        unexpected_advance.applied_revision += 1;
+        for receipt in [
+            foreign_decision,
+            foreign_subject,
+            foreign_review,
+            regressed,
+            unexpected_advance,
+        ] {
+            let error =
+                decode_replay(serde_json::to_value(receipt).unwrap(), &reviewed).unwrap_err();
+            assert_eq!(error.code, "forum.moderation_application_receipt_corrupt");
+        }
+    }
+
+    #[test]
+    fn trusted_scope_is_non_nil_and_preserves_the_wire_partition() {
+        let mut context = PortContext::new(
+            Uuid::new_v4().to_string(),
+            PortActor::service("rustok-moderation"),
+            "en",
+            "scope-test",
+        );
+        let expected = Uuid::parse_str(&context.tenant_id).unwrap();
+        assert!(parse_storage_scope(&context).unwrap().matches(expected));
+        for invalid in [
+            Uuid::nil().to_string(),
+            "not-a-uuid".to_string(),
+            format!(" {expected} "),
+        ] {
+            context.tenant_id = invalid;
+            assert_eq!(
+                parse_storage_scope(&context).unwrap_err().code,
+                "forum.moderation_tenant_invalid"
+            );
+        }
     }
 
     #[test]
