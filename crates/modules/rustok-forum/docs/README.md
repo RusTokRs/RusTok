@@ -192,8 +192,18 @@ platform display fallback rather than Tenant defaults; explicit translation
 authoring remains independent. Public historical quote REST, GraphQL, and
 native resolution require the selected Channel proof for the exact asserted
 saved revision locale, without substituting a different snapshot. Independent
-owner quote inspection remains authorized separately. Widget preview, member
-card presentation and scoped sitemap remain separate transitions.
+owner quote inspection remains authorized separately. REST and native Admin
+Widget Preview take admitted StorageScope and exact Channel proof. The topic
+preview filters and rechecks localized selected entries before calculating
+offset/total; topic detail and reply stream share the exact audience owners.
+Widget cursor syntax uses the same envelope as the reply owner, which always
+checks the exact scope on continuation. Member cards now carry admitted
+StorageScope, the defining Profiles audience type and selected Channel
+presentation hints without a Tenant default; the Profiles owner retains the
+privacy and preferred-locale decision. Native Topic continuation selects
+the same policy and Taxonomy provider as the first page. Required route
+locale syntax is validated before selected publication admission. Persisted
+scoped sitemap remains a separate SEO-owner transition.
 
 Topic richer-audience policy get/set, audience admission and the post-read
 recheck use the same admitted `StorageScope`. The inherited hierarchy and

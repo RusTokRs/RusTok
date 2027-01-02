@@ -85,12 +85,13 @@ async fn resolve_authorized_public_category_route(
         ctx.data_opt::<AuthContext>(),
         ctx.data_opt::<RequestContext>(),
     )?;
-    let Some(publication) = crate::ForumPublicationLocale::admit(
+    let Some(publication) = crate::ForumPublicationLocale::admit_route(
         storage,
         ctx.data_opt::<RequestContext>(),
         ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
-        Some(&locale),
-    ) else {
+        &locale,
+    )?
+    else {
         return Ok(None);
     };
     let locale = publication.requested().to_owned();

@@ -317,8 +317,9 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
+        request.validate_runtime(runtime)?;
         let terms = taxonomy_term::Entity::find()
-            .filter(taxonomy_term::Column::TenantId.eq(request.tenant_id))
+            .filter(taxonomy_term::Column::TenantId.eq(request.tenant_id()))
             .filter(taxonomy_term::Column::Kind.eq(TaxonomyTermKind::Category))
             .order_by_asc(taxonomy_term::Column::CanonicalKey)
             .all(&runtime.db)
@@ -326,9 +327,16 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
             .map_err(SeoTargetError::provider)?;
 
         let term_ids: Vec<Uuid> = terms.iter().map(|term| term.id).collect();
+        if request.publication().is_some() {
+            let mut candidates = Vec::new();
+            for ids in term_ids.chunks(100) {
+                candidates.extend(request.materialize_selected(self, runtime, ids).await?);
+            }
+            return Ok(candidates);
+        }
         let all_translations = if !term_ids.is_empty() {
             taxonomy_term_translation::Entity::find()
-                .filter(taxonomy_term_translation::Column::TenantId.eq(request.tenant_id))
+                .filter(taxonomy_term_translation::Column::TenantId.eq(request.tenant_id()))
                 .filter(taxonomy_term_translation::Column::TermId.is_in(term_ids))
                 .all(&runtime.db)
                 .await?
@@ -357,12 +365,12 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         for ((scope_type, scope_value), ids) in terms_by_scope {
             let categories = TaxonomyOwnerCategoryReader::load_scoped_categories_in(
                 &runtime.db,
-                request.tenant_id,
+                request.tenant_id(),
                 scope_type,
                 Some(scope_value.as_str()),
                 Some(ids.as_slice()),
-                request.default_locale,
-                Some(request.default_locale),
+                request.default_locale(),
+                Some(request.default_locale()),
             )
             .await
             .map_err(SeoTargetError::provider)?;

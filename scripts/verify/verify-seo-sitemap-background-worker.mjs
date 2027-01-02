@@ -119,7 +119,7 @@ if (queueStart < 0 || workerStart < 0 || workerStart <= queueStart) {
 } else {
   const queueBody = worker.slice(queueStart, workerStart);
   for (const forbidden of [
-    'collect_background_sitemap_urls(',
+    'collect_sitemap_urls(',
     'persist_background_sitemap_generation(',
     'submit_background_sitemap_endpoints(',
   ]) {

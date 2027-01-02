@@ -719,8 +719,189 @@ const SEO_BULK_WALK_BATCH: u64 = 500;
 #[cfg(feature = "server")]
 #[derive(Debug, Clone, Copy)]
 pub struct SeoTargetSitemapRequest<'a> {
-    pub tenant_id: Uuid,
-    pub default_locale: &'a str,
+    storage: rustok_api::StorageScope,
+    publication: Option<&'a rustok_api::SiteLocaleAdmission>,
+}
+
+#[cfg(feature = "server")]
+impl<'a> SeoTargetSitemapRequest<'a> {
+    /// An explicitly unscoped inventory. Language is neutral, not a Tenant setting.
+    pub fn independent(storage: rustok_api::StorageScope) -> Self {
+        Self {
+            storage,
+            publication: None,
+        }
+    }
+
+    /// A sitemap for one verified Channel policy, including its revision.
+    pub fn selected(
+        storage: rustok_api::StorageScope,
+        publication: &'a rustok_api::SiteLocaleAdmission,
+    ) -> SeoTargetResult<Self> {
+        if !publication
+            .channel_scope()
+            .is_some_and(|scope| storage.matches(scope.tenant_id))
+        {
+            return Err(SeoTargetError::provider(
+                "SEO sitemap Channel publication scope mismatch",
+            ));
+        }
+        Ok(Self {
+            storage,
+            publication: Some(publication),
+        })
+    }
+
+    pub fn storage(self) -> rustok_api::StorageScope {
+        self.storage
+    }
+    pub fn tenant_id(self) -> Uuid {
+        self.storage.for_adapter()
+    }
+    pub fn default_locale(self) -> &'a str {
+        self.publication.map_or(
+            rustok_api::PLATFORM_FALLBACK_LOCALE,
+            rustok_api::SiteLocaleAdmission::default_locale,
+        )
+    }
+    pub fn publication(self) -> Option<&'a rustok_api::SiteLocaleAdmission> {
+        self.publication
+    }
+    pub fn channel_slug(self) -> Option<&'a str> {
+        self.publication
+            .and_then(|policy| policy.channel_scope())
+            .map(|scope| scope.slug.as_str())
+    }
+
+    /// Bind request and runtime to the same complete selected proof, not just a slug.
+    pub fn validate_runtime(self, runtime: &SeoTargetRuntimeContext) -> SeoTargetResult<()> {
+        let matches = match (self.publication, runtime.publication.as_ref()) {
+            (None, None) => true,
+            (Some(expected), Some(actual)) => {
+                expected.channel_scope() == actual.channel_scope()
+                    && expected.default_locale() == actual.default_locale()
+                    && expected.enabled_locales().eq(actual.enabled_locales())
+                    && expected.enabled_locales().all(|locale| {
+                        expected.exact_candidates(locale) == actual.exact_candidates(locale)
+                    })
+            }
+            _ => false,
+        };
+        if !matches {
+            return Err(SeoTargetError::provider(
+                "SEO sitemap runtime publication proof mismatch",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Materialize an inventory batch through the existing public-route owner.
+    /// A locale-independent inventory may contain hidden or untranslated IDs;
+    /// only exact selected owner records become candidates. The batch uses the
+    /// owner's existing bulk read (including real batch adapters) for each
+    /// enabled locale. A fallback cannot establish its own canonical URI:
+    /// only exact public records establish primary or alternate routes.
+    pub async fn materialize_selected(
+        self,
+        provider: &(impl SeoTargetProvider + ?Sized),
+        runtime: &SeoTargetRuntimeContext,
+        target_ids: &[Uuid],
+    ) -> SeoTargetResult<Vec<SeoSitemapCandidateRecord>> {
+        self.validate_runtime(runtime)?;
+        let policy = self.publication.ok_or_else(|| {
+            SeoTargetError::provider("SEO sitemap selected publication unavailable")
+        })?;
+        if target_ids.len() > 100 {
+            return Err(SeoTargetError::provider(
+                "SEO sitemap candidate batch exceeds the 100-target limit",
+            ));
+        }
+        let unique: HashSet<_> = target_ids.iter().copied().collect();
+        if unique.len() != target_ids.len() || unique.iter().any(Uuid::is_nil) {
+            return Err(SeoTargetError::provider(
+                "SEO sitemap candidate inventory has invalid identities",
+            ));
+        }
+        let mut locales = vec![self.default_locale()];
+        locales.extend(
+            policy
+                .enabled_locales()
+                .filter(|locale| *locale != self.default_locale()),
+        );
+        let mut found: std::collections::HashMap<Uuid, SeoSitemapCandidateRecord> =
+            std::collections::HashMap::with_capacity(target_ids.len());
+        let expected_kind = provider.slug();
+        for locale in locales {
+            let records = provider
+                .load_targets(
+                    runtime,
+                    SeoTargetLoadTargetsRequest {
+                        tenant_id: self.tenant_id(),
+                        default_locale: self.default_locale(),
+                        locale,
+                        target_ids,
+                        scope: SeoTargetLoadScope::PublicRoute,
+                        channel_slug: self.channel_slug(),
+                    },
+                )
+                .await?;
+            let expected = &unique;
+            let mut seen = HashSet::with_capacity(expected.len());
+            let allowed = policy.exact_candidates(locale);
+            for (id, record) in records {
+                if !expected.contains(&id) || !seen.insert(id) {
+                    return Err(SeoTargetError::provider(
+                        "SEO sitemap owner returned a foreign or duplicate candidate identity",
+                    ));
+                }
+                let Some(record) = record else {
+                    continue;
+                };
+                if record.target_id != id
+                    || record.target_kind != expected_kind
+                    || record.requested_locale.as_deref() != Some(locale)
+                    || !allowed.contains(&record.effective_locale)
+                    || record.canonical_route.trim().is_empty()
+                    || record.alternates.iter().any(|alternate| {
+                        !policy.admits(&alternate.locale) || alternate.route.trim().is_empty()
+                    })
+                {
+                    return Err(SeoTargetError::provider(
+                        "SEO sitemap owner returned an inconsistent publication candidate",
+                    ));
+                }
+                // A fallback translation is not itself an admitted route at
+                // the resulting locale; its exact owner read happens separately.
+                if record.effective_locale != locale {
+                    continue;
+                }
+                let alternate = SeoTargetAlternateRoute {
+                    locale: record.effective_locale.clone(),
+                    route: record.canonical_route.clone(),
+                };
+                found
+                    .entry(id)
+                    .and_modify(|candidate| candidate.alternates.push(alternate.clone()))
+                    .or_insert_with(|| SeoSitemapCandidateRecord {
+                        target_kind: record.target_kind,
+                        target_id: id,
+                        locale: record.effective_locale,
+                        route: record.canonical_route,
+                        images: record.open_graph.images,
+                        alternates: vec![alternate],
+                    });
+            }
+            if &seen != expected {
+                return Err(SeoTargetError::provider(
+                    "SEO sitemap owner returned incomplete candidate identities",
+                ));
+            }
+        }
+        Ok(target_ids
+            .iter()
+            .filter_map(|id| found.remove(id))
+            .collect())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, SimpleObject)]
@@ -1359,6 +1540,60 @@ mod tests {
                 template_fields: SeoTemplateFieldMap::default(),
             }))
         }
+    }
+
+    #[cfg(feature = "server")]
+    #[test]
+    fn sitemap_scope_requires_exact_channel_and_storage_and_neutral_independent_default() {
+        let tenant = Uuid::new_v4();
+        let storage = rustok_api::StorageScope::try_from(tenant).unwrap();
+        let channel_id = Uuid::new_v4();
+        let make = |revision| {
+            rustok_api::SiteLocaleAdmission::new(["fr", "en"], "fr".into())
+                .with_channel_policy(
+                    rustok_api::ChannelPublicationScope {
+                        tenant_id: tenant,
+                        channel_id,
+                        slug: "web".into(),
+                        revision,
+                    },
+                    Default::default(),
+                )
+                .unwrap()
+        };
+        let policy = make(9);
+        let request = SeoTargetSitemapRequest::selected(storage, &policy).unwrap();
+        assert_eq!(request.storage(), storage);
+        assert_eq!(request.default_locale(), "fr");
+        assert_eq!(request.channel_slug(), Some("web"));
+        assert_eq!(
+            request
+                .publication()
+                .unwrap()
+                .channel_scope()
+                .unwrap()
+                .revision,
+            9
+        );
+        assert_ne!(policy.channel_scope(), make(10).channel_scope());
+        assert!(
+            SeoTargetSitemapRequest::selected(
+                rustok_api::StorageScope::try_from(Uuid::new_v4()).unwrap(),
+                &policy
+            )
+            .is_err()
+        );
+        assert!(
+            SeoTargetSitemapRequest::selected(
+                storage,
+                &rustok_api::SiteLocaleAdmission::new(["fr"], "fr".into())
+            )
+            .is_err()
+        );
+        assert_eq!(
+            SeoTargetSitemapRequest::independent(storage).default_locale(),
+            rustok_api::PLATFORM_FALLBACK_LOCALE
+        );
     }
 
     #[test]

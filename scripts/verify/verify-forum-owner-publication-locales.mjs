@@ -62,4 +62,17 @@ for (const [file, entry] of [
     throw new Error(`${entry}: independent owner may inspect saved disabled language`);
   }
 }
+const memberQuery = functionBody(read('src/graphql/member_card_query.rs'), 'forum_member_cards');
+requireText(memberQuery, 'ForumPublicationLocale::admit(', 'member card Channel proof');
+requireText(memberQuery, 'validate_forum_read_context(', 'member card admitted identity');
+requireText(memberQuery, '.read_for_audience(storage, audience, &requested_user_ids, &publication)', 'member card selected owner input');
+const memberOwner = functionBody(read('src/services/member_card.rs'), 'read_for_audience');
+for (const marker of ['storage: StorageScope', 'Some(publication.requested())', 'Some(publication.default_locale())', 'validate_audience(audience)']) {
+  requireText(memberOwner, marker, 'member card selected Profiles scope');
+}
+const topicPage = functionBody(read('storefront/src/transport/native_server_adapter_pages.rs'), 'storefront_forum_topic_page_native');
+requireText(topicPage, 'ForumPublicationLocale::admit(', 'native topic continuation proof');
+if (topicPage.split('.with_list_publication(publication.policy())').length !== 3) {
+  throw new Error('native topic continuation must bind both selected owners');
+}
 console.log('Forum independent owner and historical quote publication locales verified');

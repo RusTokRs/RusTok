@@ -51,6 +51,17 @@ impl ForumPublicationLocale {
         Some(Self { requested, policy })
     }
 
+    pub fn admit_route(
+        storage: StorageScope,
+        request: Option<&RequestContext>,
+        proof: Option<&SiteLocaleAdmission>,
+        locale: &str,
+    ) -> crate::ForumResult<Option<Self>> {
+        let locale = RuntimeLocale::new(locale)
+            .map_err(|_| crate::ForumError::Validation("Invalid Forum route locale".into()))?;
+        Ok(Self::admit(storage, request, proof, Some(locale.as_str())))
+    }
+
     pub fn requested(&self) -> &str {
         &self.requested
     }

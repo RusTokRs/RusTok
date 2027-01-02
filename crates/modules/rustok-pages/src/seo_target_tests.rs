@@ -226,6 +226,68 @@ async fn the_sitemap_lists_a_page_with_its_landing_image_and_omits_a_page_withou
 }
 
 #[tokio::test]
+async fn selected_sitemap_reads_only_the_exact_channel_and_bound_language() -> TestResult<()> {
+    let fixture = reviewed_published_page_in_locale(None, Some(vec![CHANNEL.into()]), "fr").await?;
+    let storage = rustok_api::StorageScope::try_from(fixture.tenant_id)?;
+    let policy = scoped_admission(fixture.tenant_id, CHANNEL, &["en", "fr"], "en");
+    let mut runtime = SeoTargetRuntimeContext {
+        runtime_extensions: Default::default(),
+        publication: Some(policy.clone()),
+        db: fixture.db.clone(),
+        event_bus: fixture.event_bus.clone(),
+        static_settings_reader: None,
+    };
+    let provider = PagesSeoTargetProvider;
+    let selected = provider
+        .sitemap_candidates(
+            &runtime,
+            SeoTargetSitemapRequest::selected(storage, &policy)?,
+        )
+        .await?;
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].target_id, fixture.page_id);
+    assert_eq!(selected[0].locale, "fr");
+    assert!(
+        selected[0]
+            .alternates
+            .iter()
+            .all(|alternate| alternate.locale == "fr")
+    );
+    let other = scoped_admission(fixture.tenant_id, "neighbor", &["en", "fr"], "en");
+    runtime.publication = Some(other.clone());
+    assert!(
+        provider
+            .sitemap_candidates(
+                &runtime,
+                SeoTargetSitemapRequest::selected(storage, &other)?
+            )
+            .await?
+            .is_empty()
+    );
+    let closed = scoped_admission(fixture.tenant_id, CHANNEL, &["en"], "en");
+    runtime.publication = Some(closed.clone());
+    assert!(
+        provider
+            .sitemap_candidates(
+                &runtime,
+                SeoTargetSitemapRequest::selected(storage, &closed)?
+            )
+            .await?
+            .is_empty()
+    );
+    assert!(
+        provider
+            .sitemap_candidates(
+                &runtime,
+                SeoTargetSitemapRequest::selected(storage, &policy)?
+            )
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn public_seo_and_sitemap_only_link_bound_translations() -> TestResult<()> {
     let fixture = reviewed_published_page_in_locale(None, None, "fr").await?;
     let pages = PageService::new(fixture.db.clone(), fixture.event_bus.clone())
@@ -417,10 +479,9 @@ async fn sitemap(fixture: &Fixture) -> TestResult<Vec<SeoSitemapCandidateRecord>
     let candidates = PagesSeoTargetProvider
         .sitemap_candidates(
             &runtime,
-            SeoTargetSitemapRequest {
-                tenant_id: fixture.tenant_id,
-                default_locale: "en",
-            },
+            SeoTargetSitemapRequest::independent(
+                rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
+            ),
         )
         .await
         .map_err(|error| std::io::Error::other(format!("SEO sitemap scan failed: {error:#}")))?;

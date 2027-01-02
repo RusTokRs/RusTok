@@ -1792,10 +1792,10 @@ impl CommerceQuery {
             }
         }
         let total = items.len() as u64;
-        let offset = (page - 1) * per_page;
+        let offset = (page - 1).saturating_mul(per_page);
         let paged = items
             .into_iter()
-            .skip(offset as usize)
+            .skip(usize::try_from(offset).unwrap_or(usize::MAX))
             .take(per_page as usize)
             .map(Into::into)
             .collect();
@@ -1805,7 +1805,7 @@ impl CommerceQuery {
             total,
             page,
             per_page,
-            has_next: page * per_page < total,
+            has_next: page < total.div_ceil(per_page),
         })
     }
 

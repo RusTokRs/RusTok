@@ -83,7 +83,7 @@ impl PaginationParams {
     }
 
     pub fn offset(&self) -> u64 {
-        (self.page().saturating_sub(1)) * self.limit()
+        self.page().saturating_sub(1).saturating_mul(self.limit())
     }
 
     pub fn limit(&self) -> u64 {

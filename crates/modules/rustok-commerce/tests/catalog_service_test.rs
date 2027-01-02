@@ -79,7 +79,7 @@ async fn setup() -> (DatabaseConnection, CatalogService) {
                 rustok_channel::ports::in_process_channel_reference_runtime(db.clone()),
             )),
         ))
-        .with_taxonomy_port(rustok_distribution::in_process_product_taxonomy_port(
+        .with_taxonomy_port(rustok_test_host::in_process_product_taxonomy_port(
             db.clone(),
         ));
     (db, service)
@@ -130,7 +130,7 @@ async fn seed_test_variant_axis(
 
 fn test_schema_service(db: &DatabaseConnection) -> ProductCatalogSchemaService {
     ProductCatalogSchemaService::new(db.clone(), mock_non_durable_event_bus()).with_taxonomy_port(
-        rustok_distribution::in_process_product_taxonomy_port(db.clone()),
+        rustok_test_host::in_process_product_taxonomy_port(db.clone()),
     )
 }
 

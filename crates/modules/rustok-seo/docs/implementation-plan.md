@@ -270,6 +270,51 @@ receipts and existing privacy refresh fences. Owner-specific Blog, Forum,
 Product and Taxonomy target fallback selection, sitemap, Translation and
 independent host language remain open. The grouped locked/offline local library packet passed 510 tests: 173 API, 159 Pages, 168 SEO and 10 shared target contract cases; zero failures/ignored. Focused SEO, Pages, Channel and host context source guards plus locked FBA table passed. The selected embedded SEO/Pages/Forum/Blog server library compiled locked/offline; live database/deployment acceptance remains open.
 
+## Selected sitemap candidate contract (2027-01-02, verification pending)
+
+The shared target crate now carries an admitted StorageScope and either an
+explicit unscoped inventory or one exact selected Channel policy. The
+default comes solely from the selected policy or the neutral platform
+fallback. Owners validate identical Channel ID/slug/revision and configured
+locale selection against the runtime snapshot. The common bounded batch
+materializer uses existing public target owner admission for each enabled
+locale, retains only exact canonical route assertions, verifies complete
+unique target IDs, and constructs primary/hreflang routes from exact
+admitted records rather than fallback or unrelated locale copy. Blog,
+Pages, Product, Taxonomy and both registered Forum providers implement
+selected candidate enumeration. Product retains its actual batched public
+owner; Pages checks the actual selected artifact; Forum applies its current
+audience and selected canonical route owner.
+
+Foreground generation, public refresh and background generation now call
+one SEO candidate/URL collector. The collector independently rejects foreign
+or disabled selected candidate identities and applies the existing noindex,
+exclude, image, hreflang and origin rules. No second background sitemap scan
+remains. Independent persisted generation continues to use explicit unscoped
+inventory until the storage/host boundary is migrated; this is **not** a
+claim of selected public sitemap serving.
+
+Source guard and five negative mutation cases passed, Forum public
+discovery/Taxonomy wiring and SEO background-worker guards passed. The
+grouped Rust verification was stopped to prevent OOM while CodeGraph and
+other concurrent builds consumed the local memory; resume locked/offline
+tests and production owner-profile compilation under a safe resource budget.
+Exact selected Forum and Pages SQLite cases and invalid receipt cases are
+added, but not yet executed. No new owner dependency or production evidence
+claimed.
+
+Next implementation boundary: the canonical sitemap job/file storage
+currently keys jobs by tenant and files by tenant/path; the active-job
+unique index also keys tenant only. Bind job/file scope to exact admitted
+project, Channel ID, revision and canonical origin. An explicit independent
+scope remains distinct; missing/foreign selected proof cannot read or
+queue an independent file. Update the existing operator queue and worker
+restore path to re-resolve current owner policy before persisting, preserve
+job receipts, one-active-job/race fences and privacy refresh, and refuse
+stale policy/revision before public lookup. Use the same selected scope in
+HTTP and native/GraphQL operator paths; verify two Channels, policy CAS,
+separate jobs/files and stale/withdrawn provider refusal.
+
 ## Blog, Product and Taxonomy provider language selection (2027-01-01)
 
 The shared SEO runtime now owns a single request-local route admission

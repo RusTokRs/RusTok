@@ -470,21 +470,7 @@ impl ReplyService {
         };
 
         if let Some(raw) = filter.after.as_deref() {
-            let raw = match scope.as_deref() {
-                Some(scope) if raw.len() <= ReplyCursor::MAX_TOKEN_LEN => raw
-                    .strip_prefix(scope)
-                    .and_then(|raw| raw.strip_prefix('.'))
-                    .ok_or_else(|| {
-                        ForumError::Validation("Forum reply list cursor scope mismatch".into())
-                    })?,
-                Some(_) => {
-                    return Err(ForumError::Validation(
-                        "Forum reply list cursor is invalid".into(),
-                    ));
-                }
-                None => raw,
-            };
-            let after = ReplyCursor::decode(raw)?;
+            let after = ReplyCursor::decode_scoped(raw, scope.as_deref())?;
             query = query.filter(
                 Condition::any()
                     .add(forum_reply::Column::CreatedAt.gt(after.created_at))
@@ -509,15 +495,13 @@ impl ReplyService {
             let last = replies.last().ok_or_else(|| {
                 ForumError::Validation("Reply page reported a next page without rows".to_string())
             })?;
-            let token = ReplyCursor {
-                created_at: last.created_at,
-                id: last.id,
-            }
-            .encode();
-            Some(match scope {
-                Some(scope) => format!("{scope}.{token}"),
-                None => token,
-            })
+            Some(
+                ReplyCursor {
+                    created_at: last.created_at,
+                    id: last.id,
+                }
+                .encode_scoped(scope.as_deref()),
+            )
         } else {
             None
         };

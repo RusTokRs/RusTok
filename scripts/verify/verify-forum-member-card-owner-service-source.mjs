@@ -26,10 +26,10 @@ const storefrontModel = read("crates/modules/rustok-forum/storefront/src/model.r
 const storefrontUi = read("crates/modules/rustok-forum/storefront/src/ui/leptos.rs");
 for (const marker of [
   "pub const MAX_FORUM_MEMBER_CARD_USER_IDS: usize = 100",
-  "pub enum ForumMemberCardAudience",
-  "Anonymous",
-  "Authenticated { actor_id: Uuid }",
-  "TrustedService { actor_id: Option<Uuid> }",
+  "pub use rustok_profiles_ports::ProfileSummaryAudience;",
+  "validate_audience(audience)",
+  "Some(publication.requested())",
+  "Some(publication.default_locale())",
   "pub struct ForumMemberStats",
   "pub struct ForumMemberCard",
   "pub struct ForumMemberCardService",
@@ -39,8 +39,8 @@ for (const marker of [
   "runtime.shared_get::<Arc<dyn ProfileSummaryReader>>()",
   ".find_profile_summaries(",
   "profile.user_id == *user_id",
-  "forum_user_stat::Entity::find()",
-  "forum_user_stat::Column::TenantId.eq(tenant_id)",
+  "rows::<forum_user_stat::Entity>()",
+  "storage: StorageScope",
   "forum_user_stat::Column::UserId.is_in(visible_user_ids.clone())",
   "stats.remove(&user_id).unwrap_or_default()",
   "error.code()",
@@ -49,7 +49,7 @@ for (const marker of [
 
 const presentationIndex = owner.indexOf(".find_profile_summaries(");
 const visibleIndex = owner.indexOf("profile.user_id == *user_id");
-const statsIndex = owner.indexOf("forum_user_stat::Entity::find()");
+const statsIndex = owner.indexOf("rows::<forum_user_stat::Entity>()");
 if (!(presentationIndex >= 0 && visibleIndex > presentationIndex && statsIndex > visibleIndex)) {
   failures.push("FORUM-15C Profiles admission must precede Forum statistics access");
 }

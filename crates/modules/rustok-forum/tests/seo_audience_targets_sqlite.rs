@@ -347,10 +347,9 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
     let topic_sitemap = topic_provider
         .sitemap_candidates(
             &runtime,
-            SeoTargetSitemapRequest {
-                tenant_id: tenant,
-                default_locale: "en",
-            },
+            SeoTargetSitemapRequest::independent(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+            ),
         )
         .await
         .expect("public topic sitemap must receive settings");
@@ -363,10 +362,9 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
     let category_sitemap = category_provider
         .sitemap_candidates(
             &runtime,
-            SeoTargetSitemapRequest {
-                tenant_id: tenant,
-                default_locale: "en",
-            },
+            SeoTargetSitemapRequest::independent(
+                rustok_api::StorageScope::try_from(tenant).unwrap(),
+            ),
         )
         .await
         .expect("public category sitemap");
@@ -1417,15 +1415,394 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
         .unwrap();
     assert_eq!(selected.snapshot_id, restored_quote.snapshot_id);
 
+    // Same selected owner for the page-builder widget's list, detail and
+    // reply continuation, including the bounded offset count.
+    let widget = |policy: &rustok_api::SiteLocaleAdmission| {
+        rustok_forum::ForumWidgetPreviewService::new(
+            runtime.db.clone(),
+            runtime.event_bus.clone(),
+            None,
+        )
+        .with_settings_providers(settings.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            runtime.db.clone(),
+        ))
+        .with_publication_locales(Some(policy))
+    };
+    let widget_context = |channel: &str| {
+        rustok_api::PortContext::new(
+            tenant.to_string(),
+            rustok_api::PortActor::user(admin_id.to_string()),
+            "fr-CA",
+            "widget-publication",
+        )
+        .with_channel(channel.to_owned())
+        .with_deadline(std::time::Duration::from_secs(30))
+    };
+    let widget_input = |ty: &str, props| rustok_forum::PreviewForumWidgetInput {
+        widget_type: ty.to_owned(),
+        props,
+    };
+    let admin = SecurityContext::new(UserRole::Admin, Some(admin_id));
+    let rustok_forum::ForumWidgetPreviewPayload::TopicList(warm_list) = widget(&warm)
+        .preview(
+            storage,
+            admin.clone(),
+            widget_context("a"),
+            Some("de"),
+            widget_input(
+                "forum.topic_list",
+                serde_json::json!({"category_id": categories[0], "page": 1, "per_page": 100}),
+            ),
+        )
+        .await
+        .unwrap()
+        .payload
+        .unwrap()
+    else {
+        panic!("expected topic list");
+    };
+    let rustok_forum::ForumWidgetPreviewPayload::TopicList(closed_list) = widget(&closed)
+        .preview(
+            storage,
+            admin.clone(),
+            widget_context("a"),
+            Some("de"),
+            widget_input(
+                "forum.topic_list",
+                serde_json::json!({"category_id": categories[0], "page": 1, "per_page": 100}),
+            ),
+        )
+        .await
+        .unwrap()
+        .payload
+        .unwrap()
+    else {
+        panic!("expected topic list");
+    };
+    assert_eq!(warm_list.total, closed_list.total + 1);
+    assert!(
+        warm_list
+            .items
+            .iter()
+            .any(|item| item.id == language_only[0])
+    );
+    assert!(
+        closed_list
+            .items
+            .iter()
+            .all(|item| item.id != language_only[0] && item.id != language_only[1])
+    );
+    let rustok_forum::ForumWidgetPreviewPayload::TopicList(page_two) = widget(&warm)
+        .preview(
+            storage,
+            admin.clone(),
+            widget_context("a"),
+            None,
+            widget_input(
+                "forum.topic_list",
+                serde_json::json!({"category_id": categories[0], "page": 2, "per_page": 1}),
+            ),
+        )
+        .await
+        .unwrap()
+        .payload
+        .unwrap()
+    else {
+        panic!("expected topic list");
+    };
+    assert_eq!(page_two.total, warm_list.total);
+    assert_eq!(page_two.items[0].id, warm_list.items[1].id);
+    assert!(
+        widget(&closed)
+            .preview(
+                storage,
+                admin.clone(),
+                widget_context("a"),
+                None,
+                widget_input(
+                    "forum.topic_detail",
+                    serde_json::json!({"topic_id": visible_topic_id, "locale": "fr"})
+                )
+            )
+            .await
+            .is_err()
+    );
+    let rustok_forum::ForumWidgetPreviewPayload::ReplyStream(stream) = widget(&warm)
+        .preview(
+            storage,
+            admin.clone(),
+            widget_context("a"),
+            None,
+            widget_input(
+                "forum.reply_stream",
+                serde_json::json!({"topic_id": visible_topic_id, "per_page": 1}),
+            ),
+        )
+        .await
+        .unwrap()
+        .payload
+        .unwrap()
+    else {
+        panic!("expected reply stream");
+    };
+    assert_eq!(stream.items[0].id, reply_ids[0]);
+    let cursor = stream.next_cursor.unwrap();
+    let continuation = widget_input(
+        "forum.reply_stream",
+        serde_json::json!({"topic_id": visible_topic_id, "per_page": 1, "after": cursor}),
+    );
+    let rustok_forum::ForumWidgetPreviewPayload::ReplyStream(next) = widget(&warm)
+        .preview(
+            storage,
+            admin.clone(),
+            widget_context("a"),
+            None,
+            continuation.clone(),
+        )
+        .await
+        .unwrap()
+        .payload
+        .unwrap()
+    else {
+        panic!("expected reply continuation");
+    };
+    assert_eq!(next.items[0].id, reply_ids[2]);
+    assert_eq!(
+        next.items[0].quote_revision_id,
+        translated.quote_revision_id
+    );
+    assert!(
+        widget(&closed)
+            .preview(
+                storage,
+                admin.clone(),
+                widget_context("a"),
+                None,
+                continuation
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        widget(&warm)
+            .preview(
+                storage,
+                admin,
+                widget_context("b"),
+                None,
+                widget_input("forum.topic_list", serde_json::json!({}))
+            )
+            .await
+            .is_err()
+    );
+
+    let channel_topic = TopicService::new(runtime.db.clone(), runtime.event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            runtime.db.clone(),
+        ))
+        .with_settings_providers(settings.clone())
+        .create(
+            storage,
+            SecurityContext::new(UserRole::Admin, Some(admin_id)),
+            CreateTopicInput {
+                locale: "fr".into(),
+                category_id: categories[0],
+                title: "Sujet limité au canal A".into(),
+                slug: Some("only-channel-a".into()),
+                body: rustok_api::RichTextDocument::single_paragraph("Canal A"),
+                metadata: serde_json::json!({}),
+                tags: vec![],
+                channel_slugs: Some(vec!["a".into()]),
+            },
+        )
+        .await
+        .unwrap();
+    let snapshot = |policy: &rustok_api::SiteLocaleAdmission| {
+        let mut selected = runtime.clone();
+        selected.publication = Some(policy.clone());
+        selected
+    };
+    let selected_a = snapshot(&warm);
+    let disabled_a = snapshot(&closed);
+    let neighbor = b.publication.as_ref().unwrap();
+    let selected_b = snapshot(neighbor);
+    let warm_request = SeoTargetSitemapRequest::selected(storage, &warm).unwrap();
+    let disabled_request = SeoTargetSitemapRequest::selected(storage, &closed).unwrap();
+    let neighbor_request = SeoTargetSitemapRequest::selected(storage, neighbor).unwrap();
+    let warm_topics = topic_provider
+        .sitemap_candidates(&selected_a, warm_request)
+        .await
+        .unwrap();
+    assert!(
+        warm_topics
+            .iter()
+            .any(|item| item.target_id == language_only[0] && item.locale == "fr")
+    );
+    assert!(
+        warm_topics
+            .iter()
+            .any(|item| item.target_id == channel_topic.id && item.locale == "fr")
+    );
+    assert!(
+        warm_topics
+            .iter()
+            .all(|item| item.target_id != language_only[1] && item.target_id != hidden_topic)
+    );
+    let closed_topics = topic_provider
+        .sitemap_candidates(&disabled_a, disabled_request)
+        .await
+        .unwrap();
+    assert!(
+        closed_topics
+            .iter()
+            .all(|item| item.target_id != language_only[0] && item.target_id != channel_topic.id)
+    );
+    assert!(closed_topics.iter().all(|item| closed.admits(&item.locale)
+        && item.alternates.iter().all(|alt| closed.admits(&alt.locale))));
+    let neighboring_topics = topic_provider
+        .sitemap_candidates(&selected_b, neighbor_request)
+        .await
+        .unwrap();
+    assert!(
+        neighboring_topics
+            .iter()
+            .any(|item| item.target_id == language_only[0])
+    );
+    assert!(
+        neighboring_topics
+            .iter()
+            .all(|item| item.target_id != channel_topic.id)
+    );
+    assert!(
+        topic_provider
+            .sitemap_candidates(&disabled_a, warm_request)
+            .await
+            .is_err(),
+        "old revision must not be admitted"
+    );
+    assert!(
+        topic_provider
+            .sitemap_candidates(&selected_b, warm_request)
+            .await
+            .is_err(),
+        "foreign Channel must not be admitted"
+    );
+    assert!(
+        topic_provider
+            .sitemap_candidates(&selected_a, SeoTargetSitemapRequest::independent(storage))
+            .await
+            .is_err(),
+        "selected runtime cannot become independent"
+    );
+    let warm_categories = category_provider
+        .sitemap_candidates(&selected_a, warm_request)
+        .await
+        .unwrap();
+    assert!(
+        warm_categories
+            .iter()
+            .any(|item| item.target_id == branch_ids[0])
+    );
+    let closed_categories = category_provider
+        .sitemap_candidates(&disabled_a, disabled_request)
+        .await
+        .unwrap();
+    assert!(
+        closed_categories
+            .iter()
+            .all(|item| item.target_id != branch_ids[0] && item.target_id != branch_ids[1])
+    );
+    let restored_a = snapshot(&restored);
+    let restored_topics = topic_provider
+        .sitemap_candidates(
+            &restored_a,
+            SeoTargetSitemapRequest::selected(storage, &restored).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        restored_topics
+            .iter()
+            .any(|item| item.target_id == channel_topic.id)
+    );
+    // A selected batch is neither an existence oracle nor permission to
+    // accept malformed owner receipts. Reject substituted or incomplete IDs.
+    struct InvalidSitemapBatch(u8);
+    #[async_trait]
+    impl SeoTargetProvider for InvalidSitemapBatch {
+        fn slug(&self) -> rustok_seo_targets::SeoTargetSlug {
+            rustok_seo_targets::SeoTargetSlug::new("forum-topic").unwrap()
+        }
+        fn display_name(&self) -> &'static str {
+            "Invalid test owner"
+        }
+        fn owner_module_slug(&self) -> &'static str {
+            "forum"
+        }
+        fn capabilities(&self) -> rustok_seo_targets::SeoTargetCapabilities {
+            rustok_seo_targets::SeoTargetCapabilities::new(false, true, false, true)
+        }
+        async fn load_target(
+            &self,
+            _runtime: &SeoTargetRuntimeContext,
+            _request: SeoTargetLoadRequest<'_>,
+        ) -> rustok_seo_targets::SeoTargetResult<Option<rustok_seo_targets::SeoLoadedTargetRecord>>
+        {
+            panic!("selected materializer must use the batched owner")
+        }
+        async fn load_targets(
+            &self,
+            _runtime: &SeoTargetRuntimeContext,
+            request: rustok_seo_targets::SeoTargetLoadTargetsRequest<'_>,
+        ) -> rustok_seo_targets::SeoTargetResult<
+            Vec<(Uuid, Option<rustok_seo_targets::SeoLoadedTargetRecord>)>,
+        > {
+            let id = request.target_ids[0];
+            Ok(match self.0 {
+                0 => vec![],
+                1 => vec![(id, None), (id, None)],
+                _ => vec![(Uuid::new_v4(), None)],
+            })
+        }
+    }
+    for mode in 0..3 {
+        assert!(
+            warm_request
+                .materialize_selected(&InvalidSitemapBatch(mode), &selected_a, &[visible_topic_id])
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        warm_request
+            .materialize_selected(
+                &InvalidSitemapBatch(0),
+                &selected_a,
+                &[visible_topic_id, visible_topic_id]
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        warm_request
+            .materialize_selected(
+                &InvalidSitemapBatch(0),
+                &selected_a,
+                &(0..101).map(|_| Uuid::new_v4()).collect::<Vec<_>>()
+            )
+            .await
+            .is_err()
+    );
+
     runtime.static_settings_reader = None;
     assert!(
         topic_provider
             .sitemap_candidates(
                 &runtime,
-                SeoTargetSitemapRequest {
-                    tenant_id: tenant,
-                    default_locale: "en",
-                },
+                SeoTargetSitemapRequest::independent(
+                    rustok_api::StorageScope::try_from(tenant).unwrap()
+                ),
             )
             .await
             .is_err()

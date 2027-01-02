@@ -42,16 +42,89 @@ cargo xtask list-modules
 cargo xtask i18n-api-inventory
 ```
 
-For a REST and GraphQL comparison, begin with the [Blog test targets](../crates/modules/rustok-blog/docs/testing.md#rest-and-graphql-comparison).
-The [generated comparison plan](docs/implementation-plan.md#operation-parity-in-generated-modules)
-separates the proposed selection and reports from the supported commands above.
+### Exact REST and GraphQL checks
+
+Use an operation for one or more reviewed integration cases. Without a
+selector the runner executes every applicable case for **that operation**.
+A selector chooses a single named test. No command in this mode selects
+the library suite, UI packages, platform host or another operation.
+
+```sh
+cargo xtask module test blog --operation create_post --parity --dry-run --resolve-cargo-graph
+cargo xtask module test blog --operation create_post --contract rest
+cargo xtask module test blog --operation edit_post --contract graphql
+cargo xtask module test blog --operation edit_post --cross-transport rest-to-graphql
+cargo xtask module test blog --operation edit_post --cross-transport graphql-to-rest
+cargo xtask module test blog --operation create_post --case create_post_parity
+cargo xtask module test blog --operation create_post --json
+cargo xtask module test blog --operation edit_post --profile database --dry-run
+```
+
+Integration is the default operation profile. It uses embedded fixtures and
+in-memory SQLite. The optional database profile resolves an existing reviewed
+`database-cases` entry with its own target, default features, migration selection
+and disposable PostgreSQL supervisor. It accepts only the linked case. Blog
+links both operations to one contention and rollback scenario. Never interpret
+its result as a separate wire or directional check. `--test`, browser,
+platform and unit options cannot be combined with an operation.
+
+To generate an authenticated HTTP integration, opt in explicitly.
+
+```sh
+cargo xtask scaffold knowledge_base --with-db --entity article --admin-resource Posts --with-rest --no-ui
+cargo tree -p rustok-knowledge-base --depth 0
+cargo xtask module test knowledge_base --operation draft --parity --dry-run
+cargo xtask module test knowledge_base --operation draft --parity
+cargo xtask module test knowledge_base --operation public_record --contract graphql
+```
+
+Resolve the new package in Cargo.lock before the first locked command.
+`--with-rest` requires a wired embedded publication owner and an explicit
+permission resource. Use a resource appropriate to the actual domain.
+The mounted Axum router supports POST draft creation and GET detail under
+`/api/<slug>/admin/records`. The generated tests supply authenticated
+request extensions. They check HTTP status, body bounds, headers, typed
+JSON, schema data and errors, tenant isolation, loss of permissions,
+locale fallback, revision, rows and absence of draft events. Two isolated
+stores support parity. Each cross-transport direction uses a new shared
+store. There is no shared retry key for this generated operation.
+[Blog](../crates/modules/rustok-blog/docs/testing.md#case-selection) covers replay.
+
+An identity or local-only profile emits no API test recipe. A generated
+storefront exposes `public_record` through GraphQL. An admin profile adds
+`draft`. Without `--with-rest`, admin GraphQL remains independently selectable.
+The FBA recipes target embedded providers. Native server functions and gRPC
+have separate verification commands. A missing required binding or an
+inapplicable comparison fails selection.
+
+The owner records its test choices in
+`[package.metadata.rustok.api-tests.<operation>]`. Use the
+[Blog recipes](../crates/modules/rustok-blog/Cargo.toml) as examples. The
+target, features, module and foundation migrations, providers, audience,
+authority and exclusions describe the test fixture. The `cases` table binds
+each published protocol to an exact libtest name. A pair requires `parity`.
+A comparable write also requires `rest-to-graphql` and `graphql-to-rest`.
+The owner manifest and source still define the operations. No endpoint is
+inferred from a test name. Regeneration refuses an occupied owner directory.
+
+`--dry-run` returns JSON with the exact argument vectors. Add
+`--resolve-cargo-graph` to inspect locked dependency and feature resolution.
+`--json` on execution includes the same selection, owner source digest,
+results and totals. Only allowlisted numeric effect observations and fixed
+failure categories are retained. The process exits unsuccessfully on a
+missing test, an unverified run (including a build failure, skip or duplicate),
+or a failed assertion. The digest covers the owner manifests, source, tests
+and contracts. Record the checkout revision separately for dependencies.
+See the [selection and CI policy](docs/implementation-plan.md#operation-parity-in-generated-modules).
+
+### Other module test profiles
 
 The explicit unit profile requires an exact, reviewed, service-free library case
 listed in the owner's Cargo.toml under `package.metadata.rustok.unit-cases`.
 It runs only that owner library case, never UI builds or all library tests.
 A zero-test, ignored-test or multi-test result is rejected. Dry-run shows
 the same command, owner target and declared default features; the resolved
-transitive Cargo graph is reported only with explicit graph resolution. The integration profile uses a
+transitive Cargo graph is reported only with explicit graph resolution. Without an operation the integration profile uses a
 separate reviewed case table under
 `package.metadata.rustok.integration-cases`, which declares transport,
 in-memory SQLite fixture, migration owners, injected fixture providers and
@@ -415,19 +488,12 @@ and run `cargo test -p rustok-knowledge-base --test record
 lifecycle::postgres_localized_publication_reaches_search -- --ignored --exact`. The test
 creates and drops its private database.
 
-For the generated native admin and public GraphQL contracts only, run
-`cargo xtask module verify-scaffold --generated-api-tests-only`. This creates a
-disposable generated owner, resolves the selected test dependency graph and
-executes only two named `record` GraphQL integration cases with `graphql` enabled.
-The fixture uses in-memory SQLite, two tenant identities, module settings and
-an explicit transactional Outbox writer. It checks the typed response,
-denial, cross-tenant reads and writes, revision-CAS replay rejection and
-persisted effects. The public case checks active Channel identity and host
-effective module policy independently, including absent and mismatched
-providers. The matrix then changes the disposable response title mapping and
-requires the admin case to fail at the expected assertion. No server, UI host
-or external service is needed. This is native schema execution with supplied
-authority, not HTTP authentication middleware or FBA receipt replay evidence.
+Run `cargo xtask module verify-scaffold --generated-api-tests-only` for the
+disposable embedded profile. It verifies all five draft cases, the public
+GraphQL contract, response mutations and recovery, preservation of handwritten
+edits, identity-only omissions and the GraphQL-only consumer. No external
+service or UI host is needed. The optional PostgreSQL extension executes
+the admin and public GraphQL cases only.
 Append `--dry-run` to print the fixture, provider and service requirements,
 dependency-graph command, named positive tests and expected negative assertion
 without creating a disposable checkout or building the generated packages.

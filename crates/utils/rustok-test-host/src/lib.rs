@@ -8,6 +8,10 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+/// Selected by the catalog and pricing fixtures that exercise real taxonomy writes.
+#[cfg(feature = "product-taxonomy")]
+pub use rustok_distribution::in_process_product_taxonomy_port;
+
 pub fn registry() -> ModuleRegistry {
     ModuleRegistry::new().register(rustok_tenant::TenantModule)
 }

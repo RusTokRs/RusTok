@@ -38,9 +38,16 @@ for (const [label, body] of [['public GraphQL', graphqlQuery], ['personalized Gr
     requireText(body, marker, label + ' selected Channel list');
   }
 }
-for (const marker of ['policy.matches_publication(storage.for_adapter()', 'forum_topic_translation::Column::Locale.is_in(policy.exact_candidates(&locale))', 'channel.channel_id', 'channel.revision', 'publication.is_none() && filter.search.is_none()', 'policy.select_exact(locale', 'resolve_term_names_for_publication(', 'available_locales.retain(|tag| policy.admits(tag))']) {
+for (const marker of ['policy.matches_publication(storage.for_adapter()', 'forum_topic_translation::Column::Locale.is_in(policy.exact_candidates(locale))', 'channel.channel_id', 'channel.revision', 'publication.is_none() && filter.search.is_none()', 'policy.select_exact(locale', 'resolve_term_names_for_publication(', 'available_locales.retain(|tag| policy.admits(tag))']) {
   requireText(ownerList, marker, 'selected owner list');
 }
+const nativePages = read('crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_pages.rs');
+const continuation = nativePages.slice(nativePages.indexOf('async fn storefront_forum_topic_page_native('), nativePages.indexOf('async fn storefront_forum_topic_page_authenticated_native('));
+requireText(continuation, 'ForumPublicationLocale::admit(', 'native continuation exact request proof');
+if (continuation.split('.with_list_publication(publication.policy())').length !== 3) {
+  throw new Error('both native topic continuation variants must use selected owner');
+}
+if (continuation.includes('tenant.default_locale')) throw new Error('native topic continuation cannot use Tenant language');
 requireText(taxonomy, 'resolve_exact_name_for_locale_chain', 'shared Taxonomy exact name contract');
 requireText(taxonomyAdapter, 'TaxonomyOwnerReader::load_term_names_in(', 'selected Taxonomy owner projection');
 requireText(taxonomyAdapter, 'resolve_exact_name_for_locale_chain(&candidates)', 'selected Taxonomy exact names');

@@ -439,12 +439,13 @@ Commerce adds read-back after each write, and Blog adds durable replay.
 Reuse the public response helpers through dev dependencies. Keep the
 expected business data and effects in the generated owner tests.
 
-**Starting point.** The [persisted GraphQL template](../src/scaffold/persistence/tests/graphql.rs.in)
-exercises a real owner schema. The [remote Admin fixture](../src/scaffold/matrix/selected_fba_admin_fixture.rs.in)
-replays an operation across GraphQL and [mounted native JSON](../src/scaffold/matrix/selected_fba_admin_wire.rs.in).
-Neither establishes an equivalent public REST operation. The
-[module command parser](../src/module_commands.rs) has no `--parity` or
-`--cross-transport` option. Use exact Cargo targets for the pilot.
+The [operation runner](../README.md#exact-rest-and-graphql-checks) selects
+owner integration tests by operation and fixture. The embedded
+[REST adapter](../src/scaffold/persistence/controllers.rs.in) is opt-in.
+It shares the draft and detail service with the [GraphQL contract](../src/scaffold/persistence/tests/graphql.rs.in).
+The [remote Admin fixture](../src/scaffold/matrix/selected_fba_admin_fixture.rs.in)
+compares GraphQL with mounted native JSON separately. Its server functions
+do not count as REST.
 
 | Generated surface | Required output |
 | --- | --- |
@@ -473,7 +474,7 @@ Implementation order for the scaffold maintainer:
    Prove a headless and single-interface profile still omit the other
    transport, unrelated services and UI hosts.
 4. [x] Extend the existing planner for exact owner integration targets
-   when required. The current Integration path expects a library case.
+   when required. Keep the existing library-case interface available.
    Blog uses Cargo integration targets. Keep execution profile (fixtures
    and resources) separate from comparison kind (contract, parity or
    shared-state direction). Select by owner, operation and applicable
@@ -489,7 +490,7 @@ Implementation order for the scaffold maintainer:
    values, exclusions and totals. Keep a failed comparison distinct from
    two passing wire contracts. Fail a required selection on missing,
    unverified or failed cases, including stale names and duplicate matches.
-7. [ ] After local acceptance, specify the affected-case CI selection for
+7. [x] After local acceptance, specify the affected-case CI selection for
    owner contract, adapter, test utility and template changes. Run the
    emitted cases and their controls, retain redacted results and verify
    omissions. Any CI workflow edits require a separate request.
@@ -583,8 +584,73 @@ GraphQL-only 1/1 and four unsupported choices, public GraphQL 1/1 and
 independent title negative all remained green. The selected graph again
 omitted the server, Distribution, UI hosts and unrelated owners. Steps
 1–2 are closed from this and the preceding generated consumer evidence;
-steps 4–7 remain open. No PostgreSQL, general matrix, or CI workflow
-changes were selected.
+steps 4–7 were open at that checkpoint. No PostgreSQL, general matrix,
+or CI workflow changes were selected.
+
+##### Exact operation runner acceptance
+
+On 2027-01-02, the working tree on `95309a2ebb` passed 53 scoped
+xtask tests. These covered operation selection, existing library cases,
+fixture planning, graph resolution, redacted reporting, generated files
+and refusal paths. The FBA GraphQL preview selects only `graphql` for both
+the dependency graph and test command. A binary from a different checkout
+was refused before test execution.
+
+The disposable consumer was generated with
+`cargo xtask scaffold scaffold_checks --with-db --entity article --admin-resource Posts --no-ui --with-rest`.
+Owner SHA-256 was
+`08d3ea71a343259dd5fcd3285abe2719ae0336c2bea47329c1064aa8ab20b293`.
+The locked `normal,build,dev` graph for
+`cargo xtask module test scaffold_checks --operation draft --parity --dry-run --resolve-cargo-graph`
+contained 479 package instances, including Cache and Search dependencies.
+The fixture selected the generated owner and Modules migrations, plus
+identity and outbox foundation migrations. No server, Distribution,
+admin or storefront host appeared in the graph.
+
+`cargo xtask module test scaffold_checks --operation draft --json`
+matched the dry-run selection and passed the five SQLite cases listed
+above, including revoked read access and REST error envelopes. Changing
+only the GraphQL title failed `graphql::rest::draft_parity` with
+`response field mismatch`. Restoring the source restored the digest and
+passed 1/1. The runner did not forward the changed title in JSON.
+
+Selecting a stale case name in the disposable recipe returned one
+`missing` result and a nonzero exit. For `public_record`, the GraphQL
+contract passed 1/1 using only `graphql`. REST, parity and both directions
+were refused before execution.
+
+On Blog owner SHA-256
+`9b8fdfcb63dd9ff50098a216233e85d6da4fb479223f42b58589df5a1ab7eba8`,
+`cargo xtask module test blog --operation create_post --json` and the
+equivalent `edit_post` command matched their previews and passed 5/5
+each. The creation parity graph contained 517 package instances without
+a platform or UI host. Both operations link to the same reviewed
+PostgreSQL case. The database preview selected that case alone. With
+no disposable URL the runner exited unsuccessfully with one `unverified`
+result. No live PostgreSQL, remote provider, login, UI or CI run was
+performed for this acceptance.
+
+##### Affected-case CI selection
+
+Use the checked-out revision and the reviewed owner recipes. Do not
+infer operations from similar route or field names.
+
+| Changed input | Required selection |
+| --- | --- |
+| Owner contract, migration, admission, command or shared service | Select each affected operation with no check filter. Run its linked disposable database case once if storage, replay or contention semantics changed. |
+| REST router, GraphQL resolver, serializer or consumer document | Run the affected operation including its independent contracts, parity and both supported directions. For single-interface operations run the declared contract and verify the unsupported pair is refused. |
+| Public test response utility or fixture | Run its scoped utility tests, affected mounted consumers and the generated API profile. Include Blog creation and editing if response parsing or effect checks changed. |
+| Template, command selection, Cargo graph or report parser | Run scoped xtask tests including the golden tree and runner rejection cases. Execute `cargo xtask module verify-scaffold --generated-api-tests-only` and its dry-run. Add the selected FBA profile when that binding changes. |
+
+Archive the checkout revision, locked graph preview and redacted execution
+JSON per selection. Compare operation, owner digest, selected names, command
+vectors and fixture before accepting results. Require exactly one passing
+test per command. Missing, skipped, duplicate, stale and unexpected cases
+fail the job. The disposable response mutation must fail only at the named
+assertion and the restored case must pass on the original digest. Verify
+identity and GraphQL-only omissions and preservation of owner edits.
+Retain only the redacted reports. The policy does not authorize a workflow
+change, a platform build or automatic fallback to a broader suite.
 
 **Executed exact generated PostgreSQL draft parity, 2027-01-02.**
 PR [#4984](https://github.com/RusTokRs/RusTok/pull/4984) tested code head

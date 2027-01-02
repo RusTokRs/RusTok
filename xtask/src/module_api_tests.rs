@@ -20,6 +20,8 @@ struct Operation {
     target: String,
     features: Vec<String>,
     migration_owners: Vec<String>,
+    #[serde(default)]
+    foundation_migrations: Vec<String>,
     providers: Vec<String>,
     audience: String,
     authority: String,
@@ -72,6 +74,24 @@ fn unique(values: &[String]) -> bool {
 }
 
 impl Operation {
+    // Earlier generated packages listed foundation sources as if they were
+    // module slugs. Read those exact published recipes without rewriting them.
+    fn resolve_foundation(&mut self) {
+        if self.foundation_migrations.is_empty()
+            && unique(&self.migration_owners)
+            && ["identity", "outbox"]
+                .iter()
+                .all(|name| self.migration_owners.iter().any(|v| v == name))
+        {
+            self.migration_owners
+                .retain(|v| !matches!(v.as_str(), "identity" | "outbox"));
+            self.foundation_migrations = vec![
+                "rustok-migrations::identity".into(),
+                "rustok-outbox-storage::SysEventsMigration".into(),
+            ];
+        }
+    }
+
     fn validate(
         &self,
         slug: &str,
@@ -99,6 +119,7 @@ impl Operation {
         );
         ensure!(
             unique(&self.migration_owners)
+                && unique(&self.foundation_migrations)
                 && self.migration_owners.iter().any(|s| s == slug)
                 && unique(&self.providers)
                 && unique(&self.exclusions)
@@ -257,63 +278,33 @@ fn require_selection(expected: Option<&str>, actual: &str) -> Result<()> {
     Ok(())
 }
 
-fn integration_migration_scope(
-    path: &Path,
-    manifest: &Manifest,
-    workspace: &TomlValue,
-    recipe: &Operation,
-) -> Result<(Vec<ModuleTestOwnerPreview>, Vec<&'static str>)> {
-    let mut owners = Vec::new();
-    let mut foundations = Vec::new();
-    for slug in &recipe.migration_owners {
-        // These fixture names mean foundation migrations, not the complete
-        // platform or the Outbox runtime owner.
-        match slug.as_str() {
-            "identity" => foundations.push("rustok-migrations::identity"),
-            "outbox" => foundations.push("rustok-outbox-storage::SysEventsMigration"),
-            _ => {
-                let spec = manifest
-                    .modules
-                    .get(slug)
-                    .with_context(|| format!("Required API migration owner '{slug}' is absent"))?;
-                let (owner_path, package) = load_exact_profile_owner(path, slug, spec, workspace)?;
-                let sources = module_test_migration_sources(
-                    owner_path
-                        .parent()
-                        .context("Missing migration owner root")?,
-                )?;
-                ensure!(
-                    !sources.is_empty(),
-                    "Required API migration owner '{slug}' has no migration sources"
-                );
-                owners.push(ModuleTestOwnerPreview {
-                    slug: slug.clone(),
-                    crate_name: package.name,
-                    version: package.version,
-                    migration_sources: sources,
-                });
-            }
-        }
-    }
-    owners.sort_by(|a, b| a.slug.cmp(&b.slug));
-    Ok((owners, foundations))
+struct Prepared {
+    plan: ModuleTestPlanPreview,
+    labels: Vec<(String, String)>,
+    report: serde_json::Value,
+    recipe: Operation,
 }
 
 impl Selection<'_> {
-    pub fn run(self, slug: &str, dry_run: bool) -> Result<()> {
+    fn prepare(&self, slug: &str, path: &Path, resolve: bool) -> Result<Prepared> {
         validate_expected_selection(self.expected_selection)?;
         let operation = self.operation.context("Missing --operation")?;
         ensure!(exact_test_identifier(operation), "Invalid operation");
-        let path = manifest_path();
-        let manifest = load_manifest_from(&path)?;
+        // A shared Cargo target can contain a CLI built for another checkout.
+        // Never report on one owner and execute a command in another tree.
+        ensure!(
+            path.canonicalize()? == workspace_root().join(manifest_path()).canonicalize()?,
+            "API test workspace mismatch. Run the CLI built for this checkout from its workspace root"
+        );
+        let manifest = load_manifest_from(path)?;
         let workspace = load_workspace_manifest()?;
         let spec = manifest.modules.get(slug).context("Unknown module")?;
-        let (owner_path, package) = load_exact_profile_owner(&path, slug, spec, &workspace)?;
+        let (owner_path, package) = load_exact_profile_owner(path, slug, spec, &workspace)?;
         let owner = load_module_package_manifest(&owner_path)?;
         let root = owner_path.parent().context("Missing owner directory")?;
         let cargo_path = root.join("Cargo.toml");
         let cargo = load_toml_value(&cargo_path)?;
-        let recipe: Operation = cargo
+        let mut recipe: Operation = cargo
             .get("package")
             .and_then(|p| p.get("metadata"))
             .and_then(|m| m.get("rustok"))
@@ -323,6 +314,7 @@ impl Selection<'_> {
             .clone()
             .try_into()
             .context("Invalid owner API recipe")?;
+        recipe.resolve_foundation();
         recipe.validate(
             slug,
             root,
@@ -334,7 +326,6 @@ impl Selection<'_> {
                 .is_some_and(|g| g.query.is_some() && (!recipe.write || g.mutation.is_some())),
         )?;
         let mut labels = Vec::new();
-        let mut foundations = Vec::new();
         let mut plan = if self.database {
             let case = recipe
                 .database
@@ -345,9 +336,9 @@ impl Selection<'_> {
                 self.check.is_none_or(|value| value == kind) && self.case.is_none_or(|v| v == case),
                 "Unsupported database selection"
             );
-            labels.push((kind, case));
+            labels.push((kind.to_owned(), case.to_owned()));
             let mut reviewed =
-                build_module_database_test_plan(&path, &manifest, slug, spec, &workspace, case)?;
+                build_module_database_test_plan(path, &manifest, slug, spec, &workspace, case)?;
             let fixture = &reviewed
                 .database_case
                 .as_ref()
@@ -368,7 +359,7 @@ impl Selection<'_> {
                 if self.check.is_some_and(|v| v != kind) || self.case.is_some_and(|v| v != name) {
                     continue;
                 }
-                labels.push((kind.as_str(), name.as_str()));
+                labels.push((kind.clone(), name.clone()));
                 commands.push(ModuleCommandPreview {
                     label: format!("{operation} {kind}"),
                     argv: vec![
@@ -394,22 +385,18 @@ impl Selection<'_> {
                 "Unsupported API selection for '{slug}/{operation}': {}",
                 recipe.exclusions.join(", ")
             );
-            let target = module_test_cargo_target("module crate", &package.name, &cargo_path)?;
-            let (selected_owners, foundation_migrations) =
-                integration_migration_scope(&path, &manifest, &workspace, &recipe)?;
-            foundations = foundation_migrations;
+            let scope = exact_fixture_scope(
+                path,
+                &manifest,
+                &workspace,
+                &package.name,
+                &cargo_path,
+                &recipe.migration_owners,
+            )?;
             ModuleTestPlanPreview {
                 slug: slug.to_owned(),
-                version: package.version.clone(),
-                scope: Some(ModuleTestScopePreview {
-                    selected_owners,
-                    required_edges: Vec::new(),
-                    cargo_targets: vec![target],
-                    starts_host: false,
-                    starts_services: false,
-                    explicit_wasm_target: false,
-                    unresolved: vec!["resolved_transitive_cargo_packages_and_features"],
-                }),
+                version: package.version,
+                scope: Some(scope),
                 unit_case: None,
                 integration_case: None,
                 database_case: None,
@@ -419,8 +406,10 @@ impl Selection<'_> {
         };
         // Validate all operation choices above before starting any Cargo
         // process. Both paths resolve precisely the reviewed command graph.
-        crate::module_cargo_graph::resolve_module_test_graphs(&mut plan, &manifest)?;
-        let selected_kinds: BTreeSet<_> = labels.iter().map(|(kind, _)| *kind).collect();
+        if resolve {
+            crate::module_cargo_graph::resolve_module_test_graphs(&mut plan, &manifest)?;
+        }
+        let selected_kinds: BTreeSet<_> = labels.iter().map(|(kind, _)| kind.as_str()).collect();
         let omitted: Vec<_> = recipe.cases.keys().filter(|kind| !selected_kinds.contains(kind.as_str())).map(|kind| {
             json!({"check":kind,"reason":if self.database {"no separately selected reviewed database case"} else {"not selected by operation filter"}})
         }).collect();
@@ -436,7 +425,7 @@ impl Selection<'_> {
                 "profile_exclusions":["SQLite not selected"]})
         } else {
             json!({"providers":recipe.providers,"migration_owners":recipe.migration_owners,
-                "foundation_migrations":foundations,
+                "foundation_migrations":recipe.foundation_migrations,
                 "features":recipe.features,"feature_mode":"explicit-no-default-features",
                 "exclusions":recipe.exclusions,"external_services":[],
                 "profile_exclusions":["PostgreSQL not selected"]})
@@ -446,14 +435,14 @@ impl Selection<'_> {
             .filter_map(|(_, case)| {
                 recipe
                     .directional_evidence
-                    .get(*case)
-                    .map(|facts| (*case, facts))
+                    .get(case)
+                    .map(|facts| (case, facts))
             })
             .collect();
         let mut report = json!({
             "owner_revision_sha256": owner_revision(root)?,
             "workspace_lock_sha256": digest(&fs::read(workspace_root().join("Cargo.lock"))?),
-            "project_manifest_sha256": digest(&fs::read(&path)?),
+            "project_manifest_sha256": digest(&fs::read(path)?),
             "operation": operation,
             "profile": if self.database {"database"} else {"integration"},
             "database": if self.database {"disposable-postgres"} else {"sqlite-memory"},
@@ -466,6 +455,26 @@ impl Selection<'_> {
         let selection_sha = selection_digest(&report)?;
         require_selection(self.expected_selection, &selection_sha)?;
         report["selection_sha256"] = selection_sha.into();
+        ensure!(
+            !labels.is_empty() && labels.len() == plan.commands.len(),
+            "API case and command counts differ"
+        );
+        Ok(Prepared {
+            plan,
+            labels,
+            report,
+            recipe,
+        })
+    }
+
+    pub fn run(self, slug: &str, dry_run: bool) -> Result<()> {
+        let Prepared {
+            plan,
+            labels,
+            mut report,
+            recipe,
+        } = self.prepare(slug, &manifest_path(), true)?;
+        let operation = self.operation.context("Missing --operation")?;
         if dry_run {
             println!("{}", serde_json::to_string_pretty(&report)?);
             return Ok(());
@@ -495,7 +504,7 @@ impl Selection<'_> {
             let effects = safe_counts(&stdout);
             let reviewed = recipe
                 .directional_evidence
-                .get(*case)
+                .get(case)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let (directional, directional_status) = directional_results(&stdout, reviewed);
@@ -521,8 +530,6 @@ impl Selection<'_> {
                 println!(
                     "{slug}/{operation} {kind} {case} {status} (expected one pass, observed {observed})"
                 );
-            }
-            if !self.json {
                 for count in &effects {
                     println!(
                         "  (unscoped) {} expected {}, observed {}",
@@ -792,6 +799,106 @@ mod tests {
                 .collect::<Vec<_>>();
             assert!(module_test_command(&args).is_err(), "{flags}");
         }
+    }
+
+    #[test]
+    fn plans_exact_blog_targets_and_the_reviewed_database_profile() {
+        let path = workspace_root().join(manifest_path());
+        for (operation, target) in [
+            ("create_post", "post_creation"),
+            ("edit_post", "post_edit_transport"),
+        ] {
+            let select = Selection {
+                operation: Some(operation),
+                ..Selection::default()
+            };
+            let all = select.prepare("blog", &path, false).unwrap();
+            assert_eq!(all.labels.len(), 5);
+            let scope = all.plan.scope.as_ref().unwrap();
+            assert_eq!(scope.cargo_targets.len(), 1);
+            assert_eq!(scope.selected_owners.len(), 6);
+            for (kind, case) in &all.labels {
+                let one = Selection {
+                    check: Some(kind),
+                    ..select
+                }
+                .prepare("blog", &path, false)
+                .unwrap();
+                let exact = Selection {
+                    case: Some(case),
+                    ..select
+                }
+                .prepare("blog", &path, false)
+                .unwrap();
+                assert_eq!(one.report, exact.report);
+                assert_eq!(one.labels.len(), 1);
+                assert_eq!(
+                    one.plan.commands[0].argv.join(" "),
+                    format!(
+                        "cargo test --locked -p rustok-blog --no-default-features --features server --test {target} {case} -- --exact --show-output"
+                    )
+                );
+            }
+            let db = Selection {
+                database: true,
+                ..select
+            }
+            .prepare("blog", &path, false)
+            .unwrap();
+            assert_eq!(db.labels.len(), 1);
+            assert_eq!(
+                db.plan.database_case.unwrap().fixture.test_target,
+                "post_creation_postgres"
+            );
+            assert!(!db.report.to_string().contains("postgres://"));
+            for invalid in [
+                Selection {
+                    database: true,
+                    check: Some("parity"),
+                    ..select
+                },
+                Selection {
+                    case: Some("unreviewed"),
+                    ..select
+                },
+                Selection {
+                    operation: Some("unknown"),
+                    ..select
+                },
+            ] {
+                assert!(invalid.prepare("blog", &path, false).is_err());
+            }
+            assert!(
+                select
+                    .prepare("blog", &workspace_root().join("Cargo.toml"), false)
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("workspace mismatch")
+            );
+        }
+    }
+
+    #[test]
+    fn reports_only_distinct_allowlisted_numeric_observations() {
+        let counts = safe_counts(
+            "rustok-api-count rows 1 1\nrustok-api-count rows 1 1\nrustok-api-count events 0 1\nrustok-api-count token 0 123\nrustok-api-count rows 1 secret\nrustok-api-count receipts 1 1 payload",
+        );
+        assert_eq!(
+            counts,
+            [
+                Count {
+                    measure: "rows",
+                    expected: 1,
+                    observed: 1
+                },
+                Count {
+                    measure: "events",
+                    expected: 0,
+                    observed: 1
+                }
+            ]
+        );
     }
 
     #[test]

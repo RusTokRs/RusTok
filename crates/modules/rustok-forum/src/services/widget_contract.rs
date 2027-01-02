@@ -199,7 +199,7 @@ fn validate_reply_cursor(
             if trimmed.is_empty() {
                 return;
             }
-            if ReplyCursor::decode(raw).is_err() {
+            if ReplyCursor::validate_shape(raw).is_err() {
                 issues.push(validation_issue(
                     "after",
                     "invalid_cursor",

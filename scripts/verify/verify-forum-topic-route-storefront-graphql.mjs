@@ -71,7 +71,7 @@ for (const marker of [
   "StorageScope::graphql(ctx, None)?",
   "ForumTopicRouteService::new(db.clone())",
   ".resolve(storage, &locale, &short_id, &slug)",
-  "ForumPublicationLocale::admit(",
+  "ForumPublicationLocale::admit_route(",
   ".topic_route(&route_service, storage, resolution)",
   ".matches_canonical(",
   ".topic_audience_read_service(db.clone(), event_bus.clone())",

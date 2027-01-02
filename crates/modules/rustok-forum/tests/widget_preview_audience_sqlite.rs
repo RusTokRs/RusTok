@@ -176,6 +176,7 @@ fn read_context(tenant_id: Uuid, user_id: Uuid, correlation: &str) -> PortContex
         "en",
         correlation,
     )
+    .with_channel("web")
     .with_deadline(Duration::from_secs(1))
 }
 
@@ -184,7 +185,9 @@ fn viewer_security(user_id: Uuid) -> SecurityContext {
         Some(user_id),
         &[
             Permission::FORUM_TOPICS_READ,
+            Permission::FORUM_TOPICS_LIST,
             Permission::FORUM_REPLIES_READ,
+            Permission::FORUM_REPLIES_LIST,
         ],
     )
 }
@@ -262,6 +265,22 @@ async fn fixture() -> Fixture {
         restricted_topic_id.get_or_insert(id);
     }
 
+    // A real approved reply makes the denied-stream assertion meaningful.
+    let approved = rustok_forum::ReplyService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers())
+        .create(
+            rustok_api::StorageScope::try_from(tenant_id).unwrap(),
+            admin,
+            restricted_topic_id.unwrap(),
+            rustok_forum::CreateReplyInput {
+                locale: "en".into(),
+                content: rustok_api::RichTextDocument::single_paragraph("Protected reply"),
+                parent_reply_id: None,
+            },
+        )
+        .await
+        .expect("restricted reply fixture");
+    assert_eq!(approved.status, "approved");
     Fixture {
         db,
         event_bus,
@@ -278,7 +297,19 @@ fn preview_service(fixture: &Fixture) -> ForumWidgetPreviewService {
     let facts: SharedForumAudienceFactsPort = Arc::new(TrustFactsPort {
         low_trust_user_id: fixture.low_trust_user_id,
     });
+    let policy = rustok_api::SiteLocaleAdmission::new(["en"], "en".into())
+        .with_channel_policy(
+            rustok_api::ChannelPublicationScope {
+                tenant_id: fixture.tenant_id,
+                channel_id: Uuid::new_v4(),
+                slug: "web".into(),
+                revision: 1,
+            },
+            Default::default(),
+        )
+        .unwrap();
     ForumWidgetPreviewService::new(fixture.db.clone(), fixture.event_bus.clone(), Some(facts))
+        .with_publication_locales(Some(&policy))
 }
 
 #[tokio::test]
@@ -288,7 +319,7 @@ async fn widget_topic_list_counts_and_pages_only_owner_visible_topics() {
 
     let low = service
         .preview(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
             viewer_security(fixture.low_trust_user_id),
             read_context(
                 fixture.tenant_id,
@@ -318,7 +349,7 @@ async fn widget_topic_list_counts_and_pages_only_owner_visible_topics() {
 
     let trusted = service
         .preview(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
             viewer_security(fixture.trusted_user_id),
             read_context(
                 fixture.tenant_id,
@@ -352,7 +383,7 @@ async fn widget_topic_detail_denies_restricted_topic_as_not_found() {
 
     let denied = service
         .preview(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
             viewer_security(fixture.low_trust_user_id),
             read_context(
                 fixture.tenant_id,
@@ -373,7 +404,7 @@ async fn widget_topic_detail_denies_restricted_topic_as_not_found() {
 
     let allowed = service
         .preview(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
             viewer_security(fixture.trusted_user_id),
             read_context(
                 fixture.tenant_id,
@@ -403,7 +434,7 @@ async fn widget_reply_stream_denies_replies_of_restricted_topic() {
 
     let denied = service
         .preview(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
             viewer_security(fixture.low_trust_user_id),
             read_context(
                 fixture.tenant_id,
@@ -421,10 +452,33 @@ async fn widget_reply_stream_denies_replies_of_restricted_topic() {
             ),
         )
         .await;
-    assert!(
-        matches!(denied, Err(ForumError::TopicNotFound(id)) if id == restricted),
-        "reply preview must authorise through the parent topic audience"
-    );
+    let Some(ForumWidgetPreviewPayload::ReplyStream(denied)) = denied.unwrap().payload else {
+        panic!("denied stream must return a privacy-safe empty page");
+    };
+    assert!(denied.items.is_empty());
+    assert!(denied.next_cursor.is_none());
+    let allowed = service
+        .preview(
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
+            viewer_security(fixture.trusted_user_id),
+            read_context(
+                fixture.tenant_id,
+                fixture.trusted_user_id,
+                "trusted-widget-replies",
+            ),
+            Some("en"),
+            input(
+                REPLY_STREAM,
+                json!({"topic_id": restricted, "per_page": 20, "approved_only": true}),
+            ),
+        )
+        .await
+        .unwrap();
+    let Some(ForumWidgetPreviewPayload::ReplyStream(allowed)) = allowed.payload else {
+        panic!("trusted stream must return a page");
+    };
+    assert_eq!(allowed.items.len(), 1);
+    assert_eq!(allowed.items[0].content_plain_text, "Protected reply");
 }
 
 #[tokio::test]
@@ -434,7 +488,7 @@ async fn widget_preview_rejects_audience_context_for_another_actor() {
 
     let mismatched = service
         .preview(
-            fixture.tenant_id,
+            rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap(),
             viewer_security(fixture.trusted_user_id),
             read_context(
                 fixture.tenant_id,

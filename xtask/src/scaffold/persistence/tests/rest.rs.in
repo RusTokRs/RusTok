@@ -27,6 +27,20 @@ struct RestRecord {
     available_locales: Vec<String>,
 }
 
+fn rest_failure(response: &CollectedResponse, code: &str) {
+    let message = match code {
+        "PERMISSION_DENIED" => "Record permission required",
+        "MODULE_NOT_ENABLED" => "Module unavailable",
+        "BAD_USER_INPUT" => "title is empty or exceeds its length bound",
+        "NOT_FOUND" => "Record not found",
+        _ => panic!("unexpected failure contract"),
+    };
+    assert_eq!(
+        response.check().json::<serde_json::Value>().unwrap(),
+        json!({"code":code,"message":message})
+    );
+}
+
 impl From<RestRecord> for Record {
     fn from(row: RestRecord) -> Self {
         Self {
@@ -204,7 +218,7 @@ impl Fixture {
                         "Authentication required"
                     );
                 } else {
-                    assert_eq!(response.check().json_at::<String>("/code").unwrap(), code);
+                    rest_failure(&response, code);
                 }
             } else {
                 let q = request(CREATE, tenant, actor).variables(Variables::from_json(
@@ -251,6 +265,19 @@ async fn scenario_on(db: DatabaseConnection, writer_rest: bool, reader_rest: boo
     let expected_read = Record { requested_locale: "fr".into(), ..expected };
     projection_evidence(direction, "read-back", read == expected_read);
     assert_eq!(read, expected_read, "draft detail projection");
+    // Losing read authority after a commit cannot expose even the caller's own draft.
+    let mut revoked = f.actor.clone();
+    revoked.permissions.clear();
+    if reader_rest {
+        let denied = f
+            .http(f.tenant, Some(revoked), Some(id), "", StatusCode::FORBIDDEN)
+            .await;
+        rest_failure(&denied, "PERMISSION_DENIED");
+    } else {
+        let query = request(READ, f.tenant, Some(revoked))
+            .variables(Variables::from_json(json!({"id":id})));
+        error_code(f.schema.execute(query).await, DETAIL, "PERMISSION_DENIED");
+    }
     enable_module(&f.db, f.foreign).await;
     for (tenant, key) in [(f.foreign, id), (f.tenant, Uuid::new_v4())] {
         let actor = Some(auth(tenant, Action::Manage));
@@ -258,10 +285,7 @@ async fn scenario_on(db: DatabaseConnection, writer_rest: bool, reader_rest: boo
             let missing = f
                 .http(tenant, actor, Some(key), "", StatusCode::NOT_FOUND)
                 .await;
-            assert_eq!(
-                missing.check().json_at::<String>("/code").unwrap(),
-                "NOT_FOUND"
-            );
+            rest_failure(&missing, "NOT_FOUND");
         } else {
             let q = request(READ, tenant, actor).variables(Variables::from_json(json!({"id":key})));
             error_code(f.schema.execute(q).await, DETAIL, "NOT_FOUND");

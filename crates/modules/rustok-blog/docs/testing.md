@@ -101,7 +101,18 @@ write authority or write failure from the subsequent detail read.
 
 ### Case selection
 
-Append the exact case name before `-- --exact` to either target above.
+Select `create_post` or `edit_post` using the [operation runner](../../../../xtask/README.md#exact-rest-and-graphql-checks).
+Each operation maps to five exact SQLite cases on its own target. Use
+`--parity` for independent stores or choose one shared-store direction.
+Omitting the selector runs the five reviewed cases. Both database selections
+refer to the same supervised contention case.
+
+```sh
+cargo xtask module test blog --operation create_post --parity --dry-run
+cargo xtask module test blog --operation edit_post --cross-transport graphql-to-rest --json
+```
+
+For direct Cargo execution append the exact case name before `-- --exact` to either target above.
 
 | Target | Case | Observation |
 | --- | --- | --- |

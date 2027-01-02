@@ -241,13 +241,32 @@ pub async fn preview_forum_page_builder_widget(
 
         let (host, event_bus) = runtime()?;
         require_forum_module_enabled(&host, tenant.id).await?;
+        let storage = rustok_api::StorageScope::admitted(&tenant, Some(&auth), None)
+            .map_err(ServerFnError::new)?;
+        let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+            .await
+            .ok();
+        let publication = rustok_forum::ForumPublicationLocale::admit(
+            storage,
+            Some(&request_context),
+            admission.as_ref(),
+            None,
+        )
+        .ok_or_else(|| ServerFnError::new("Forum publication language is unavailable"))?;
+        if !rustok_forum::ForumChannelAvailability::from_host(&host)
+            .for_request(tenant.id, &request_context)
+            .await
+            .map_err(|_| ServerFnError::new("Forum channel is unavailable"))?
+        {
+            return Err(ServerFnError::new("Forum channel is unavailable"));
+        }
         let audience = rustok_forum::topic_read_audience_port_context(
             rustok_forum::ForumTopicReadTransport::NativeServer,
             rustok_forum::ForumTopicReadOperation::WidgetPreview,
             tenant.id,
             &auth,
             Some(&request_context),
-            request_context.locale.as_str(),
+            publication.requested(),
         )
         .map_err(|error| ServerFnError::new(error.to_string()))?;
         let audience_facts = host.shared_get::<rustok_forum::SharedForumAudienceFactsPort>();
@@ -271,14 +290,19 @@ pub async fn preview_forum_page_builder_widget(
         )
         .with_flex_runtime(host.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_settings_providers(settings)
+        .with_taxonomy_port(
+            host.shared_get::<std::sync::Arc<dyn rustok_forum::ForumTaxonomyPort>>()
+                .unwrap_or_else(|| std::sync::Arc::new(rustok_forum::NoopForumTaxonomyPort)),
+        )
+        .with_publication_locales(publication.policy())
         .preview(
-            tenant.id,
+            storage,
             rustok_core::SecurityContext::from_permission_snapshot(
                 Some(auth.user_id),
                 &auth.permissions,
             ),
             audience,
-            Some(tenant.default_locale.as_str()),
+            Some(publication.default_locale()),
             rustok_forum::PreviewForumWidgetInput {
                 widget_type: request.widget_type,
                 props: request.props,

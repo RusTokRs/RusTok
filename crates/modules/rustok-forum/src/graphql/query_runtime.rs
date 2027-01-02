@@ -190,7 +190,7 @@ impl ForumContentQuery {
 
         let author_profiles = load_author_profiles_map(
             ctx,
-            tenant_id,
+            storage,
             topics.iter().map(|topic| topic.author_id),
             locale.as_str(),
             Some(default_locale),
@@ -306,7 +306,7 @@ impl ForumContentQuery {
         };
         let author_profiles = load_author_profiles_map(
             ctx,
-            tenant_id,
+            storage,
             [topic.author_id],
             locale.as_str(),
             Some(default_locale),
@@ -387,7 +387,7 @@ impl ForumContentQuery {
 
         let author_profiles = load_author_profiles_map(
             ctx,
-            tenant_id,
+            storage,
             replies.iter().map(|reply| reply.author_id),
             locale.as_str(),
             Some(default_locale),
@@ -759,7 +759,7 @@ impl ForumContentQuery {
 
         let author_profiles = load_author_profiles_map(
             ctx,
-            tenant_id,
+            storage,
             replies.iter().map(|reply| reply.author_id),
             locale.as_str(),
             Some(default_locale),

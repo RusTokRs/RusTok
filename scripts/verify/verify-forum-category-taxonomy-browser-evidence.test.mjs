@@ -9,6 +9,7 @@ import { test } from "node:test";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const guard = path.join(root, "scripts/verify/verify-forum-category-taxonomy-browser-evidence.mjs");
 const tree = "crates/modules/rustok-forum/src/services/category_taxonomy_tree_read.rs";
+const projection = "crates/modules/rustok-forum/src/services/category_taxonomy_read.rs";
 const adapter = "crates/modules/rustok-distribution/src/forum_taxonomy_port.rs";
 const paths = [
   "apps/next-admin/tests/forum-category-taxonomy/browser-evidence.spec.ts",
@@ -20,6 +21,7 @@ const paths = [
   "crates/modules/rustok-forum/admin/src/ui/category_dnd.rs",
   "crates/modules/rustok-forum/storefront/src/ui/leptos.rs",
   tree,
+  projection,
   "crates/modules/rustok-forum/src/ports/taxonomy.rs",
   adapter,
   "apps/storefront/src/forum_category_route.rs",
@@ -54,4 +56,23 @@ test("browser evidence rejects direct Taxonomy access from Forum tree", () => {
   const result = verify(({ write, read }) => write(tree, read(tree) + "\nuse rustok_taxonomy::entities;"));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Forum Category tree owner port boundary/);
+});
+
+test("browser evidence rejects bypassing the shared tree projection", () => {
+  const result = verify(({ write, read }) =>
+    write(tree, read(tree).replace("taxonomy_read::load_category_projections(", "unbound_projection(")));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Taxonomy-backed Forum Category tree owner/);
+});
+test("browser evidence rejects dropping the selected locale read boundary", () => {
+  const result = verify(({ write, read }) =>
+    write(projection, read(projection).replace("port.load_scoped_categories_for_publication(", "unbound_projection(")));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Forum shared Category projection owner/);
+});
+test("browser evidence rejects direct Taxonomy access from the shared projection", () => {
+  const result = verify(({ write, read }) =>
+    write(projection, read(projection) + "\nuse rustok_taxonomy::entities;"));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Forum shared Category projection owner port boundary/);
 });

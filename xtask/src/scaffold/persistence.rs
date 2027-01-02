@@ -430,6 +430,29 @@ pub(super) fn documentation(
             "\n\n## GraphQL\n\nThe server's module feature selects the `graphql` contribution. Its admin list, detail, draft, title edit and publication operations use `Resource::{resource}` with the required action. Tenant and actor come from authenticated request context. Edit revisions are decimal strings.\n\nThe public records operation uses the host-resolved tenant, verified Channel language projection and exact admitted locale. It checks Channel availability, reads currently published rows through Index, and resolves detail only through the Channel policy's exact fallback chain. The module's discovery setting must be enabled for the tenant. The operation accepts a bounded page size and an opaque continuation cursor. [Operation documents](./contracts/graphql/)"
         )
     });
+    let mut checks = String::new();
+    if options.has_graphql() {
+        checks.push_str(&format!("\n## Scoped API checks\n\nResolve the new package once with `cargo tree -p {package} --depth 0`. Preview the public contract with `cargo xtask module test {slug} --operation public_record --dry-run`. Remove `--dry-run` to execute it.\n"));
+        if options.admin_resource.is_some() {
+            checks.push_str(&format!("Run the admin contract with `cargo xtask module test {slug} --operation draft --contract graphql`.\n"));
+        }
+        if options.with_rest {
+            checks.push_str(&format!(
+                r#"
+The authenticated REST adapter uses the same tenant, permission resource and owner service.
+`POST /api/{slug}/admin/records` accepts JSON with `title` and `locale` and returns 201.
+`GET /api/{slug}/admin/records/{{id}}?locale=fr` returns 200 or 404 for hidden or missing records.
+Draft creation has no shared retry identity. No refresh event is expected for a draft.
+
+```sh
+cargo xtask module test {slug} --operation draft --parity --dry-run
+cargo xtask module test {slug} --operation draft --cross-transport rest-to-graphql
+cargo xtask module test {slug} --operation draft --json
+```
+"#
+            ));
+        }
+    }
     let readme = format!(
         r#"# {package}
 
@@ -441,7 +464,7 @@ Own localized {entity} titles and record revisions.
 ## Entry points
 - `{module}` registers the owner and its migrations.
 - `{name}Service` exposes embedded draft creation, localized reads, paged admin listing, title edits, publication and withdrawal.
-
+{checks}
 ## Documentation
 - [Owner contract](./CRATE_API.md)
 - [Architecture](./docs/README.md)
@@ -852,7 +875,8 @@ pub(super) fn api_tests(options: &ScaffoldOptions) -> String {
 [package.metadata.rustok.api-tests.public_record]
 target = "{target}"
 features = ["graphql"]
-migration-owners = ["{slug}", "identity", "outbox"{module_schema}]
+migration-owners = ["{slug}"{module_schema}]
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::SysEventsMigration"]
 providers = ["{providers}", "fixture-channel", "fixture-effective-policy"]
 audience = "storefront"
 authority = "tenant, active channel and admitted locale"
@@ -870,7 +894,8 @@ cases = {{ graphql = "{case}" }}
 [package.metadata.rustok.api-tests.draft]
 target = "fba_graphql"
 features = ["graphql"]
-migration-owners = ["{slug}", "identity", "outbox"]
+migration-owners = ["{slug}"]
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::SysEventsMigration"]
 providers = ["embedded-record-port", "transactional-outbox"]
 audience = "admin"
 authority = "authenticated tenant and permission snapshot"
@@ -932,7 +957,8 @@ modules = [
 [package.metadata.rustok.api-tests.draft]
 target = "record"
 features = [{features}]
-migration-owners = ["{slug}", "modules", "identity", "outbox"]
+migration-owners = ["{slug}", "modules"]
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::SysEventsMigration"]
 providers = ["database-settings", "transactional-outbox", "tenant-module-policy"]
 audience = "admin"
 authority = "authenticated tenant and permission snapshot"

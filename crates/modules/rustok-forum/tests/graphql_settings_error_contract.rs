@@ -240,6 +240,193 @@ async fn graphql_selected_reads_preserve_typed_storage_failures_under_aliases() 
 }
 
 #[tokio::test]
+async fn member_cards_require_exact_channel_proof_before_profiles_and_use_selected_defaults() {
+    use rustok_api::{ChannelPublicationScope, SiteLocaleAdmission, StorageScope};
+    use rustok_channel_ports::{
+        ActiveChannelSelection, ActiveChannelSelectionPort, ChannelSelection,
+    };
+    struct EnabledForum(Uuid);
+    #[async_trait]
+    impl rustok_api::module_policy::ModuleEffectivePolicyReader for EnabledForum {
+        async fn resolve(
+            &self,
+            tenant_id: Uuid,
+        ) -> Result<
+            rustok_api::ModuleEffectivePolicyView,
+            rustok_api::module_policy::ModuleEffectivePolicyReaderError,
+        > {
+            assert_eq!(tenant_id, self.0);
+            Ok(rustok_api::ModuleEffectivePolicyView {
+                policy_revision: "test".into(),
+                decisions: vec![rustok_api::ModuleEffectivePolicyDecisionView {
+                    module_slug: "forum".into(),
+                    enabled: true,
+                    selection_source:
+                        rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
+                    denial_reasons: Vec::new(),
+                    policy_revision: "test".into(),
+                }],
+            })
+        }
+    }
+    struct Channel {
+        tenant: Uuid,
+        id: Uuid,
+    }
+    #[async_trait]
+    impl ActiveChannelSelectionPort for Channel {
+        async fn resolve_active_selection(
+            &self,
+            _context: rustok_api::PortContext,
+            selector: ChannelSelection,
+        ) -> Result<ActiveChannelSelection, PortError> {
+            assert_eq!(
+                selector,
+                ChannelSelection::IdAndSlug {
+                    id: self.id,
+                    slug: "web".into()
+                }
+            );
+            Ok(ActiveChannelSelection {
+                tenant_id: self.tenant,
+                id: self.id,
+                slug: "web".into(),
+            })
+        }
+    }
+    struct Reader {
+        tenant: Uuid,
+        actor: Uuid,
+        reads: Arc<AtomicUsize>,
+    }
+    #[async_trait]
+    impl ProfileSummaryReader for Reader {
+        async fn find_profile_summaries(
+            &self,
+            storage: StorageScope,
+            _users: &[Uuid],
+            requested: Option<&str>,
+            default: Option<&str>,
+            audience: ProfileSummaryAudience,
+        ) -> Result<std::collections::HashMap<Uuid, ProfileSummary>, ProfileSummaryReadError>
+        {
+            assert!(storage.matches(self.tenant));
+            assert_eq!(requested, Some("fr-CA"));
+            assert_eq!(default, Some("fr"));
+            assert_eq!(
+                audience,
+                ProfileSummaryAudience::Authenticated {
+                    actor_id: self.actor
+                }
+            );
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            Ok(Default::default())
+        }
+    }
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    db.execute_unprepared("CREATE TABLE tenant_modules (allowed BOOLEAN NOT NULL DEFAULT TRUE, tenant_id TEXT, module_slug TEXT, enabled INTEGER)").await.unwrap();
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let channel_id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?, 'forum', 1)",
+        [tenant.to_string().into()],
+    ))
+    .await
+    .unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(
+            rustok_api::module_policy::SharedModuleEffectivePolicyReader(Arc::new(EnabledForum(
+                tenant,
+            ))),
+        )
+        .with_shared_value(Arc::new(Reader {
+            tenant,
+            actor,
+            reads: reads.clone(),
+        }) as Arc<dyn ProfileSummaryReader>)
+        .with_shared_value(Arc::new(Channel {
+            tenant,
+            id: channel_id,
+        }) as Arc<dyn ActiveChannelSelectionPort>);
+    let inputs = GraphqlRuntimeInputs::new(host);
+    let schema = Schema::build(ForumQuery::default(), EmptyMutation, EmptySubscription)
+        .data(db)
+        .data(attach_schema_data(&inputs).unwrap())
+        .data(inputs)
+        .data(TenantContext {
+            id: tenant,
+            name: "Member cards".into(),
+            slug: "member-cards".into(),
+            domain: None,
+            settings: serde_json::json!({}),
+            default_locale: "de".into(),
+            is_active: true,
+        })
+        .data(AuthContext {
+            user_id: actor,
+            session_id: Uuid::new_v4(),
+            tenant_id: tenant,
+            permissions: vec![Permission::FORUM_TOPICS_READ],
+            client_id: None,
+            scopes: vec![],
+            grant_type: "user".into(),
+        })
+        .data(RequestContext {
+            tenant_id: tenant,
+            user_id: Some(actor),
+            channel_id: Some(channel_id),
+            channel_slug: Some("web".into()),
+            channel_resolution_source: None,
+            locale: "fr-CA".into(),
+            correlation_id: "member-cards".into(),
+        })
+        .data(ProfileSummaryAudience::Authenticated { actor_id: actor })
+        .finish();
+    let policy = |id| {
+        SiteLocaleAdmission::new(["fr-CA", "fr"], "fr".into())
+            .with_channel_policy(
+                ChannelPublicationScope {
+                    tenant_id: tenant,
+                    channel_id: id,
+                    slug: "web".into(),
+                    revision: 1,
+                },
+                Default::default(),
+            )
+            .unwrap()
+    };
+    let query = |locale| {
+        format!(
+            "{{ forumMemberCards(userIds: [\"{}\"], locale: \"{locale}\") {{ userId }} }}",
+            Uuid::new_v4()
+        )
+    };
+    let missing = schema.execute(query("fr-CA")).await;
+    assert!(missing.errors.is_empty(), "{:?}", missing.errors);
+    assert_eq!(
+        missing.data.into_json().unwrap(),
+        serde_json::json!({"forumMemberCards": []})
+    );
+    let foreign = schema
+        .execute(async_graphql::Request::new(query("fr-CA")).data(policy(Uuid::new_v4())))
+        .await;
+    assert!(foreign.errors.is_empty(), "{:?}", foreign.errors);
+    let disabled = schema
+        .execute(async_graphql::Request::new(query("de")).data(policy(channel_id)))
+        .await;
+    assert!(disabled.errors.is_empty(), "{:?}", disabled.errors);
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    let selected = schema
+        .execute(async_graphql::Request::new(query("fr-CA")).data(policy(channel_id)))
+        .await;
+    assert!(selected.errors.is_empty(), "{:?}", selected.errors);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn graphql_member_cards_omit_enrichment_without_a_profiles_provider() {
     let (schema, _) = test_schema(SettingsMode::DefaultOnly).await;
     let response = schema

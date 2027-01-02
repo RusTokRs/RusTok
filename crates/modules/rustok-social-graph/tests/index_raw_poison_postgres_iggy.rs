@@ -324,7 +324,8 @@ async fn raw_poison_persists_published_before_source_acknowledgement() -> TestRe
                 publisher_id,
                 PUBLISH_LEASE,
             )
-            .await?.claim,
+            .await?
+            .claim,
         ConsumerPoisonPublishClaim::Claimed
     );
     assert_receipt_state(&store, &identity, ConsumerPoisonReceiptState::Publishing).await?;
@@ -389,7 +390,8 @@ async fn published_redelivery_is_acknowledgement_only_without_republication() ->
                 publisher_id,
                 PUBLISH_LEASE,
             )
-            .await?.claim,
+            .await?
+            .claim,
         ConsumerPoisonPublishClaim::Claimed
     );
     first_consumer
@@ -421,7 +423,8 @@ async fn published_redelivery_is_acknowledgement_only_without_republication() ->
                 Uuid::new_v4(),
                 PUBLISH_LEASE,
             )
-            .await?.claim,
+            .await?
+            .claim,
         ConsumerPoisonPublishClaim::AlreadyPublished
     );
     reopened_consumer
