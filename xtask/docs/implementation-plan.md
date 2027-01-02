@@ -466,7 +466,7 @@ Implementation order for the scaffold maintainer:
    domain-specific DTOs, expected outcomes, ports and migrations in the
    generated package. Compare preview, emitted files and deterministic
    golden trees. Run a consumer outside the generator's own crate.
-3. [ ] Exercise positive and negative controls in disposable output.
+3. [x] Exercise positive and negative controls in disposable output.
    Change a response field, admission decision or effect count in one
    adapter and require the named assertion to fail. A compilation error,
    empty selection or unrelated failure cannot satisfy this control.
@@ -498,6 +498,56 @@ Implementation order for the scaffold maintainer:
 execute exactly that case and identify a deliberate disagreement from its
 report without building the platform. Record the generated fixture revision,
 test name and command, actual graph, result and omitted profiles here.
+
+**Executed generated draft parity and omission controls, 2027-01-02.**
+PR [#4981](https://github.com/RusTokRs/RusTok/pull/4981) tested code head
+`59a1b53149b51bd8033289951d9ecf878ec19137` (tree
+`e46bac23ff1de4c9411b94f5ce00c8717def1b17`) with Rust 1.100.1.
+Four exact xtask cases passed: reviewed result/duplicate controls, ambiguous
+result classification, command preview, and deterministic emitted API
+profiles. The initial build identified an existing invalid JSON macro
+expression in the draft preview; it was corrected before the successful
+execution.
+
+`cargo xtask module verify-scaffold --generated-api-tests-only --dry-run`
+and the same selected profile without `--dry-run` exited successfully.
+Disposable source snapshot SHA-256
+`bedb0955c52e117aadb6a789ffafd64cec1ab5554f34659cbe00c1ac5999a4f3`
+generated the headless persisted owner `scaffold_matrix_localized`
+with `--with-rest` and owner revision
+`62e3326d9aec86c9fc212e682f2f7c7f17d1f933dc6c52caf002c155b2692f20`.
+The selected `module test scaffold_matrix_localized --operation draft --json`
+preview and execution selected the same five exact cases, commands, and
+revision; report totals 5 selected, 5 passed, zero failed/missing/unverified:
+
+- GraphQL wire: `graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands`
+- REST wire: `graphql::rest::rest_contract`
+- Independent comparison: `graphql::rest::draft_parity`
+- Shared-state directions: `graphql::rest::rest_to_graphql` and
+  `graphql::rest::graphql_to_rest`
+
+The selected Cargo graph (`normal,build,dev`, features `graphql,rest`)
+omitted the default server, Distribution, UI hosts and unrelated owners.
+Owner rows/translations and zero draft-event effects matched their explicit
+expected counts; the fixture documents the absence of a replay key and
+HTTP list operation. The disposable GraphQL title mutation selected only
+`draft_parity` and returned exactly one failed comparison with
+`response field mismatch`, not a build failure or zero tests. Restoration
+returned 1/1 on the original owner revision. The generated public GraphQL
+contract passed 1/1 and the independent title-response control failed at
+its intended assertion.
+
+The emitted identity-only owner carried no API recipe or REST/GraphQL
+record adapter. The generated headless GraphQL-only owner (revision
+`d7b92eaf83728529a14cb2d6f25980fcf1d0f1ae5ebc7e3bcde8baeb3c2f4c7d`)
+omitted REST source, registration, Cargo feature and direct Axum dependency;
+its selected GraphQL graph omitted platform/UI hosts, and draft GraphQL
+passed 1/1. Explicit REST, parity and both cross-transport selections were
+refused without changing the disposable source. Thus the positive/negative
+and omission gate (step 3) is executed, and this is concrete local evidence
+for steps 1, 2, 4–6 without closing their remaining requirements. No
+PostgreSQL, remote or UI host, full workspace/matrix, or new CI workflow
+was selected. Affected-case CI wiring remains separately authorized work.
 
 #### Existing generated API evidence
 
