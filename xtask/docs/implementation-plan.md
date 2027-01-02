@@ -652,6 +652,74 @@ identity and GraphQL-only omissions and preservation of owner edits.
 Retain only the redacted reports. The policy does not authorize a workflow
 change, a platform build or automatic fallback to a broader suite.
 
+##### Executable affected-case selector and retained evidence
+
+The reviewed policy above is executable through
+[`scripts/ci/generated-api-selection.py`](../../scripts/ci/generated-api-selection.py).
+From the exact, clean checked-out head, preview the changed-path selection:
+
+```bash
+python3 -B scripts/ci/generated-api-selection.py --base "$BASE_SHA" --head "$HEAD_SHA"
+```
+
+For each returned job ID, execute only that selected job and retain a new
+redacted packet outside the source checkout, for example:
+
+```bash
+python3 -B scripts/ci/generated-api-selection.py --base "$BASE_SHA" --head "$HEAD_SHA" \
+  --run-job generated-sqlite --output "$RUNNER_TEMP/generated-api-sqlite.json"
+```
+
+Owner contracts/adapters and shared owner files select the reviewed Blog
+create/edit cases and shared PostgreSQL aggregate as applicable; native
+templates select the isolated generated SQLite and PostgreSQL parity profiles.
+A changed FBA binding selects its existing embedded admin API profile;
+shared response/fixture utilities select known exact utility cases and
+reviewed affected consumer jobs. Shared selection/graph changes select
+reviewed operations, never a general suite. Navigation/Commerce examples
+without reviewed operation recipes and unrelated UI changes are recorded
+as omissions, not silently broadened. PostgreSQL jobs require the already
+reviewed disposable fixture URL. No workflow has been added or edited by
+this work; scheduling, provisioning and uploading these packets from
+GitHub Actions require the separate workflow authorization noted above.
+
+**Executed selector acceptance, 2027-01-02.** PR
+[#4989](https://github.com/RusTokRs/RusTok/pull/4989), refreshed against
+`47977e3f499ec410d8b914b9d557e11c1a02e60b`, tested remote code head
+`5e4949a87df665f76cb704efc3d14d1251764726` with identical local checkout
+tree `c9b8c7ac4ee6018f6f74add09b0fd600fdccb221` (local revision
+`418517a836981d57b625cdba4fafd17b96bbf125`). Seven exact Python selector
+tests passed, along with three exact xtask preview tests. Refresh exposed
+two obsolete references to a removed graph-argument constant in the
+PostgreSQL profile; both use the current reviewed graph helper now.
+
+The selector diff chose exactly three jobs: generated SQLite, generated
+PostgreSQL parity and generated embedded FBA. Blog creation, editing and
+aggregate PostgreSQL, response utility and supervisor utility jobs were
+omitted for this diff; their routing and exact-result acceptance were
+checked by selector tests. No owner module suite or platform/UI host was
+selected. All three emitted job commands executed successfully from
+snapshot SHA-256
+`a3eb1a44f2e8b5e4fa7d7ff6d15b921a30e3f3d9c24c7fb30995923afbd2cf65`.
+SQLite retained nine redacted operation reports (5/5 draft cases, fresh
+negative and restored selection, failed comparison despite passing wires,
+missing/duplicate unverified, restored direction and edited/GraphQL-only
+profiles). PostgreSQL 17.12 retained three redacted reports (1/1 positive,
+one intentional mismatch, 1/1 restored), with the 46 directional facts
+and clean catalog after all temporary databases were reaped. The selected
+FBA exact admin receipt case passed with the deliberate title mismatch
+and independent Channel-authoring-coupling controls rejected.
+
+The [retained redacted selection and execution packet](evidence/generated-api-affected-selection-2027-01-02.json)
+contains the actual selection, omitted jobs, checkout revision and tree,
+operation revisions, per-direction expected/observed safe values, case
+statuses and counts, selection hashes, graph instance counts and database
+cleanup evidence, without raw test logs or fixture URLs. Packet SHA-256
+`d87453d4db30e0062015d820cae29d3cd4994a885e6ab88660ea1f09d6e3c828`.
+The Generated API operation-parity checklist is 7/7 complete for the
+reviewed local acceptance scope and executable affected-case selection.
+Automatic CI workflow wiring remains a separately authorizable action.
+
 **Executed exact generated PostgreSQL draft parity, 2027-01-02.**
 PR [#4984](https://github.com/RusTokRs/RusTok/pull/4984) tested code head
 `751fbbf91e66195a1ebe72425ad25bdecf7afbab` (tree

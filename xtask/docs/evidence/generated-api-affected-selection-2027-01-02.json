@@ -1,0 +1,3168 @@
+{
+  "schema": 1,
+  "date": "2027-01-02",
+  "repository": "RusTokRs/RusTok",
+  "base": "47977e3f499ec410d8b914b9d557e11c1a02e60b",
+  "tested_remote_code_head": "5e4949a87df665f76cb704efc3d14d1251764726",
+  "tested_tree": "c9b8c7ac4ee6018f6f74add09b0fd600fdccb221",
+  "selection": {
+    "schema": 1,
+    "revision": "418517a836981d57b625cdba4fafd17b96bbf125",
+    "selected": [
+      {
+        "id": "generated-sqlite",
+        "argv": [
+          "cargo",
+          "xtask",
+          "module",
+          "verify-scaffold",
+          "--generated-api-tests-only"
+        ],
+        "reasons": [
+          {
+            "path": "scripts/ci/generated-api-selection.py",
+            "reason": "generated native operation template or acceptance harness"
+          },
+          {
+            "path": "scripts/ci/test_generated_api_selection.py",
+            "reason": "generated native operation template or acceptance harness"
+          },
+          {
+            "path": "xtask/src/scaffold/matrix.rs",
+            "reason": "shared native/FBA generator or acceptance harness"
+          }
+        ],
+        "external_services": [],
+        "starts_platform_host": false,
+        "starts_ui_host": false,
+        "evidence": "redacted operation cases and required negative controls"
+      },
+      {
+        "id": "generated-postgres-parity",
+        "argv": [
+          "cargo",
+          "xtask",
+          "module",
+          "verify-scaffold",
+          "--generated-api-postgres-parity-only",
+          "--postgres"
+        ],
+        "reasons": [
+          {
+            "path": "scripts/ci/generated-api-selection.py",
+            "reason": "generated native operation template or acceptance harness"
+          },
+          {
+            "path": "scripts/ci/test_generated_api_selection.py",
+            "reason": "generated native operation template or acceptance harness"
+          },
+          {
+            "path": "xtask/src/scaffold/matrix.rs",
+            "reason": "shared native/FBA generator or acceptance harness"
+          }
+        ],
+        "external_services": [
+          "disposable loopback PostgreSQL"
+        ],
+        "starts_platform_host": false,
+        "starts_ui_host": false,
+        "evidence": "redacted operation cases and required negative controls"
+      },
+      {
+        "id": "generated-fba",
+        "argv": [
+          "cargo",
+          "xtask",
+          "module",
+          "verify-scaffold",
+          "--generated-fba-api-tests-only"
+        ],
+        "reasons": [
+          {
+            "path": "xtask/src/scaffold/matrix.rs",
+            "reason": "shared native/FBA generator or acceptance harness"
+          }
+        ],
+        "external_services": [],
+        "starts_platform_host": false,
+        "starts_ui_host": false,
+        "evidence": "redacted operation cases and required negative controls"
+      }
+    ],
+    "omitted_jobs": [
+      {
+        "id": "blog-create-post",
+        "reason": "no reviewed affected path"
+      },
+      {
+        "id": "blog-edit-post",
+        "reason": "no reviewed affected path"
+      },
+      {
+        "id": "blog-postgres",
+        "reason": "no reviewed affected path"
+      },
+      {
+        "id": "response-utility",
+        "reason": "no reviewed affected path"
+      },
+      {
+        "id": "postgres-fixture-utility",
+        "reason": "no reviewed affected path"
+      }
+    ],
+    "omitted_paths": [],
+    "scope": "generated native draft parity, selected FBA binding, reviewed Blog pilot and exact utility contracts; no full scaffold, workspace or platform suite"
+  },
+  "jobs": [
+    {
+      "schema": 1,
+      "job": "generated-sqlite",
+      "revision": "418517a836981d57b625cdba4fafd17b96bbf125",
+      "source_snapshot_sha256": "a3eb1a44f2e8b5e4fa7d7ff6d15b921a30e3f3d9c24c7fb30995923afbd2cf65",
+      "reports": [
+        {
+          "operation": "draft",
+          "profile": "integration",
+          "owner_revision_sha256": "39b2fde3a21a7974aa33598491bbf96fce0d57d03ec2054066a4e6fdc8996954",
+          "selection_sha256": "9ff8cd7d9c75f9453b9f724a79b9b039c5fe1cdb8ac4853c2ab0cf35aa289b0e",
+          "graphs": [
+            479,
+            479,
+            479,
+            479,
+            479
+          ],
+          "totals": {
+            "selected": 5,
+            "passed": 5,
+            "failed": 0,
+            "missing": 0,
+            "unverified": 0
+          },
+          "results": [
+            {
+              "check": "graphql",
+              "case": "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands",
+              "status": "passed",
+              "observed": "one exact passing case",
+              "directional_status": "complete",
+              "directional_evidence": [
+                {
+                  "direction": "graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            },
+            {
+              "check": "graphql-to-rest",
+              "case": "graphql::rest::graphql_to_rest",
+              "status": "passed",
+              "observed": "one exact passing case",
+              "directional_status": "complete",
+              "directional_evidence": [
+                {
+                  "direction": "graphql-to-rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            },
+            {
+              "check": "parity",
+              "case": "graphql::rest::draft_parity",
+              "status": "passed",
+              "observed": "one exact passing case",
+              "directional_status": "complete",
+              "directional_evidence": [
+                {
+                  "direction": "graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "wire-comparison",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "compare",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            },
+            {
+              "check": "rest",
+              "case": "graphql::rest::rest_contract",
+              "status": "passed",
+              "observed": "one exact passing case",
+              "directional_status": "complete",
+              "directional_evidence": [
+                {
+                  "direction": "rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            },
+            {
+              "check": "rest-to-graphql",
+              "case": "graphql::rest::rest_to_graphql",
+              "status": "passed",
+              "observed": "one exact passing case",
+              "directional_status": "complete",
+              "directional_evidence": [
+                {
+                  "direction": "rest-to-graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        },
+        {
+          "operation": "draft",
+          "profile": "integration",
+          "owner_revision_sha256": "4c810e29bb32daeca08851836ad0b7c8dc6fe3b26515b1b4e027975affe5da6e",
+          "selection_sha256": "acd452e8d2e8a045c5cf68977a04e3ca6ddbf3c1f2efa1c1cb1b10038076d051",
+          "graphs": [
+            479
+          ],
+          "totals": {
+            "selected": 1,
+            "passed": 0,
+            "failed": 1,
+            "missing": 0,
+            "unverified": 0
+          },
+          "results": [
+            {
+              "check": "parity",
+              "case": "graphql::rest::draft_parity",
+              "status": "failed",
+              "observed": "response field mismatch",
+              "directional_status": "mismatch",
+              "directional_evidence": [
+                {
+                  "direction": "graphql",
+                  "status": "failed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 0,
+                      "status": "failed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    }
+                  ]
+                },
+                {
+                  "direction": "rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "wire-comparison",
+                  "status": "unverified",
+                  "checks": [
+                    {
+                      "phase": "compare",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        },
+        {
+          "operation": "draft",
+          "profile": "integration",
+          "owner_revision_sha256": "39b2fde3a21a7974aa33598491bbf96fce0d57d03ec2054066a4e6fdc8996954",
+          "selection_sha256": "2388f7d8c4055334b0cd4fbcd9e5760da6c81e18cce2037333bd3cb9a18b6f62",
+          "graphs": [
+            479
+          ],
+          "totals": {
+            "selected": 1,
+            "passed": 1,
+            "failed": 0,
+            "missing": 0,
+            "unverified": 0
+          },
+          "results": [
+            {
+              "check": "parity",
+              "case": "graphql::rest::draft_parity",
+              "status": "passed",
+              "observed": "one exact passing case",
+              "directional_status": "complete",
+              "directional_evidence": [
+                {
+                  "direction": "graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "wire-comparison",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "compare",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        },
+        {
+          "operation": "draft",
+          "profile": "integration",
+          "owner_revision_sha256": "b26d036376159c18cd6454cb4dab292570a02924cd4d4d1095554dbb044039e9",
+          "selection_sha256": "dc011201b6f4a946ae3c7ccb7be9fbdb057ff99e175d72bd2c6fbc713760631f",
+          "graphs": [
+            479
+          ],
+          "totals": {
+            "selected": 1,
+            "passed": 0,
+            "failed": 1,
+            "missing": 0,
+            "unverified": 0
+          },
+          "results": [
+            {
+              "check": "parity",
+              "case": "graphql::rest::draft_parity",
+              "status": "failed",
+              "observed": "response field mismatch",
+              "directional_status": "mismatch",
+              "directional_evidence": [
+                {
+                  "direction": "graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "wire-comparison",
+                  "status": "failed",
+                  "checks": [
+                    {
+                      "phase": "compare",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 0,
+                      "status": "failed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        },
+        {
+          "operation": "draft",
+          "profile": "integration",
+          "owner_revision_sha256": "a9fc66fb1d5f96bc3d5f07d1ae709f6fe6e5a30f392c13942028bf78392a0397",
+          "selection_sha256": "22717bf94e33c2af88ce8302440ad114ffd848e2ff36d97c34133e5d38d3109d",
+          "graphs": [
+            479
+          ],
+          "totals": {
+            "selected": 1,
+            "passed": 0,
+            "failed": 0,
+            "missing": 0,
+            "unverified": 1
+          },
+          "results": [
+            {
+              "check": "rest-to-graphql",
+              "case": "graphql::rest::rest_to_graphql",
+              "status": "unverified",
+              "observed": "missing, duplicate or invalid directional evidence",
+              "directional_status": "incomplete",
+              "directional_evidence": [
+                {
+                  "direction": "rest-to-graphql",
+                  "status": "unverified",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        },
+        {
+          "operation": "draft",
+          "profile": "integration",
+          "owner_revision_sha256": "c5d95b238cdeee9d19398f40bedb539b87e6a284ee61079d090128600a0c0f42",
+          "selection_sha256": "36704136a96736478a8b0c9a88a787576226997118872eeb2bfe1c4920661c0d",
+          "graphs": [
+            479
+          ],
+          "totals": {
+            "selected": 1,
+            "passed": 0,
+            "failed": 0,
+            "missing": 0,
+            "unverified": 1
+          },
+          "results": [
+            {
+              "check": "rest-to-graphql",
+              "case": "graphql::rest::rest_to_graphql",
+              "status": "unverified",
+              "observed": "missing, duplicate or invalid directional evidence",
+              "directional_status": "incomplete",
+              "directional_evidence": [
+                {
+                  "direction": "rest-to-graphql",
+                  "status": "unverified",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        },
+        {
+          "operation": "draft",
+          "profile": "integration",
+          "owner_revision_sha256": "39b2fde3a21a7974aa33598491bbf96fce0d57d03ec2054066a4e6fdc8996954",
+          "selection_sha256": "1d283227cd8d5bf85b11d153c53a5f7887e86daa03821aa9cf37b59f8fba17df",
+          "graphs": [
+            479
+          ],
+          "totals": {
+            "selected": 1,
+            "passed": 1,
+            "failed": 0,
+            "missing": 0,
+            "unverified": 0
+          },
+          "results": [
+            {
+              "check": "rest-to-graphql",
+              "case": "graphql::rest::rest_to_graphql",
+              "status": "passed",
+              "observed": "one exact passing case",
+              "directional_status": "complete",
+              "directional_evidence": [
+                {
+                  "direction": "rest-to-graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        },
+        {
+          "operation": "draft",
+          "profile": "integration",
+          "owner_revision_sha256": "724c11a0cc59ea684e8f3bafd5bf8f0ce128b3abb2913d9ebf98b34fa1815fce",
+          "selection_sha256": "1182e59b583eddc9afe4b89e1cce2f416f3c96aa9d1fd1578a94990edc26b2b6",
+          "graphs": [
+            479
+          ],
+          "totals": {
+            "selected": 1,
+            "passed": 1,
+            "failed": 0,
+            "missing": 0,
+            "unverified": 0
+          },
+          "results": [
+            {
+              "check": "parity",
+              "case": "graphql::rest::draft_parity",
+              "status": "passed",
+              "observed": "one exact passing case",
+              "directional_status": "complete",
+              "directional_evidence": [
+                {
+                  "direction": "graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "wire-comparison",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "compare",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        },
+        {
+          "operation": "draft",
+          "profile": "integration",
+          "owner_revision_sha256": "73e5b1ee29baa672e485db977a5212b8fdac8b3602ac73cb9cd6b89b3440579a",
+          "selection_sha256": "10092562601a6c004ca0335f2dee13626568ebf7e13dcc0d7456e4552f1b7108",
+          "graphs": [
+            478
+          ],
+          "totals": {
+            "selected": 1,
+            "passed": 1,
+            "failed": 0,
+            "missing": 0,
+            "unverified": 0
+          },
+          "results": [
+            {
+              "check": "graphql",
+              "case": "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands",
+              "status": "passed",
+              "observed": "one exact passing case",
+              "directional_status": "complete",
+              "directional_evidence": [
+                {
+                  "direction": "graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        }
+      ],
+      "status": "passed"
+    },
+    {
+      "schema": 1,
+      "job": "generated-postgres-parity",
+      "revision": "418517a836981d57b625cdba4fafd17b96bbf125",
+      "source_snapshot_sha256": "a3eb1a44f2e8b5e4fa7d7ff6d15b921a30e3f3d9c24c7fb30995923afbd2cf65",
+      "reports": [
+        {
+          "operation": "draft",
+          "profile": "database",
+          "owner_revision_sha256": "39b2fde3a21a7974aa33598491bbf96fce0d57d03ec2054066a4e6fdc8996954",
+          "selection_sha256": "70992271af7a1520e1d0d3460d0c2b669cd0aa3b3b351d306c958a938e786d34",
+          "graphs": [
+            479
+          ],
+          "totals": {
+            "selected": 1,
+            "passed": 1,
+            "failed": 0,
+            "missing": 0,
+            "unverified": 0
+          },
+          "results": [
+            {
+              "check": "parity",
+              "case": "graphql::rest::postgres_draft_parity",
+              "status": "passed",
+              "observed": "one exact passing case",
+              "directional_status": "complete",
+              "directional_evidence": [
+                {
+                  "direction": "cross-comparison",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "compare",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "graphql-to-rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "rest-to-graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "wire-comparison",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "compare",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        },
+        {
+          "operation": "draft",
+          "profile": "database",
+          "owner_revision_sha256": "4c810e29bb32daeca08851836ad0b7c8dc6fe3b26515b1b4e027975affe5da6e",
+          "selection_sha256": "e973445a0f3a7c44e8a0d6b452c056da65cbf91c042479542f523458f3cb0d16",
+          "graphs": [
+            479
+          ],
+          "totals": {
+            "selected": 1,
+            "passed": 0,
+            "failed": 1,
+            "missing": 0,
+            "unverified": 0
+          },
+          "results": [
+            {
+              "check": "parity",
+              "case": "graphql::rest::postgres_draft_parity",
+              "status": "failed",
+              "observed": "response field mismatch",
+              "directional_status": "mismatch",
+              "directional_evidence": [
+                {
+                  "direction": "cross-comparison",
+                  "status": "unverified",
+                  "checks": [
+                    {
+                      "phase": "compare",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    }
+                  ]
+                },
+                {
+                  "direction": "graphql",
+                  "status": "failed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 0,
+                      "status": "failed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    }
+                  ]
+                },
+                {
+                  "direction": "graphql-to-rest",
+                  "status": "unverified",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    }
+                  ]
+                },
+                {
+                  "direction": "rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "rest-to-graphql",
+                  "status": "unverified",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": null,
+                      "status": "unverified"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    }
+                  ]
+                },
+                {
+                  "direction": "wire-comparison",
+                  "status": "unverified",
+                  "checks": [
+                    {
+                      "phase": "compare",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": null,
+                      "status": "unverified"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        },
+        {
+          "operation": "draft",
+          "profile": "database",
+          "owner_revision_sha256": "39b2fde3a21a7974aa33598491bbf96fce0d57d03ec2054066a4e6fdc8996954",
+          "selection_sha256": "70992271af7a1520e1d0d3460d0c2b669cd0aa3b3b351d306c958a938e786d34",
+          "graphs": [
+            479
+          ],
+          "totals": {
+            "selected": 1,
+            "passed": 1,
+            "failed": 0,
+            "missing": 0,
+            "unverified": 0
+          },
+          "results": [
+            {
+              "check": "parity",
+              "case": "graphql::rest::postgres_draft_parity",
+              "status": "passed",
+              "observed": "one exact passing case",
+              "directional_status": "complete",
+              "directional_evidence": [
+                {
+                  "direction": "cross-comparison",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "compare",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "graphql-to-rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "rest",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "rest-to-graphql",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "before-create",
+                      "measure": "rows",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "translations",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "before-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "after-create",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "rows",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "translations",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "events",
+                      "expected": 0,
+                      "observed": 0,
+                      "status": "passed"
+                    },
+                    {
+                      "phase": "read-back",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                },
+                {
+                  "direction": "wire-comparison",
+                  "status": "passed",
+                  "checks": [
+                    {
+                      "phase": "compare",
+                      "measure": "projection-match",
+                      "expected": 1,
+                      "observed": 1,
+                      "status": "passed"
+                    }
+                  ]
+                }
+              ],
+              "unscoped_effects": []
+            }
+          ]
+        }
+      ],
+      "status": "passed"
+    },
+    {
+      "schema": 1,
+      "job": "generated-fba",
+      "revision": "418517a836981d57b625cdba4fafd17b96bbf125",
+      "source_snapshot_sha256": "a3eb1a44f2e8b5e4fa7d7ff6d15b921a30e3f3d9c24c7fb30995923afbd2cf65",
+      "case": "generated_fba_admin_graphql_receipts",
+      "status": "passed",
+      "controls": [
+        "response mismatch rejected",
+        "Channel-authoring coupling rejected"
+      ]
+    }
+  ],
+  "postgres_catalog_after_cleanup": [
+    "postgres",
+    "template0",
+    "template1"
+  ],
+  "workflow_wiring": "not changed"
+}
