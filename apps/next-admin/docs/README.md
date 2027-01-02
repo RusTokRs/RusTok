@@ -66,7 +66,14 @@ Local documentation for `apps/next-admin`.
   from the current filtered registry, retain the locked Fuse matcher and refuse
   ambiguous shortcut sequences; remote search uses the existing session-bound
   GraphQL gateway and query/generation-fenced responses and click tracking.
-  KBar and its runtime-positioned virtual rows are removed.
+  KBar and its runtime-positioned virtual rows are removed. The mobile
+  navigation and information panels use one controlled native modal sheet with
+  static viewport-bounded placement, accessible labels and close control,
+  Escape/backdrop dismissal, original focus return, and native inert background.
+  Route and breakpoint transitions clear mobile-open state without altering
+  the desktop layout. Expanded and mobile navigation no longer instantiate
+  hidden Radix tooltips. Other collapsed-sidebar tooltips and module overlays
+  still require scoped acceptance.
   Default enforcement, remaining overlay interactions and deployed evidence
   remain open;
 

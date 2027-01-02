@@ -41,7 +41,7 @@ export function InfoSidebar({
           </h2>
         </div>
         <div className='shrink-0'>
-          <InfobarTrigger className='-mr-1' />
+          <InfobarTrigger className='-mr-1 hidden md:flex' />
         </div>
       </InfobarHeader>
       <InfobarContent>
