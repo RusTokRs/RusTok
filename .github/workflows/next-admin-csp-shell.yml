@@ -11,6 +11,9 @@ on:
       - 'apps/next-admin/src/app/loading.tsx'
       - 'apps/next-admin/src/shared/lib/themes/**'
       - 'apps/next-admin/src/shared/ui/toast/**'
+      - 'apps/next-admin/src/widgets/app-shell/language-select.tsx'
+      - 'packages/rustok-ui-controls/**'
+      - 'apps/next-admin/packages/auth/src/auth/components/**'
       - 'apps/next-admin/src/styles/globals.css'
       - 'apps/next-admin/messages/**'
       - 'apps/next-admin/package.json'
@@ -59,7 +62,7 @@ jobs:
       - name: Typecheck Next Admin
         run: npm run typecheck
       - name: Lint affected shell
-        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts src/shared/ui/toast/store.ts src/shared/ui/toast/toaster.tsx src/shared/security/admin-csp.ts src/proxy.ts
+        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts src/shared/ui/toast/store.ts src/shared/ui/toast/toaster.tsx src/shared/security/admin-csp.ts src/proxy.ts src/widgets/app-shell/language-select.tsx
       - name: Install Chromium
         run: npx --no-install playwright install --with-deps chromium
       - name: Build production host and verify focused browser shell cases

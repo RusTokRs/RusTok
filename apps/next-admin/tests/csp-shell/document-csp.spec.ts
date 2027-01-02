@@ -56,6 +56,7 @@ test('strict admin document nonces rotate, survive client navigation, and reject
   expect(await inline.count()).toBeGreaterThan(0);
   expect((await inline.evaluateAll(tags => tags.map(tag => (tag as HTMLScriptElement).nonce))).every(value => value === nonce)).toBe(true);
   await expect(page.getByRole('heading', { name: 'Sign in to admin' })).toBeVisible();
+  expect(await violations()).toEqual([]);
   const timeOrigin = await page.evaluate(() => performance.timeOrigin);
   await page.locator('a[href="/reset-password"]').click();
   await expect(page).toHaveURL(/\/reset-password$/);
@@ -73,6 +74,28 @@ test('strict admin document nonces rotate, survive client navigation, and reject
     expect(missing.headers()['content-security-policy']).toContain("script-src 'self' 'nonce-");
     expect(missing.headers()['cache-control']).toContain('no-store');
   }
+});
+
+test('strict admin native language selector keeps locale and navigation under CSP', async ({ page, context }) => {
+  const violations = await observeViolations(page);
+  const nonce = policyNonce(await page.goto('/auth/sign-in?locale=ru'));
+  await expect(page.getByRole('heading', { name: 'Вход в админ-панель' })).toBeVisible();
+  const selector = page.getByRole('combobox', { name: 'Язык' });
+  await expect(selector).toHaveValue('ru');
+  await expect(selector.locator('option')).toHaveCount(2);
+  await expect(page.locator('select[style], [data-slot="select-value"][style]')).toHaveCount(0);
+  expect(await violations()).toEqual([]);
+  await selector.selectOption('en');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page.getByRole('heading', { name: 'Sign in to admin' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Language' })).toHaveValue('en');
+  await expect(page).toHaveURL(/\/auth\/sign-in$/);
+  expect((await context.cookies()).find(cookie => cookie.name === 'rustok-admin-locale')?.value).toBe('en');
+  expect(await violations()).toEqual([]);
+  const rotated = policyNonce(await page.reload());
+  expect(rotated).not.toBe(nonce);
+  await expect(page.getByRole('combobox', { name: 'Language' })).toHaveValue('en');
+  expect(await violations()).toEqual([]);
 });
 
 test('strict admin CSP blocks parser-inline script and style probes but leaves real login usable', async ({ page }) => {

@@ -131,8 +131,8 @@ synchronizes the browser theme-color meta from the effective class, and uses a
 native indeterminate route-loading progress control. The custom root inline
 bootstrap and NProgress runtime have been removed. The focused production-host
 browser suite checks persisted/system theme and slow-route loading with a
-fixture public login-options endpoint; this is not an enforced CSP or
-authenticated dashboard acceptance run. The next-themes framework bootstrap
+fixture public login-options endpoint; the earlier preparation run was not
+an enforced CSP or authenticated dashboard acceptance run. The next-themes framework bootstrap
 now receives the root document nonce; client navigation retains that nonce. The former Sonner runtime stylesheet
 and dynamic toast positioning are removed: the host owns one ephemeral
 notification store and a static-class flow layout with localized dismissal,
@@ -144,6 +144,11 @@ fixture exercises public reset request success/failure and notification
 dismissal/expiry, asserts no inline styles in the notification subtree and
 no added runtime styles. [CI 53212127508](https://github.com/RusTokRs/RusTok/actions/runs/53212127508)
 passed 5/5 state and 4/4 production browser cases before PR #4967 merged.
+The first enforced CI run found two style-attribute violations on the
+public sign-in document from its Radix-based language selector. The host
+now uses the shared native select, preserving locale cookie, localized
+accessible name, and query removal without hidden inline-styled controls.
+The scoped browser test verifies the actual locale switch and persistence.
 The next focused fixture runs the actual enforced target on public auth
 documents, including nonce rotation, real browser refusal, redirects and
 isolated frame; a separate production HTTP run checks default report-only
