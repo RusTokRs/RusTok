@@ -77,7 +77,13 @@ Local documentation for `apps/next-admin`.
   dismissal and native title fallback for browsers without anchor support.
   The navigation label is already the accessible name of its control; the
   duplicate visual label is hidden from assistive technology. Module overlay
-  interactions still require scoped acceptance.
+  interactions still require scoped acceptance. The two destructive-confirmation
+  consumers (Blog category deletion and Auth invitation revocation) share
+  the controlled native alert dialog, with safe initial Cancel focus, no
+  backdrop dismissal, static bounded layout, and owner-controlled cancellation
+  and receipt settlement. The Blog owner now serializes writes and refreshes
+  the owner list after either confirmed or unconfirmed deletion. Ordinary
+  form dialogs and nested overlays still require independent acceptance.
   Default enforcement, remaining overlay interactions and deployed evidence
   remain open;
 

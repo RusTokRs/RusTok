@@ -143,7 +143,10 @@ Configuration/evidence checkpoint, 2026-12-24:
   The local unchanged high-severity audit command now exits 0 with four
   remaining moderate package-chain findings (zero high/critical); a locked
   install and benign YAML/glob/minimatch entry-point smoke pass. Host CSP/build
-  CI remains pending. This is not a blanket runtime exploitability claim.
+  [CI 53301403927](https://github.com/RusTokRs/RusTok/actions/runs/53301403927)
+  passed all six npm roots (Next Admin 4 moderate, zero high/critical);
+  [Admin CSP CI 53301403828](https://github.com/RusTokRs/RusTok/actions/runs/53301403828)
+  passed all 56 cases before #4983 merged. This is not a blanket runtime exploitability claim.
 - [x] Run the pinned cargo-audit 0.22.2 against the lockfile: zero
   vulnerabilities, warnings in unmaintained/unsound/yanked categories
   (7/10/3). The existing exception register validator passes. Do not

@@ -400,6 +400,17 @@ forbidMarkers("apps/next-admin/package-lock.json", ['"node_modules/kbar"']);
 for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/"))) {
   forbidMarkers(file, ["from 'kbar'", 'from "kbar"', "KBarPositioner", "KBarAnimator", "KBarResults"]);
 }
+requireMarkers("apps/next-admin/src/shared/ui/shadcn/alert-dialog.tsx", [
+  "<dialog", "role='alertdialog'", ".showModal()", ".close()", "aria-labelledby",
+  "aria-describedby", "onCancel", "alert-dialog-cancel", "backdrop:bg-black/50",
+]);
+forbidMarkers("apps/next-admin/src/shared/ui/shadcn/alert-dialog.tsx", [
+  "@radix-ui/react-alert-dialog", "AlertDialogPrimitive", "style=", "AlertDialogAction",
+]);
+requireMarkers("apps/next-admin/packages/blog/src/pages/categories-page.tsx", [
+  "useAdminSubmission", "!pending.current", "await deleteBlogCategory(id, gqlOpts)",
+  "disabled={submitting}", "reload()",
+]);
 requireMarkers("apps/next-admin/src/shared/ui/shadcn/sheet.tsx", [
   "<dialog", ".showModal()", "aria-labelledby", "aria-describedby", "onCancel",
   "data-mobile='true'", "open:flex", "w-[18rem]", "max-w-full",

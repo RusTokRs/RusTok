@@ -18,7 +18,6 @@ import {
 } from '@/components/ui/card';
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -30,6 +29,7 @@ import {
 import type { BlogCategory, GqlOpts } from '../api/categories';
 import { listAllBlogCategories, deleteBlogCategory } from '../api/categories';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { CategoryModal } from '../components/category-modal';
 
 interface CategoriesPageProps {
@@ -59,13 +59,17 @@ export default function CategoriesPage({
     null
   );
 
+  const { mounted, pending, submitting, submit } = useAdminSubmission();
+
   const fetchCategories = useCallback(async () => {
     if (!expectedSessionId || !tenantSlug || !tenantId) {
       throw new Error('Sign in to manage blog categories.');
     }
     return listAllBlogCategories({ locale: hostLocale }, gqlOpts);
   }, [expectedSessionId, tenantSlug, tenantId, hostLocale, gqlOpts]);
-  const { result, reload } = useAdminQuery(fetchCategories);
+  const { result, reload } = useAdminQuery(fetchCategories, {
+    retainResultOnReload: false
+  });
 
   const filteredCategories = useMemo(() => {
     if (result.status !== 'ready') return [];
@@ -85,24 +89,32 @@ export default function CategoriesPage({
     setModalOpen(true);
   };
 
-  const handleEdit = (category: BlogCategory) => {
+  const handleEdit = useCallback((category: BlogCategory) => {
     setEditingCategory(category);
     setModalOpen(true);
-  };
+  }, []);
 
   const handleDeleteConfirm = async () => {
     if (!deletingCategory) return;
-    try {
-      await deleteBlogCategory(deletingCategory.id, gqlOpts);
-      toast.success(t('categories.deleted'));
+    const id = deletingCategory.id;
+    await submit(async () => {
+      let confirmed = false;
+      try {
+        await deleteBlogCategory(id, gqlOpts);
+        confirmed = true;
+      } catch {
+        // A missing or rejected receipt is not evidence of successful deletion.
+      }
+      if (!mounted.current) return;
       setDeletingCategory(null);
       reload();
-    } catch {
-      toast.error(t('categories.deleteError'));
-    }
+      if (confirmed) toast.success(t('categories.deleted'));
+      else toast.error(t('categories.deleteError'));
+    });
   };
 
-  const columns: ColumnDef<StockFeatures, BlogCategory, any>[] = [
+  // Keep the row controls mounted while the native confirmation owns focus.
+  const columns = useMemo<ColumnDef<StockFeatures, BlogCategory, any>[]>(() => [
     {
       id: 'name',
       accessorKey: 'name',
@@ -150,7 +162,7 @@ export default function CategoriesPage({
         </div>
       )
     }
-  ];
+  ], [t, handleEdit]);
 
   return (
     <div className='flex flex-1 flex-col space-y-4'>
@@ -223,7 +235,9 @@ export default function CategoriesPage({
 
       <AlertDialog
         open={Boolean(deletingCategory)}
-        onOpenChange={(open) => !open && setDeletingCategory(null)}
+        onOpenChange={(open) => {
+          if (!open && !pending.current) setDeletingCategory(null);
+        }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -235,13 +249,17 @@ export default function CategoriesPage({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t('categories.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
+            <AlertDialogCancel disabled={submitting}>
+              {t('categories.cancel')}
+            </AlertDialogCancel>
+            <Button
+              type='button'
+              variant='destructive'
+              disabled={submitting}
               onClick={handleDeleteConfirm}
-              className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
             >
               {t('table.delete')}
-            </AlertDialogAction>
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
