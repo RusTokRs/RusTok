@@ -1,4 +1,4 @@
-import * as z from 'zod';
+import { z } from '@/shared/lib/zod';
 
 export const profileSchema = z.object({
   firstname: z

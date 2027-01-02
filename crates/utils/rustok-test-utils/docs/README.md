@@ -69,6 +69,14 @@ not host authentication middleware. See the Blog
 [edit tests](../../../modules/rustok-blog/tests/post_edit_transport.rs)
 and Digital Keys [bridge tests](../../../modules/rustok-digital-key/src/controllers/tests.rs)
 for actual fixture composition.
+
+For [operation parity](../../../../docs/backend/module-backend-verification.md#api-parity-and-cross-transport-tests),
+check each transport before comparing results. For example, the
+[Blog edit](../../../modules/rustok-blog/docs/testing.md#operation-mapping)
+requires an empty HTTP body and a true GraphQL field. The consuming module
+asserts the shared revision and effects. Keep operation names, request
+construction, policy, migrations and comparisons in that consumer.
+
 The [independent HTTP fixture](../tests/external/axum_consumer.rs) executes its
 own router without a listener, verifies typed data, null/absence and exact
 headers, and rejects duplicate headers/content types, wrong status and body

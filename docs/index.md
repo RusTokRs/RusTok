@@ -332,7 +332,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [Flex Standalone Contract Guardrails Verification](../scripts/verify/verify-flex-standalone-contract.mjs)
 - [Consolidated Cyclic Verification Plan](./verification/PLATFORM_VERIFICATION_PLAN.md) - resumable Core-modules-first pre-release sweep with a resettable cycle cursor and local implementation-plan handoffs; `rustok-core` is tracked separately as a foundation crate.
 - [Foundation Layer Verification](./verification/platform-foundation-verification-plan.md)
-- [API Surfaces Verification](./verification/platform-api-surfaces-verification-plan.md)
+- [API Surfaces Verification](./verification/platform-api-surfaces-verification-plan.md) — [operation parity rules](./backend/module-backend-verification.md#api-parity-and-cross-transport-tests), [delivery sequence](./roadmaps/platform-delivery.md#api-delivery-sequence), [Blog pilot](../crates/modules/rustok-blog/docs/testing.md#rest-and-graphql-comparison) and [generated cases](../xtask/docs/implementation-plan.md#operation-parity-in-generated-modules).
 - [Frontend Surfaces Verification](./verification/platform-frontend-surfaces-verification-plan.md)
 - [Core Integrity Verification](./verification/platform-core-integrity-verification-plan.md)
 - [Quality and Operations Verification](./verification/platform-quality-operations-verification-plan.md)

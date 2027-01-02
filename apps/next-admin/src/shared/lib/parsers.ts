@@ -1,5 +1,5 @@
 import { createParser } from 'nuqs/server';
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 
 import { dataTableConfig } from '@/config/data-table';
 

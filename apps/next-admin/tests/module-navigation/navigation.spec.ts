@@ -8,23 +8,100 @@ const actorId = 'a3333333-3333-4333-8333-333333333333';
 const email = 'admin@example.test';
 const brandId = 'a4444444-4444-4444-8444-444444444444';
 
+// Keep bounded evidence from every document, including the full navigation
+// from Auth.js sign-in to the authenticated dashboard. No URL query, CSS
+// value, script sample or user data is retained.
+async function observeStrictPolicy(page: Page) {
+  type Violation = {
+    directive: string; tag: string; slot: string;
+    blockedKind: string; source: string; line: number; column: number;
+  };
+  const violations: Violation[] = [];
+  const documents: { status: number; nonce: boolean; strict: boolean; noStore: boolean }[] = [];
+  await page.exposeBinding('__navigationCspViolation', (_source, violation) => {
+    if (violations.length < 40) violations.push(violation);
+  });
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', event => {
+      if (event.disposition !== 'enforce') return;
+      const target = event.target instanceof Element ? event.target : null;
+      void (window as unknown as {
+        __navigationCspViolation: (value: Violation) => Promise<void>
+      }).__navigationCspViolation({
+        directive: event.effectiveDirective,
+        tag: target?.tagName ?? 'document',
+        slot: target?.getAttribute('data-slot')?.slice(0, 64) ?? '',
+        blockedKind: ['eval', 'wasm-eval', 'inline'].includes(event.blockedURI) ? event.blockedURI : 'resource',
+        source: (() => {
+          try {
+            const url = new URL(event.sourceFile);
+            return url.origin === location.origin && /^\/_next\/static\/chunks\/[a-zA-Z0-9._/-]+$/.test(url.pathname)
+              ? url.pathname.slice(0, 160)
+              : 'other';
+          } catch { return 'other'; }
+        })(),
+        line: event.lineNumber,
+        column: event.columnNumber
+      });
+    });
+  });
+  page.on('response', response => {
+    const request = response.request();
+    if (request.resourceType() !== 'document' || response.status() !== 200) return;
+    const headers = response.headers();
+    const policy = headers['content-security-policy'] ?? '';
+    documents.push({
+      status: response.status(),
+      nonce: /'nonce-[^']+'/.test(policy),
+      strict: policy.includes("script-src-attr 'none'") &&
+        policy.includes("style-src-attr 'none'") &&
+        !/unsafe-inline|unsafe-eval/.test(policy),
+      noStore: (headers['cache-control'] ?? '').includes('no-store')
+    });
+  });
+  return async () => {
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    expect(documents.length).toBeGreaterThanOrEqual(2);
+    expect(documents.every(document => document.nonce && document.strict && document.noStore), 'All successful HTML navigations need enforced CSP').toBe(true);
+    expect(violations, 'Unexplained browser CSP violations').toEqual([]);
+  };
+}
+
 test('login only asks for a tenant when selection is enabled', async ({
   page
 }) => {
+  const checkPolicy = await observeStrictPolicy(page);
   await runWithFixture(page, 'login');
+  await checkPolicy();
 });
 
 test('admission and owner navigation follow the current module policy and MCP permission', async ({
   page
 }) => {
+  const checkPolicy = await observeStrictPolicy(page);
   await runWithFixture(page, 'navigation');
+  await checkPolicy();
 });
 
-async function runWithFixture(page: Page, scenario: 'login' | 'navigation') {
+test('authenticated sidebar disclosures preserve keyboard and ARIA behavior under strict CSP', async ({ page }) => {
+  const checkPolicy = await observeStrictPolicy(page);
+  await runWithFixture(page, 'shell');
+  await checkPolicy();
+});
+
+test('both account menus support keyboard dismissal and confirmed logout under strict CSP', async ({ page }) => {
+  const checkPolicy = await observeStrictPolicy(page);
+  await runWithFixture(page, 'account');
+  await checkPolicy();
+});
+
+async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'shell' | 'account') {
   let loginMode: 'select' | 'fixed' | 'unavailable' = 'select';
   let brandEnabled = true;
   let mcpAllowed = false;
   let brandReads = 0;
+  let logoutRequests = 0;
+  let allowLogout = false;
   const mcpReads = new Set<string>();
   const fixture = createServer(async (request, response) => {
     const json = (body: unknown, status = 200) => {
@@ -88,6 +165,21 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation') {
           email_verification_required: false
         }
       });
+    }
+    if (request.method === 'POST' && request.url === '/api/auth/session/logout') {
+      const expectedRefresh = encodeRustokRefreshCredential({
+        token: 'a1'.repeat(32),
+        retrySeed: 'b2'.repeat(32)
+      });
+      if (
+        request.headers['x-rustok-expected-session-id'] !== sessionId ||
+        request.headers['x-rustok-session-request'] !== '1' ||
+        request.headers['x-tenant-id'] !== tenantId ||
+        request.headers['x-tenant-slug'] !== 'navigation-fixture' ||
+        request.headers.cookie !== `rustok-session=${expectedRefresh}`
+      ) return json({ status: 'rejected' }, 409);
+      logoutRequests++;
+      return allowLogout ? json({ status: 'ok' }) : json({ status: 'rejected' }, 503);
     }
     if (request.url !== '/api/graphql' || request.method !== 'POST')
       return json({}, 404);
@@ -205,7 +297,7 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation') {
     if (scenario === 'login') {
       loginMode = 'unavailable';
       await page.reload();
-      await expect(page.getByRole('alert')).toContainText('Sign-in settings');
+      await expect(page.getByRole('alert').filter({ hasText: 'Sign-in settings' })).toBeVisible();
       await expect(page.locator('#tenant, #password')).toHaveCount(0);
       loginMode = 'fixed';
       await page.reload();
@@ -228,6 +320,135 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation') {
     await expect(
       page.getByText('Fixture Brand', { exact: true })
     ).toBeVisible();
+
+    if (scenario === 'account') {
+      const header = page.locator('header').getByRole('button', { name: 'User', exact: true });
+      const sidebar = page.locator('[data-slot="sidebar"][data-side="left"]');
+      const sidebarTrigger = sidebar.getByRole('button', { name: 'User', exact: true });
+      const menu = page.getByRole('menu');
+      const profile = menu.getByRole('menuitem', { name: 'Profile', exact: true });
+      const logout = menu.getByRole('menuitem', { name: 'Sign out', exact: true });
+
+      await header.focus();
+      await header.press('ArrowDown');
+      await expect(header).toHaveAttribute('aria-expanded', 'true');
+      await expect(menu).toBeVisible();
+      await expect(menu.getByText(email, { exact: true })).toBeVisible();
+      await expect(profile).toBeFocused();
+      const headerMenuId = await header.getAttribute('aria-controls');
+      if (!headerMenuId) throw new Error('Missing header menu association');
+      await expect(menu).toHaveAttribute('id', headerMenuId);
+      await profile.press('ArrowDown');
+      await expect(logout).toBeFocused();
+      await logout.press('Home');
+      await expect(profile).toBeFocused();
+      await profile.press('End');
+      await expect(logout).toBeFocused();
+      await logout.press('Escape');
+      await expect(menu).toHaveCount(0);
+      await expect(header).toBeFocused();
+
+      // Mouse interaction and light dismissal retain the regular page.
+      await header.click();
+      await expect(menu).toBeVisible();
+      await page.getByRole('button', { name: 'Toggle theme' }).click();
+      await expect(menu).toHaveCount(0);
+      expect(logoutRequests).toBe(0);
+
+      await header.click();
+      await expect(profile).toBeFocused();
+      await profile.press('Tab');
+      await expect(menu).toHaveCount(0);
+      await header.click();
+      await profile.click();
+      await expect(page).toHaveURL(/\/dashboard\/profile(?:[?]|$)/);
+      await brandLink.click();
+      await expect(page).toHaveURL(/\/dashboard\/brands(?:[?]|$)/);
+      await expect(page.getByText('Fixture Brand', { exact: true })).toBeVisible();
+
+      // The compact sidebar opens in the opposite static placement and
+      // reaches the real host logout endpoint without hiding a failed owner reply.
+      await sidebarTrigger.focus();
+      await sidebarTrigger.press('ArrowUp');
+      await expect(logout).toBeFocused();
+      const sidebarMenuId = await sidebarTrigger.getAttribute('aria-controls');
+      if (!sidebarMenuId) throw new Error('Missing sidebar menu association');
+      expect(sidebarMenuId).not.toBe(headerMenuId);
+      await expect(menu).toHaveAttribute('id', sidebarMenuId);
+      const panel = await menu.boundingBox();
+      if (!panel) throw new Error('Account menu layout is unavailable');
+      const viewport = page.viewportSize();
+      if (!viewport) throw new Error('Browser viewport is unavailable');
+      expect(panel.x).toBeGreaterThanOrEqual(0);
+      expect(panel.y).toBeGreaterThanOrEqual(0);
+      expect(panel.x + panel.width).toBeLessThanOrEqual(viewport.width);
+      expect(panel.y + panel.height).toBeLessThanOrEqual(viewport.height);
+      expect(await menu.locator('[style]').count()).toBe(0);
+      expect(await menu.getAttribute('style')).toBeNull();
+      const rejected = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/auth/signout' &&
+        response.request().method() === 'POST'
+      );
+      await logout.click();
+      expect((await rejected).status()).toBe(503);
+      await expect(page.getByText('Sign-out could not be confirmed.', { exact: false })).toBeVisible();
+      await expect(page).toHaveURL(/\/dashboard\/brands(?:[?]|$)/);
+      expect(logoutRequests).toBe(1);
+      await expect(menu).toHaveCount(0);
+
+      // Retry from the header with the displayed lineage. A confirmed owner
+      // receipt must clear both cookie sets and establish a fresh sign-in page.
+      allowLogout = true;
+      await header.click();
+      const confirmed = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/auth/signout' &&
+        response.request().method() === 'POST'
+      );
+      await logout.press('Enter');
+      expect((await confirmed).status()).toBe(200);
+      await expect(page).toHaveURL(/\/auth\/sign-in(?:[?]|$)/);
+      expect(logoutRequests).toBe(2);
+      const cookies = await page.context().cookies();
+      expect(cookies.filter(cookie => /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$|^rustok-(?:access|session)$/.test(cookie.name))).toEqual([]);
+      return;
+    }
+
+    if (scenario === 'shell') {
+      const sidebar = page.locator('[data-slot="sidebar"][data-side="left"]');
+      const toggle = page.locator('[data-slot="sidebar-trigger"]');
+      if (await sidebar.getAttribute('data-state') === 'collapsed') await toggle.click();
+      await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+      const platform = sidebar.getByRole('button', { name: 'Platform', exact: true });
+      const modules = sidebar.getByRole('link', { name: 'Modules', exact: true });
+      await expect(platform).toHaveAttribute('aria-expanded', 'false');
+      await platform.focus();
+      await platform.press('Enter');
+      await expect(platform).toHaveAttribute('aria-expanded', 'true');
+      await expect(modules).toBeVisible();
+      const controlledId = await platform.getAttribute('aria-controls');
+      if (!controlledId) throw new Error('Missing disclosure ARIA association');
+      const controlled = sidebar.locator('[data-slot="collapsible-content"]').filter({ has: page.getByRole('link', { name: 'Modules', exact: true }) });
+      await expect(controlled).toHaveAttribute('id', controlledId);
+      await expect(controlled).not.toHaveAttribute('style', /.+/);
+      await platform.press('Space');
+      await expect(platform).toHaveAttribute('aria-expanded', 'false');
+      await expect(modules).toHaveCount(0);
+      await expect(sidebar.locator('[data-slot="collapsible-content"][style]')).toHaveCount(0);
+      await toggle.click();
+      await expect(sidebar).toHaveAttribute('data-state', 'collapsed');
+
+      // Shrink the real authenticated page so its contents overflow, then
+      // scroll using native keyboard semantics rather than measured thumb CSS.
+      await page.setViewportSize({ width: 1280, height: 220 });
+      const viewport = page.locator('[data-slot="scroll-area"]');
+      await expect(viewport).toHaveCount(1);
+      await expect(viewport).not.toHaveAttribute('style', /.+/);
+      await expect.poll(() => viewport.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0);
+      await viewport.focus();
+      await viewport.press('End');
+      await expect.poll(() => viewport.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+      return;
+    }
 
     brandEnabled = false;
     const previousBrandReads = brandReads;

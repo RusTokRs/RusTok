@@ -8,7 +8,7 @@ import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-s
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 import { toast } from '@/shared/ui/toast/store';
 import type { GqlOpts, WorkflowResponse } from '../api/workflows';
 import { Input } from '@/shared/ui/shadcn/input';

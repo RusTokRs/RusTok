@@ -302,21 +302,22 @@ Expected result:
 
 ## Targeted Rust Checks
 
-Use targeted checks when code changed:
+For an owner implementation change select the affected package and test target.
+For example, use these commands for library checks:
 
 ```bash
 cargo check -p <module-crate>
 cargo test -p <module-crate> --lib
-cargo check -p rustok-server --no-default-features
 ```
 
-For heavy server profiles, prefer `--no-default-features` first. Full server test profiles may
-compile unrelated UI/admin crates; run them only when the changed boundary requires that
-evidence.
+Reserve host builds for evidence that requires the host. Select the minimum
+required features with `--no-default-features`. Owner tests and document
+reviews do not require the server, UI builds or a workspace check.
 
 ## Transport Contract Checks
 
-For GraphQL/REST/`#[server]` changes:
+For a published schema or route change, include the following in the
+appropriate host verification job. Export can compile the composed host.
 
 ```bash
 node scripts/verify/export-reference-artifacts.mjs artifacts/reference
@@ -324,6 +325,119 @@ node scripts/verify/verify-reference-artifacts.mjs artifacts/reference
 ```
 
 When only a static boundary changed, document why reference artifacts were not regenerated.
+
+### API parity and cross-transport tests
+
+Use the [owner contract](./module-backend-architecture.md#publishing-a-contract)
+as the expected behavior. The unit of comparison is **one operation for one
+audience in one supported composition**. Start with its real consumer. Name
+the owning module, the exposing adapter if different, and the guarantees
+shared by the selected entry points. Keep the executable cases with the
+owner or the composing consumer that can exercise them.
+
+#### Choose the comparison
+
+1. Find each public entry point in the selected build. Check the router and
+   method, the GraphQL root field and variables, and any applicable native
+   or RPC binding. A manifest names potential surfaces. It cannot tell
+   whether two operations mean the same thing.
+2. Match the audience, data scope, command identity, read consistency and
+   promised result. Document the shared subset and any intentional
+   differences beside the owner contract. For example, a caller may receive
+   an acknowledgement on write and need separate authority to read details.
+3. For a single-interface operation, keep its contract tests and record the
+   reason a comparison does not apply. Webhook delivery, binary downloads
+   and a UI-only query can have different purposes. An absent **required**
+   interface is a gap. Do not create an API to make a matrix symmetrical.
+4. Keep the operation definition in one place. Derive reports from owner
+   cases and observed bindings. Do not infer pairs by spelling or maintain
+   a parallel production registry. A Leptos server function under
+   `/api/fn/` has a different protocol from a module REST route.
+
+#### Three independent checks
+
+| Check | Setup | Required observation |
+| --- | --- | --- |
+| Contract | Send a real request through each applicable entry point. | Match the transport's own success and failure contract before extracting any common values. |
+| Parity | Give each transport an independent fixture with equivalent initial facts and caller authority. | Compare **each** outcome with an independently specified expectation, then compare the shared results and effects. Two identical mistakes must fail. |
+| Cross-transport | Use one store and the same resource. Write through A, observe through B, then reverse the roles from a known state. | Verify visibility, version, authority and effects after each step. Include same-command retry only if the owner shares replay identity. |
+
+For REST verify the exact status, headers, media type, size limit and body
+shape, including an intentionally empty response. Reject broken JSON on a
+JSON path. For GraphQL verify the selected data, null versus missing fields,
+error count, paths, typed extensions and permitted partial data. A successful
+HTTP status alone says nothing about field errors. A direct schema execution
+cannot prove HTTP headers, middleware or login.
+
+Use [typed response checks](../../crates/utils/rustok-test-utils/docs/README.md#mounted-consumer-recipe).
+Keep the request encoders independent of the production decoder. Compare
+typed domain values after checking each wire format. For independent
+fixtures verify generated IDs and timestamps against their own records and
+expected bounds. On a shared store compare the exact persisted identities.
+Never discard arbitrary differences, sort away ordering bugs or use a
+response from one transport as the sole expected value for another.
+
+#### Scenario matrix
+
+Select the applicable rows for each operation. Explain exclusions in the
+owner case. Use small fixtures that distinguish correct behavior from an
+implementation accidentally returning a default.
+
+| Dimension | Evidence to collect |
+| --- | --- |
+| Business result | Valid transition and forbidden transition, original acknowledgement and separately authorized read-back. |
+| Data | IDs, relations, revision, units, currency and exact precision, timestamps, locale fallback, missing versus null and omitted versus cleared patch fields. |
+| Validation | Missing, empty, malformed, boundary and excessive values. Compare where rejection occurs and which effects are forbidden. |
+| Authority | Anonymous, permitted, insufficient and revoked callers, including revocation between write and retry. Check actual principal, delegation and audience. |
+| Isolation | Second authorized project on the same database, foreign resource and relation, restricted channel, locale and cached reads. Check both disclosure and modification. |
+| Errors | Map public codes to owner outcomes. Distinguish admission failure, hidden resource, durable rejection, conflict and uncertain completion. Check redaction and retry advice. |
+| Transactions | Observe committed state from a fresh read. Inject failure inside the transaction and prove rollback of related data, balances, revisions, receipts and event writes as applicable. |
+| Effects | Assert expected event type, count, subject, actor, scope and revision. Verify cache invalidation, search or downstream processing against their own guarantees. |
+| Queries | Same supported filters, defaults, stable ordering including ties, empty results, page boundaries, total and cursor continuation. Compare logical results within the documented snapshot. |
+| Replay | Same intent, changed input under the same key, stale revision with a fresh key, lost response, repeat after later changes and concurrent contenders. |
+
+For write failures, check for unexpected changes even when both errors look
+correct. A terminal refusal may record a rejection receipt where the owner
+specifies it. A timeout alone cannot establish rollback. Reconcile with the
+original command identity. Never retry an uncertain external effect through
+another transport unless the owner explicitly supports that recovery.
+
+Use distinct connections and a coordinated start on disposable PostgreSQL
+for contention. Assert the allowed winner and loser outcomes and final
+invariant regardless of ordering. Examples include one accepted revision
+for two conflicting edits and one reservation for the last unit. Replaying
+one identical command can acknowledge both requests with one effect.
+SQLite and serial calls cannot prove these properties.
+
+Check immediately consistent reads immediately. For asynchronous projections
+name the source revision and wait up to a declared deadline for that revision.
+Record timeout as failure. Separate the committed Outbox row, broker delivery,
+consumer acknowledgement and projected result. A mock call proves only the
+observed call. Use public ports or receipts for foreign owners.
+
+#### Evidence and scope
+
+Record revision, owner, operation, audience, transport pair and direction,
+fixture and database, binding and authority source, exact command and case,
+expected versus observed outcome and effects, and untested boundaries.
+Keep secrets, identity tokens and raw customer payloads out of reports.
+Include a negative control for the comparator, such as a deliberately wrong
+version or duplicate event count. It must fail at the intended assertion.
+
+Keep contract, parity and each applicable cross-transport direction separate.
+Use **passed** for an executed matching case, **failed** for an observed
+mismatch, **missing** for a required entry point or case, **unverified** for
+unrun, ignored, filtered, blocked or stale evidence, and **not applicable**
+only with an owner rationale. An empty selection never passes. Report the
+denominator and exclusions before computing coverage. These are test results
+and do not grant FFA or FBA readiness.
+
+Start with the [Blog example](../../crates/modules/rustok-blog/docs/testing.md#rest-and-graphql-comparison).
+Test project data isolation locally. Verify actual module grant withdrawal,
+current session identity, unrelated work and the second project's continued
+access at the [platform boundary](../../DECISIONS/2026-12-26-core-tenant-isolation.md#verification).
+Keep installed-client, broker and independent service claims scoped to their
+own runs. See the [acceptance checklist](../verification/platform-api-surfaces-verification-plan.md#operation-acceptance).
 
 ## FBA Evidence
 

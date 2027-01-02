@@ -14,6 +14,45 @@ defines acceptable evidence for each profile.
 - Evidence: [consumer registry](../contracts/blog-fba-registry.json), [embedded read ports](../ports/README.md), [admin](../admin/README.md) and [storefront](../storefront/README.md).
 - Last verified at (UTC): see the execution links in the verification record for the individual profiles. Mounted parity and independent transport remain open.
 
+### REST and GraphQL pilot
+
+Blog maintainers own the first paired cases in the
+[platform sequence](../../../../docs/roadmaps/platform-delivery.md#api-delivery-sequence).
+Follow the [operation map and fixture recipe](testing.md#rest-and-graphql-comparison).
+Keep the initial implementation in the existing Blog integration targets.
+No server, browser, queue worker or new shared package is required for
+the first local cases.
+
+- [x] Identify the [creation](../tests/post_creation.rs) and
+  [edit](../tests/post_edit_transport.rs) entry points and their independent
+  expectations. Historical [consumer evidence](../../../utils/rustok-test-utils/docs/implementation-plan.md#third-scoped-ci-run-the-shared-and-mounted-recipes-passed)
+  applies only to the recorded cases and revision.
+- [ ] **First change.** Add create and read-back in both directions to
+  `post_creation`. Preserve single-interface assertions. Use fresh fixtures
+  for isolated comparisons and one shared database per direction. Verify
+  the exact ID, actor, initial revision, draft visibility and event.
+- [ ] **Edit and replay.** Implement the [shared scenario](testing.md#first-shared-scenario)
+  in `post_edit_transport`. Cover explicit clearing, omission, repeat after
+  another edit, lost acknowledgement, changed input, stale revision and
+  replay of a confirmed refusal. Include a deliberate comparison failure.
+- [ ] **Authority and scope.** Exercise missing identity, missing command
+  identity, denied write, another authorized tenant and permission withdrawal
+  before replay. Test the allowed tenant again. Verify no unauthorized
+  receipt disclosure or state change. Cover restricted channel, explicit
+  locale, fallback and missing optional provider with distinct expected results.
+- [ ] **PostgreSQL.** Extend the [owner database cases](../tests/post_creation_postgres.rs)
+  with routed requests and real schema execution on separate sessions.
+  Coordinate same-command retries and conflicting edits with one predecessor.
+  One edit wins the revision race. Verify the losing intent, rollback on
+  failed Outbox write, successful retry, event and receipt cardinality from
+  a fresh connection. Use the [disposable profile](testing.md#disposable-database-profile)
+  for registered cases only. Existing service tests do not prove API races.
+- [ ] **Handoff.** Record exact cases, revision, per-direction results,
+  failure controls and exclusions using the [evidence rules](../../../../docs/backend/module-backend-verification.md#evidence-and-scope).
+  Review the reusable portions with Navigation and Commerce before changing
+  the generator. Leave mounted login, grant withdrawal, client, projection
+  and independent-service results in their respective gates below.
+
 ### Remaining acceptance gates
 
 | Boundary | Required result |
