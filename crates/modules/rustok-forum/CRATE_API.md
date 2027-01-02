@@ -3,6 +3,10 @@
 ## Public Modules
 `category_presentation`, `constants`, `controllers`, `dto`, `entities`, `error`, `graphql`, `locale`, `mentions`, `services`.
 
+The `publication_locale` module and `ForumPublicationLocale` export are part of the
+`server` feature: route selection consumes the server-only Category and Topic
+route owners. Migration-only consumers do not compile that runtime surface.
+
 ## Platform Capability Bindings
 
 - **Core Module Registration**: Exposes `ForumModule` implementing `RusToKModule` (slug `"forum"`, dependencies `["content", "media", "taxonomy"]`) and `MigrationSource`.

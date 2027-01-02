@@ -65,6 +65,7 @@ mod notification_source;
 pub mod openapi;
 #[cfg(feature = "server")]
 pub mod ports;
+#[cfg(feature = "server")]
 pub mod publication_locale;
 #[cfg(feature = "server")]
 mod reaction_subject;
@@ -94,6 +95,7 @@ pub mod topic_covers;
 pub mod topic_create_transport;
 #[cfg(feature = "server")]
 pub mod topic_read_transport;
+#[cfg(feature = "server")]
 pub use publication_locale::ForumPublicationLocale;
 #[cfg(feature = "server")]
 pub mod visibility;

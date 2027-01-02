@@ -58,21 +58,22 @@ impl ForumCategoryAudienceReadService {
         locale: &str,
         context: Option<&PortContext>,
     ) -> ForumResult<()> {
-        if let Some(policy) = &self.publication {
-            if !policy
-                .channel_scope()
-                .is_some_and(|scope| scope.tenant_id == storage.for_adapter())
-                || !policy.admits(locale)
-                || context.is_some_and(|context| {
-                    !context.channel.as_deref().is_some_and(|slug| {
-                        policy.matches_publication(storage.for_adapter(), slug, locale)
-                    })
+        let Some(policy) = &self.publication else {
+            return Ok(());
+        };
+        if !policy
+            .channel_scope()
+            .is_some_and(|scope| scope.tenant_id == storage.for_adapter())
+            || !policy.admits(locale)
+            || context.is_some_and(|context| {
+                !context.channel.as_deref().is_some_and(|slug| {
+                    policy.matches_publication(storage.for_adapter(), slug, locale)
                 })
-            {
-                return Err(ForumError::Validation(
-                    "Forum Category publication scope mismatch".into(),
-                ));
-            }
+            })
+        {
+            return Err(ForumError::Validation(
+                "Forum Category publication scope mismatch".into(),
+            ));
         }
         Ok(())
     }
