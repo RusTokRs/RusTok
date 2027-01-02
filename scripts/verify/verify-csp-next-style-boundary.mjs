@@ -400,6 +400,19 @@ forbidMarkers("apps/next-admin/package-lock.json", ['"node_modules/kbar"']);
 for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/"))) {
   forbidMarkers(file, ["from 'kbar'", 'from "kbar"', "KBarPositioner", "KBarAnimator", "KBarResults"]);
 }
+requireMarkers("apps/next-admin/src/shared/ui/shadcn/sheet.tsx", [
+  "<dialog", ".showModal()", "aria-labelledby", "aria-describedby", "onCancel",
+  "data-mobile='true'", "open:flex", "w-[18rem]", "max-w-full",
+]);
+forbidMarkers("apps/next-admin/src/shared/ui/shadcn/sheet.tsx", [
+  "@radix-ui/react-dialog", "SheetPrimitive", "style=",
+]);
+requireMarkers("apps/next-admin/src/shared/ui/shadcn/sidebar.tsx", [
+  "mobileSheetId", "state !== 'collapsed' || isMobile", "slot='sidebar'",
+]);
+requireMarkers("apps/next-admin/src/shared/ui/shadcn/infobar.tsx", [
+  "mobileSheetId", "slot='infobar'",
+]);
 requireMarkers("apps/next-admin/src/shared/ui/shadcn/progress.tsx", [
   "const progressValue = Math.min(100, Math.max(0, numericValue))",
   "viewBox='0 0 100 2'",
@@ -424,7 +437,7 @@ requireMarkers("apps/next-admin/src/shared/ui/shadcn/infobar.tsx", [
   "[--infobar-width-icon:3rem]",
   "data-pathname-changing={isPathnameChanging}",
   "group-data-[pathname-changing=true]:duration-0",
-  "max-w-[70%]",
+  "max-w-[70vw]",
 ]);
 forbidMarkers("apps/next-admin/src/shared/ui/shadcn/infobar.tsx", [
   "style=",
@@ -436,7 +449,6 @@ requireMarkers("apps/next-admin/src/shared/ui/shadcn/sidebar.tsx", [
   "type SidebarProviderProps = Omit<React.ComponentProps<'div'>, 'style'>",
   "[--sidebar-width:16rem]",
   "[--sidebar-width-icon:3rem]",
-  "w-[18rem]",
   "max-w-[70%]",
 ]);
 forbidMarkers("apps/next-admin/src/shared/ui/shadcn/sidebar.tsx", [

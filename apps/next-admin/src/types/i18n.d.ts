@@ -264,6 +264,18 @@ export type AppMessageKey =
   | 'app.nav.users'
   | 'app-nav-workflows'
   | 'app.nav.workflows'
+  | 'app-panel-close'
+  | 'app.panel.close'
+  | 'app-panel-infobarDescription'
+  | 'app.panel.infobarDescription'
+  | 'app-panel-infobarTitle'
+  | 'app.panel.infobarTitle'
+  | 'app-panel-sidebarDescription'
+  | 'app.panel.sidebarDescription'
+  | 'app-panel-sidebarTitle'
+  | 'app.panel.sidebarTitle'
+  | 'app-panel-toggleSidebar'
+  | 'app.panel.toggleSidebar'
   | 'app-routeLoading'
   | 'app.routeLoading'
   | 'app-time-daysAgo'
@@ -4634,6 +4646,18 @@ export interface AppMessageArgs {
   'app.nav.users'?: Record<string, never>;
   'app-nav-workflows'?: Record<string, never>;
   'app.nav.workflows'?: Record<string, never>;
+  'app-panel-close'?: Record<string, never>;
+  'app.panel.close'?: Record<string, never>;
+  'app-panel-infobarDescription'?: Record<string, never>;
+  'app.panel.infobarDescription'?: Record<string, never>;
+  'app-panel-infobarTitle'?: Record<string, never>;
+  'app.panel.infobarTitle'?: Record<string, never>;
+  'app-panel-sidebarDescription'?: Record<string, never>;
+  'app.panel.sidebarDescription'?: Record<string, never>;
+  'app-panel-sidebarTitle'?: Record<string, never>;
+  'app.panel.sidebarTitle'?: Record<string, never>;
+  'app-panel-toggleSidebar'?: Record<string, never>;
+  'app.panel.toggleSidebar'?: Record<string, never>;
   'app-routeLoading'?: Record<string, never>;
   'app.routeLoading'?: Record<string, never>;
   'app-time-daysAgo'?: Record<string, never>;
@@ -9005,6 +9029,18 @@ export interface AppMessages {
   'app.nav.users': Record<string, never>;
   'app-nav-workflows': Record<string, never>;
   'app.nav.workflows': Record<string, never>;
+  'app-panel-close': Record<string, never>;
+  'app.panel.close': Record<string, never>;
+  'app-panel-infobarDescription': Record<string, never>;
+  'app.panel.infobarDescription': Record<string, never>;
+  'app-panel-infobarTitle': Record<string, never>;
+  'app.panel.infobarTitle': Record<string, never>;
+  'app-panel-sidebarDescription': Record<string, never>;
+  'app.panel.sidebarDescription': Record<string, never>;
+  'app-panel-sidebarTitle': Record<string, never>;
+  'app.panel.sidebarTitle': Record<string, never>;
+  'app-panel-toggleSidebar': Record<string, never>;
+  'app.panel.toggleSidebar': Record<string, never>;
   'app-routeLoading': Record<string, never>;
   'app.routeLoading': Record<string, never>;
   'app-time-daysAgo': Record<string, never>;

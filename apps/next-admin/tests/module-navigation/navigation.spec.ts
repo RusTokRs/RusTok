@@ -113,7 +113,19 @@ test('authenticated command palette navigates admitted commands only under stric
   await checkPolicy();
 });
 
-async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'shell' | 'account' | 'palette-modal' | 'palette-search' | 'palette-navigation') {
+test('mobile navigation sheet uses native focus, dismissal and current routes under strict CSP', async ({ page }) => {
+  const checkPolicy = await observeStrictPolicy(page);
+  await runWithFixture(page, 'mobile-sidebar');
+  await checkPolicy();
+});
+
+test('mobile information sheet retains right-side modal and focus behavior under strict CSP', async ({ page }) => {
+  const checkPolicy = await observeStrictPolicy(page);
+  await runWithFixture(page, 'mobile-infobar');
+  await checkPolicy();
+});
+
+async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'shell' | 'account' | 'palette-modal' | 'palette-search' | 'palette-navigation' | 'mobile-sidebar' | 'mobile-infobar') {
   let loginMode: 'select' | 'fixed' | 'unavailable' = 'select';
   let brandEnabled = true;
   let mcpAllowed = false;
@@ -384,6 +396,115 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
     const dialog = page.getByRole('dialog', { name: 'Command palette' });
     const input = dialog.getByRole('combobox');
     const options = dialog.getByRole('option');
+
+    if (scenario === 'mobile-sidebar' || scenario === 'mobile-infobar') {
+      const originalViewport = page.viewportSize();
+      if (!originalViewport) throw new Error('Missing viewport');
+      await page.setViewportSize({ width: 390, height: 844 });
+      const toggle = page.locator('[data-slot="sidebar-trigger"]');
+      await expect(toggle).toHaveAttribute('aria-haspopup', 'dialog');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      const body = page.locator('body');
+      await expect(body).toHaveCSS('overflow', 'hidden');
+      await expect(body).not.toHaveAttribute('style', /.+/);
+
+      async function verifyNativeSheet(panel: ReturnType<Page['getByRole']>, side: 'left' | 'right') {
+        await expect(panel).toBeVisible();
+        await expect(panel).toHaveAttribute('open', '');
+        await expect(panel).toHaveAttribute('data-side', side);
+        await expect(panel).toHaveAttribute('data-mobile', 'true');
+        await expect(panel).not.toHaveAttribute('style', /.+/);
+        await expect(panel.locator('[style]')).toHaveCount(0);
+        await expect(body).not.toHaveAttribute('style', /.+/);
+        await expect(body).toHaveCSS('overflow', 'hidden');
+        const bounds = await panel.boundingBox();
+        if (!bounds) throw new Error('Missing native sheet bounds');
+        expect(bounds.x).toBeGreaterThanOrEqual(0);
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+        expect(bounds.height).toBe(844);
+        if (side === 'left') expect(bounds.x).toBe(0);
+        else expect(bounds.x + bounds.width).toBe(390);
+        const close = panel.getByRole('button', { name: 'Close panel', exact: true });
+        await expect(close).toBeFocused();
+        await toggle.evaluate(node => (node as HTMLElement).focus());
+        await expect(close).toBeFocused();
+        return close;
+      }
+
+      if (scenario === 'mobile-sidebar') {
+        const panel = page.getByRole('dialog', { name: 'Navigation', exact: true });
+        await toggle.click();
+        let close = await verifyNativeSheet(panel, 'left');
+        const controlId = await toggle.getAttribute('aria-controls');
+        expect(controlId).toBeTruthy();
+        await expect(panel).toHaveAttribute('id', controlId!);
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(panel.getByText('navigation-fixture', { exact: true })).toBeVisible();
+        await expect(panel.getByRole('link', { name: 'Brands', exact: true })).toBeVisible();
+        await close.press('Escape');
+        await expect(panel).toHaveCount(0);
+        await expect(toggle).toBeFocused();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+        await toggle.click();
+        close = await verifyNativeSheet(panel, 'left');
+        await close.click();
+        await expect(panel).toHaveCount(0);
+        await expect(toggle).toBeFocused();
+        await toggle.click();
+        await verifyNativeSheet(panel, 'left');
+        await page.mouse.click(386, 400);
+        await expect(panel).toHaveCount(0);
+
+        // The existing session-bound account menu works inside the native
+        // mobile panel; client route navigation must dismiss the panel.
+        await toggle.click();
+        await panel.getByRole('button', { name: 'User', exact: true }).click();
+        await panel.getByRole('menuitem', { name: 'Profile', exact: true }).click();
+        await expect(page).toHaveURL(/\/dashboard\/profile(?:[?]|$)/);
+        await expect(panel).toHaveCount(0);
+        await toggle.click();
+        await panel.getByRole('link', { name: 'Brands', exact: true }).click();
+        await expect(page).toHaveURL(/\/dashboard\/brands(?:[?]|$)/);
+        await expect(panel).toHaveCount(0);
+        await expect(page.getByText('Fixture Brand', { exact: true })).toBeVisible();
+
+        // A breakpoint transition must discard the previous mobile-open state.
+        await toggle.click();
+        await expect(panel).toBeVisible();
+        await page.setViewportSize(originalViewport);
+        await expect(panel).toHaveCount(0);
+        await expect(toggle).not.toHaveAttribute('aria-haspopup', 'dialog');
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(toggle).toHaveAttribute('aria-haspopup', 'dialog');
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(panel).toHaveCount(0);
+        return;
+      }
+
+      // The infobar's existing keyboard shortcut exposes its real mounted
+      // default owner context, rather than an artificial modal fixture.
+      const panel = page.getByRole('dialog', { name: 'Information', exact: true });
+      await toggle.focus();
+      await page.keyboard.press('Control+i');
+      let close = await verifyNativeSheet(panel, 'right');
+      await expect(panel.getByText('Operator context', { exact: true })).toBeVisible();
+      await close.press('Escape');
+      await expect(panel).toHaveCount(0);
+      await expect(toggle).toBeFocused();
+      await page.keyboard.press('Control+i');
+      close = await verifyNativeSheet(panel, 'right');
+      await close.click();
+      await expect(panel).toHaveCount(0);
+      await expect(toggle).toBeFocused();
+      await page.keyboard.press('Control+i');
+      await verifyNativeSheet(panel, 'right');
+      await page.mouse.click(4, 400);
+      await expect(panel).toHaveCount(0);
+      await expect(body).not.toHaveAttribute('style', /.+/);
+      await expect(body).toHaveCSS('overflow', 'hidden');
+      return;
+    }
 
     if (scenario === 'palette-modal') {
       // The host root already owns a fixed, overflow-hidden document.

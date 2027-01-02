@@ -1,130 +1,103 @@
 'use client';
 
-import * as React from 'react';
-import * as SheetPrimitive from '@radix-ui/react-dialog';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useTranslations } from '@rustok/next-fluent/client';
 import { XIcon } from 'lucide-react';
-
 import { cn } from '@/shared/lib/utils';
 
-function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
-  return <SheetPrimitive.Root data-slot='sheet' {...props} />;
-}
+type SheetProps = {
+  id: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  side: 'left' | 'right';
+  slot: 'sidebar' | 'infobar';
+  title: string;
+  description: string;
+  className?: string;
+  children: ReactNode;
+};
 
-function SheetTrigger({
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Trigger>) {
-  return <SheetPrimitive.Trigger data-slot='sheet-trigger' {...props} />;
-}
-
-function SheetClose({
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Close>) {
-  return <SheetPrimitive.Close data-slot='sheet-close' {...props} />;
-}
-
-function SheetPortal({
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Portal>) {
-  return <SheetPrimitive.Portal data-slot='sheet-portal' {...props} />;
-}
-
-function SheetOverlay({
+// Only the controlled mobile shell panels own this component. Native modal
+// top-layer focus and inertness replace Radix Dialog/RemoveScroll; the root
+// shell already owns overflow-hidden and the panel owns its native scroller.
+export function Sheet({
+  id,
+  open,
+  onOpenChange,
+  side,
+  slot,
+  title,
+  description,
   className,
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Overlay>) {
+  children
+}: SheetProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const backdropPress = useRef(false);
+  const titleId = useId();
+  const descriptionId = useId();
+  const t = useTranslations('app.panel');
+
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!node) return;
+    if (open && !node.open) node.showModal();
+    else if (!open && node.open) node.close();
+  }, [open]);
+
   return (
-    <SheetPrimitive.Overlay
-      data-slot='sheet-overlay'
+    <dialog
+      id={id}
+      ref={dialog}
+      data-slot={slot}
+      data-sidebar={slot === 'sidebar' ? 'sidebar' : undefined}
+      data-infobar={slot === 'infobar' ? 'infobar' : undefined}
+      data-mobile='true'
+      data-side={side}
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
       className={cn(
-        'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50',
+        'bg-sidebar text-sidebar-foreground fixed inset-y-0 m-0 hidden h-dvh max-h-none w-[18rem] max-w-full flex-col overflow-hidden border p-0 shadow-lg backdrop:bg-black/50 open:flex',
+        side === 'left'
+          ? 'right-auto left-0 border-r'
+          : 'right-0 left-auto border-l',
         className
       )}
-      {...props}
-    />
+      onCancel={(event) => {
+        event.preventDefault();
+        onOpenChange(false);
+      }}
+      onClose={() => {
+        if (open && !dialog.current?.open) onOpenChange(false);
+      }}
+      onPointerDown={(event) => {
+        backdropPress.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        if (backdropPress.current && event.target === event.currentTarget) {
+          onOpenChange(false);
+        }
+        backdropPress.current = false;
+      }}
+    >
+      <div className='flex min-h-0 w-full flex-1 flex-col'>
+        <header className='flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1'>
+          <h2 id={titleId} className='text-sm font-medium'>
+            {title}
+          </h2>
+          <p id={descriptionId} className='sr-only'>
+            {description}
+          </p>
+          <button
+            type='button'
+            className='hover:bg-sidebar-accent focus-visible:ring-sidebar-ring flex size-8 shrink-0 items-center justify-center rounded-md focus-visible:ring-2'
+            aria-label={t('close')}
+            onClick={() => onOpenChange(false)}
+          >
+            <XIcon aria-hidden='true' className='size-4' />
+          </button>
+        </header>
+        <div className='flex min-h-0 w-full flex-1 flex-col'>{children}</div>
+      </div>
+    </dialog>
   );
 }
-
-function SheetContent({
-  className,
-  children,
-  side = 'right',
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Content> & {
-  side?: 'top' | 'right' | 'bottom' | 'left';
-}) {
-  return (
-    <SheetPortal>
-      <SheetOverlay />
-      <SheetPrimitive.Content
-        data-slot='sheet-content'
-        className={cn(
-          'bg-background data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-50 flex flex-col gap-4 shadow-lg transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500',
-          side === 'right' &&
-            'data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right inset-y-0 right-0 h-full w-3/4 border-l sm:max-w-sm',
-          side === 'left' &&
-            'data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left inset-y-0 left-0 h-full w-3/4 border-r sm:max-w-sm',
-          side === 'top' &&
-            'data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top inset-x-0 top-0 h-auto border-b',
-          side === 'bottom' &&
-            'data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom inset-x-0 bottom-0 h-auto border-t',
-          className
-        )}
-        {...props}
-      >
-        {children}
-        <SheetPrimitive.Close className='ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none'>
-          <XIcon className='size-4' />
-          <span className='sr-only'>Close</span>
-        </SheetPrimitive.Close>
-      </SheetPrimitive.Content>
-    </SheetPortal>
-  );
-}
-
-function SheetHeader({ className, ...props }: React.ComponentProps<'div'>) {
-  return (
-    <div
-      data-slot='sheet-header'
-      className={cn('flex flex-col gap-1.5 p-4', className)}
-      {...props}
-    />
-  );
-}
-
-function SheetFooter({ className, ...props }: React.ComponentProps<'div'>) {
-  return (
-    <div
-      data-slot='sheet-footer'
-      className={cn('mt-auto flex flex-col gap-2 p-4', className)}
-      {...props}
-    />
-  );
-}
-
-function SheetTitle({
-  className,
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Title>) {
-  return (
-    <SheetPrimitive.Title
-      data-slot='sheet-title'
-      className={cn('text-foreground font-semibold', className)}
-      {...props}
-    />
-  );
-}
-
-function SheetDescription({
-  className,
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Description>) {
-  return (
-    <SheetPrimitive.Description
-      data-slot='sheet-description'
-      className={cn('text-muted-foreground text-sm', className)}
-      {...props}
-    />
-  );
-}
-
-export { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription };

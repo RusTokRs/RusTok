@@ -1,26 +1,10 @@
 'use client';
 
 import { Button } from '@/shared/ui/shadcn/button';
-import { Input } from '@/shared/ui/shadcn/input';
-import { Separator } from '@/shared/ui/shadcn/separator';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle
-} from '@/shared/ui/shadcn/sheet';
-import { Skeleton } from '@/shared/ui/shadcn/skeleton';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger
-} from '@/shared/ui/shadcn/tooltip';
+import { Sheet } from '@/shared/ui/shadcn/sheet';
+import { useTranslations } from '@rustok/next-fluent/client';
 import { useIsMobile } from '@/shared/hooks/use-mobile';
 import { cn } from '@/shared/lib/utils';
-import { Slot } from '@radix-ui/react-slot';
-import { VariantProps, cva } from 'class-variance-authority';
 import { CircleXIcon } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import * as React from 'react';
@@ -48,6 +32,7 @@ type InfobarContextProps = {
   open: boolean;
   setOpen: (open: boolean) => void;
   openMobile: boolean;
+  mobileSheetId: string;
   setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
   toggleInfobar: () => void;
@@ -83,12 +68,16 @@ function InfobarProvider({
 }: InfobarProviderProps) {
   const isMobile = useIsMobile();
   const [openMobile, setOpenMobile] = React.useState(false);
+  const mobileSheetId = React.useId();
   const [content, setContent] = React.useState<InfobarContent | null>(null);
   const [contentPathname, setContentPathname] = React.useState<string | null>(
     null
   );
   const [isPathnameChanging, setIsPathnameChanging] = React.useState(false);
   const pathname = usePathname();
+  React.useEffect(() => {
+    setOpenMobile(false);
+  }, [pathname, isMobile]);
 
   // This is the internal state of the infobar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -174,6 +163,7 @@ function InfobarProvider({
       setOpen,
       isMobile,
       openMobile,
+      mobileSheetId,
       setOpenMobile,
       toggleInfobar,
       content,
@@ -186,6 +176,7 @@ function InfobarProvider({
       setOpen,
       isMobile,
       openMobile,
+      mobileSheetId,
       setOpenMobile,
       toggleInfobar,
       content,
@@ -196,18 +187,16 @@ function InfobarProvider({
 
   return (
     <InfobarContext.Provider value={contextValue}>
-      <TooltipProvider delayDuration={0}>
-        <div
-          data-slot='infobar-wrapper'
-          className={cn(
-            'group/infobar-wrapper has-data-[variant=inset]:bg-sidebar flex min-h-svh w-full [--infobar-width-icon:3rem] [--infobar-width:22rem]',
-            className
-          )}
-          {...props}
-        >
-          {children}
-        </div>
-      </TooltipProvider>
+      <div
+        data-slot='infobar-wrapper'
+        className={cn(
+          'group/infobar-wrapper has-data-[variant=inset]:bg-sidebar flex min-h-svh w-full [--infobar-width-icon:3rem] [--infobar-width:22rem]',
+          className
+        )}
+        {...props}
+      >
+        {children}
+      </div>
     </InfobarContext.Provider>
   );
 }
@@ -224,8 +213,15 @@ function Infobar({
   variant?: 'sidebar' | 'floating' | 'inset';
   collapsible?: 'offcanvas' | 'icon' | 'none';
 }) {
-  const { isMobile, state, openMobile, setOpenMobile, isPathnameChanging } =
-    useInfobar();
+  const {
+    isMobile,
+    state,
+    openMobile,
+    mobileSheetId,
+    setOpenMobile,
+    isPathnameChanging
+  } = useInfobar();
+  const t = useTranslations('app.panel');
 
   if (collapsible === 'none') {
     return (
@@ -244,20 +240,17 @@ function Infobar({
 
   if (isMobile) {
     return (
-      <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
-        <SheetContent
-          data-infobar='infobar'
-          data-slot='infobar'
-          data-mobile='true'
-          className='bg-sidebar text-sidebar-foreground w-[18rem] max-w-[70%] p-0 [&>button]:hidden'
-          side={side}
-        >
-          <SheetHeader className='sr-only'>
-            <SheetTitle>Infobar</SheetTitle>
-            <SheetDescription>Displays the mobile infobar.</SheetDescription>
-          </SheetHeader>
-          <div className='flex h-full w-full flex-col'>{children}</div>
-        </SheetContent>
+      <Sheet
+        id={mobileSheetId}
+        open={openMobile}
+        onOpenChange={setOpenMobile}
+        slot='infobar'
+        side={side}
+        title={t('infobarTitle')}
+        description={t('infobarDescription')}
+        className={cn('max-w-[70vw]', className)}
+      >
+        {children}
       </Sheet>
     );
   }

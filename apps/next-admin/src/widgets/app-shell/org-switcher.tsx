@@ -9,7 +9,7 @@ import {
 import { useSession } from 'next-auth/react';
 
 export function OrgSwitcher() {
-  const { state } = useSidebar();
+  const { state, isMobile } = useSidebar();
   const { data: session } = useSession();
 
   const tenantSlug = session?.user?.tenantSlug;
@@ -23,7 +23,7 @@ export function OrgSwitcher() {
             <GalleryVerticalEnd className='size-4' />
           </div>
           <div
-            className={`grid flex-1 text-left text-sm leading-tight transition-all duration-200 ease-in-out ${state === 'collapsed' ? 'invisible max-w-0 overflow-hidden opacity-0' : 'visible max-w-full opacity-100'}`}
+            className={`grid flex-1 text-left text-sm leading-tight transition-all duration-200 ease-in-out ${state === 'collapsed' && !isMobile ? 'invisible max-w-0 overflow-hidden opacity-0' : 'visible max-w-full opacity-100'}`}
           >
             <span className='truncate font-medium'>
               {tenantSlug || 'RusTok'}

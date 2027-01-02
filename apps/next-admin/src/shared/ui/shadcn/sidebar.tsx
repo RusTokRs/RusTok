@@ -9,13 +9,9 @@ import { cn } from '@/shared/lib/utils';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Separator } from '@/shared/ui/shadcn/separator';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle
-} from '@/shared/ui/shadcn/sheet';
+import { Sheet } from '@/shared/ui/shadcn/sheet';
+import { useTranslations } from '@rustok/next-fluent/client';
+import { usePathname } from 'next/navigation';
 import { Skeleton } from '@/shared/ui/shadcn/skeleton';
 import {
   Tooltip,
@@ -33,6 +29,7 @@ type SidebarContextProps = {
   open: boolean;
   setOpen: (open: boolean) => void;
   openMobile: boolean;
+  mobileSheetId: string;
   setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
   toggleSidebar: () => void;
@@ -65,6 +62,14 @@ function SidebarProvider({
 }: SidebarProviderProps) {
   const isMobile = useIsMobile();
   const [openMobile, setOpenMobile] = React.useState(false);
+  const mobileSheetId = React.useId();
+  const pathname = usePathname();
+
+  // Client route transitions and breakpoint changes must not leave a hidden
+  // mobile modal armed to reopen on a later page or screen resize.
+  React.useEffect(() => {
+    setOpenMobile(false);
+  }, [pathname, isMobile]);
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -117,10 +122,20 @@ function SidebarProvider({
       setOpen,
       isMobile,
       openMobile,
+      mobileSheetId,
       setOpenMobile,
       toggleSidebar
     }),
-    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar]
+    [
+      state,
+      open,
+      setOpen,
+      isMobile,
+      openMobile,
+      mobileSheetId,
+      setOpenMobile,
+      toggleSidebar
+    ]
   );
 
   return (
@@ -153,7 +168,9 @@ function Sidebar({
   variant?: 'sidebar' | 'floating' | 'inset';
   collapsible?: 'offcanvas' | 'icon' | 'none';
 }) {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
+  const { isMobile, state, openMobile, mobileSheetId, setOpenMobile } =
+    useSidebar();
+  const t = useTranslations('app.panel');
 
   if (collapsible === 'none') {
     return (
@@ -172,20 +189,17 @@ function Sidebar({
 
   if (isMobile) {
     return (
-      <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
-        <SheetContent
-          data-sidebar='sidebar'
-          data-slot='sidebar'
-          data-mobile='true'
-          className='bg-sidebar text-sidebar-foreground w-[18rem] p-0 [&>button]:hidden'
-          side={side}
-        >
-          <SheetHeader className='sr-only'>
-            <SheetTitle>Sidebar</SheetTitle>
-            <SheetDescription>Displays the mobile sidebar.</SheetDescription>
-          </SheetHeader>
-          <div className='flex h-full w-full flex-col'>{children}</div>
-        </SheetContent>
+      <Sheet
+        id={mobileSheetId}
+        open={openMobile}
+        onOpenChange={setOpenMobile}
+        slot='sidebar'
+        side={side}
+        title={t('sidebarTitle')}
+        description={t('sidebarDescription')}
+        className={className}
+      >
+        {children}
       </Sheet>
     );
   }
@@ -243,13 +257,21 @@ function SidebarTrigger({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const { state, toggleSidebar } = useSidebar();
-  const Icon = state === 'collapsed' ? PanelLeftOpenIcon : PanelLeftCloseIcon;
+  const { state, open, isMobile, openMobile, mobileSheetId, toggleSidebar } =
+    useSidebar();
+  const t = useTranslations('app.panel');
+  const Icon =
+    (isMobile ? (openMobile ? 'expanded' : 'collapsed') : state) === 'collapsed'
+      ? PanelLeftOpenIcon
+      : PanelLeftCloseIcon;
 
   return (
     <Button
       data-sidebar='trigger'
       data-slot='sidebar-trigger'
+      aria-haspopup={isMobile ? 'dialog' : undefined}
+      aria-expanded={isMobile ? openMobile : open}
+      aria-controls={isMobile ? mobileSheetId : undefined}
       variant='ghost'
       size='icon'
       className={cn('size-7', className)}
@@ -260,7 +282,7 @@ function SidebarTrigger({
       {...props}
     >
       <Icon />
-      <span className='sr-only'>Toggle Sidebar</span>
+      <span className='sr-only'>{t('toggleSidebar')}</span>
     </Button>
   );
 }
@@ -508,7 +530,7 @@ function SidebarMenuButton({
     />
   );
 
-  if (!tooltip) {
+  if (!tooltip || state !== 'collapsed' || isMobile) {
     return button;
   }
 
@@ -521,12 +543,7 @@ function SidebarMenuButton({
   return (
     <Tooltip>
       <TooltipTrigger asChild>{button}</TooltipTrigger>
-      <TooltipContent
-        side='right'
-        align='center'
-        hidden={state !== 'collapsed' || isMobile}
-        {...tooltip}
-      />
+      <TooltipContent side='right' align='center' {...tooltip} />
     </Tooltip>
   );
 }
