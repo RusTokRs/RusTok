@@ -771,6 +771,62 @@ pub(super) fn flex_documentation(
     (readme, docs, plan, api)
 }
 
+fn draft_directional_evidence(with_rest: bool) -> String {
+    let mut cases: Vec<(&str, &[&str])> = vec![(
+        "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands",
+        &["graphql"],
+    )];
+    if with_rest {
+        cases.extend([
+            ("graphql::rest::rest_contract", &["rest"][..]),
+            (
+                "graphql::rest::draft_parity",
+                &["rest", "graphql", "wire-comparison"],
+            ),
+            ("graphql::rest::rest_to_graphql", &["rest-to-graphql"]),
+            ("graphql::rest::graphql_to_rest", &["graphql-to-rest"]),
+            (
+                "graphql::rest::postgres_draft_parity",
+                &[
+                    "rest",
+                    "graphql",
+                    "wire-comparison",
+                    "rest-to-graphql",
+                    "graphql-to-rest",
+                    "cross-comparison",
+                ],
+            ),
+        ]);
+    }
+    let mut table =
+        String::from("\n[package.metadata.rustok.api-tests.draft.directional-evidence]\n");
+    for (case, directions) in cases {
+        table.push_str(&format!("{case:?} = [\n"));
+        let mut fact = |direction: &str, phase: &str, measure: &str, expected: u64| {
+            table.push_str(&format!("    {{ direction = {direction:?}, phase = {phase:?}, measure = {measure:?}, expected = {expected} }},\n"));
+        };
+        for direction in directions {
+            if direction.ends_with("-comparison") {
+                fact(direction, "compare", "projection-match", 1);
+            } else {
+                for (phase, count) in [("before-create", 0), ("after-create", 1), ("read-back", 1)]
+                {
+                    for (measure, expected) in
+                        [("rows", count), ("translations", count), ("events", 0)]
+                    {
+                        fact(direction, phase, measure, expected);
+                    }
+                    if phase != "before-create" {
+                        fact(direction, phase, "projection-match", 1);
+                    }
+                }
+            }
+        }
+        table.push_str("]\n");
+    }
+    table
+}
+
 pub(super) fn api_tests(options: &ScaffoldOptions) -> String {
     if !options.has_graphql() {
         return String::new();
@@ -841,6 +897,7 @@ graphql-to-rest = "graphql::rest::graphql_to_rest""#,
             "",
         )
     };
+    let directional_evidence = draft_directional_evidence(options.with_rest);
     let database_binding = if options.with_rest {
         "database = \"graphql::rest::postgres_draft_parity\"\ndatabase-check = \"parity\"\n"
     } else {
@@ -884,6 +941,7 @@ write = true
 {database_binding}
 [package.metadata.rustok.api-tests.draft.cases]
 graphql = "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands"{cases}
+{directional_evidence}
 {database_fixture}
 "#
     )
