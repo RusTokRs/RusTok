@@ -261,7 +261,10 @@ impl Selection<'_> {
             } else {
                 exact_output(command, None)
             };
-            let effects = output.as_ref().map(|out| safe_counts(&String::from_utf8_lossy(&out.stdout))).unwrap_or_default();
+            let effects = output
+                .as_ref()
+                .map(|out| safe_counts(&String::from_utf8_lossy(&out.stdout)))
+                .unwrap_or_default();
             let (status, observed) = match output {
                 Ok(out) => observation(
                     out.status.success(),
@@ -280,7 +283,10 @@ impl Selection<'_> {
             }
             if !self.json {
                 for count in &effects {
-                    println!("  {} expected {}, observed {}", count.measure, count.expected, count.observed);
+                    println!(
+                        "  {} expected {}, observed {}",
+                        count.measure, count.expected, count.observed
+                    );
                 }
             }
             results.push(json!({"effects":effects,"check":kind,"case":case,"status":status,"expected":"one exact passing case","observed":observed}));
@@ -312,13 +318,30 @@ struct Count {
 fn safe_counts(stdout: &str) -> Vec<Count> {
     let mut counts = Vec::new();
     for line in stdout.lines() {
-        let Some(value) = line.strip_prefix("rustok-api-count ") else {continue};
+        let Some(value) = line.strip_prefix("rustok-api-count ") else {
+            continue;
+        };
         let mut parts = value.split_ascii_whitespace();
         let label = parts.next();
-        let Some(measure) = ["rows","translations","events","receipts"].into_iter().find(|&m| label == Some(m)) else {continue};
-        if let (Some(expected),Some(observed),None) = (parts.next().and_then(|s| s.parse().ok()),parts.next().and_then(|s| s.parse().ok()),parts.next()) {
-            let count = Count { measure, expected, observed };
-            if !counts.contains(&count) { counts.push(count); }
+        let Some(measure) = ["rows", "translations", "events", "receipts"]
+            .into_iter()
+            .find(|&m| label == Some(m))
+        else {
+            continue;
+        };
+        if let (Some(expected), Some(observed), None) = (
+            parts.next().and_then(|s| s.parse().ok()),
+            parts.next().and_then(|s| s.parse().ok()),
+            parts.next(),
+        ) {
+            let count = Count {
+                measure,
+                expected,
+                observed,
+            };
+            if !counts.contains(&count) {
+                counts.push(count);
+            }
         }
     }
     counts
@@ -329,27 +352,28 @@ fn observation(success: bool, stdout: &str, case: &str) -> (&'static str, &'stat
     if success && verify_exact_library_result(stdout, case).is_ok() {
         return ("passed", "one exact passing case");
     }
-    if success
-        && stdout
+    let test_lines = || {
+        stdout
             .lines()
-            .any(|l| l.starts_with("test result: ok. 0 passed; 0 failed; 0 ignored;"))
+            .filter(|line| line.starts_with("test ") && !line.starts_with("test result:"))
+    };
+    let summaries = || {
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("test result:"))
+    };
+    if success
+        && test_lines().count() == 0
+        && summaries().count() == 1
+        && summaries().any(|l| l.starts_with("test result: ok. 0 passed; 0 failed; 0 ignored;"))
     {
         return ("missing", "zero matching tests");
     }
     if !success
-        && stdout
-            .lines()
-            .filter(|line| line.starts_with("test result:"))
-            .count()
-            == 1
-        && stdout
-            .lines()
+        && summaries().count() == 1
+        && summaries()
             .any(|line| line.starts_with("test result: FAILED. 0 passed; 1 failed; 0 ignored;"))
-        && stdout
-            .lines()
-            .filter(|line| *line == format!("test {case} ... FAILED"))
-            .count()
-            == 1
+        && test_lines().eq([format!("test {case} ... FAILED").as_str()])
     {
         // Only finite, fixed assertion categories cross the reporting boundary.
         for (marker, description) in [
@@ -415,6 +439,19 @@ mod tests {
             ("failed", "response field mismatch")
         );
         assert_eq!(observation(false, failure, "other").0, "unverified");
+        assert_eq!(
+            observation(false, &format!("test unexpected ... ok\n{failure}"), "a").0,
+            "unverified"
+        );
+        let empty = "test result: ok. 0 passed; 0 failed; 0 ignored;";
+        assert_eq!(
+            observation(true, &format!("{empty}\n{empty}"), "a").0,
+            "unverified"
+        );
+        assert_eq!(
+            observation(true, &format!("test a ... ok\n{empty}"), "a").0,
+            "unverified"
+        );
     }
 
     #[test]
