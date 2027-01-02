@@ -833,6 +833,21 @@ An isolated emitted Next result-title mutation must fail at the real client
 assertion. This is an executable Node/GraphQL/Web-binding-helper contract
 with explicit request/policy fixtures, not full Next browser middleware.
 
+**Generated Next Storefront Channel locale increment.** Retain the 27
+French records and publish a separate English record through the real FBA
+owner. After projection delivery, narrow only the primary Web-bound
+Channel's fixture language projection to English, while the emitted Node
+client still sends the French preference. Actual Index, ranked Search and
+exact remote detail must expose English only; the original French cursor
+from the same Channel must fail, and an alternate Channel in the same
+tenant must still expose French. Compare independently mounted Leptos
+pages under the same narrowed projection, then restore the primary policy
+without changing projection rows or owner facts. Retain the existing
+title mutation and add a disposable bypass of the shared locale selector
+that must fail at the named Next client assertion. The fixture does not
+claim production Next middleware or browser verification. Record actual
+execution evidence separately.
+
 **Generated Next FBA retained-write increment.** The generated Next record
 editor now stores the exact create/title/publication intent, operation UUID,
 expected revision and desired publication state in same-tab session storage

@@ -666,10 +666,14 @@ Use `cargo xtask module verify-scaffold --generated-selected-next-storefront-api
 for the actual generated Next Storefront TypeScript route/model and transport,
 existing Apollo executor and Web-binding helpers, on the selected remote
 FBA owner and live Index/Search with acknowledged Outbox delivery. A
-27-record primary tenant exercises real 25-item cursor continuation and
-ranked paging; a foreign record, tampered/scoped cursor, withdrawal before
-replay and allowance revocation verify fail-closed behavior. Compare real
-mounted Leptos first pages. Only the mandatory pinned frontend npm closure
+27-French-record primary tenant exercises real 25-item cursor continuation
+and ranked paging; a foreign record, tampered/scoped cursor, withdrawal
+before replay and allowance revocation verify fail-closed behavior. A
+separate English record witnesses narrowing one Web-bound Channel while
+the raw client preference stays French, including detail, cursor refusal,
+the unchanged alternate Channel and restoration without owner effects.
+Compare actual mounted Leptos first pages and require both title and locale
+selector mutations to fail. Only the mandatory pinned frontend npm closure
 is installed; no full browser or default platform host is started.
 
 Use `cargo xtask module verify-scaffold --generated-selected-next-admin-api-tests-only --postgres`

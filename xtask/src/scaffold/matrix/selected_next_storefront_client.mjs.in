@@ -96,6 +96,36 @@ if (phase === 'before') {
   checkRows((await collection(primary, { q: 'Magnolia' })).items, {});
   assert.equal((await detail(primary, ids.a)).title, 'Magnolia 00');
   assert.equal(await detail(primary, ids.draft), null);
+} else if (phase === 'locale') {
+  // The same primary Web binding and tenant now admit English only. The
+  // emitted transport still receives the French display preference.
+  const englishExpected = { [ids.english]: 'English Magnolia' };
+  const first = await collection(primary, {});
+  const firstSearch = await collection(primary, { q: 'Magnolia' });
+  for (const page of [first, firstSearch]) {
+    assert.deepEqual(
+      Object.fromEntries(page.items.map(row => [row.id, row.title])),
+      englishExpected,
+      'generated Next storefront Channel locale admission'
+    );
+    assert.equal(page.items.length, 1);
+    assert.equal(page.hasMore, false);
+    assert.equal(page.nextCursor, null);
+  }
+  assert.equal((await detail(primary, ids.english)).title, 'English Magnolia');
+  assert.equal(await detail(primary, ids.a), null);
+  // The exact same Channel's previous French cursor must not be accepted.
+  await assert.rejects(collection(primary, { after: ids.cursor }), /Invalid continuation cursor/);
+  // Another Web-bound Channel in the same tenant remains unchanged.
+  checkRows((await allPages(alternate, {})).rows, expected);
+  checkRows((await allPages(alternate, { q: 'Magnolia' })).rows,
+    Object.fromEntries(Object.entries(expected).filter(([, value]) => value.includes('Magnolia'))));
+  assert.equal((await detail(alternate, ids.a)).title, 'Magnolia 00');
+  checkRows((await collection(foreign, {})).items, foreignExpected);
+  console.log(JSON.stringify({ first, firstSearch }));
+} else if (phase === 'restored') {
+  checkRows((await allPages(primary, {})).rows, expected);
+  assert.equal((await detail(primary, ids.a)).title, 'Magnolia 00');
 } else if (phase === 'revoked') {
   checkRows((await collection(primary, {})).items, {});
   checkRows((await collection(primary, { q: 'Magnolia' })).items, {});

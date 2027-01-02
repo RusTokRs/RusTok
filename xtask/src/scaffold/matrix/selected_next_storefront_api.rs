@@ -14,6 +14,13 @@ const BRIDGE: &str = include_str!("selected_next_storefront_bridge.rs.in");
 const SCRIPT: &str = include_str!("selected_next_storefront_client.mjs.in");
 const FAILURE: &str = "generated Next storefront owner title";
 const WRONG: &str = "wrong generated storefront title";
+const LOCALE_FAILURE: &str = "generated Next storefront Channel locale admission";
+const LOCALE_MARKER: &str = r#"let locale = SiteLocaleAdmission::resolve(
+        Some(admission),
+        locale,
+        Some(&request.locale),
+        admission.default_locale(),
+    );"#;
 
 fn args(manifest: &str) -> Vec<&str> {
     vec![
@@ -50,10 +57,11 @@ pub(super) fn preview(offline: bool, postgres: bool) -> serde_json::Value {
         "fixture":public::FIXTURE,"requires_postgres":true,"postgres_selected":postgres,
         "external_services":[format!("two disposable PostgreSQL databases with pg_trgm via {GENERATED_POSTGRES_URL}"),"supervised generated remote owner; fixture loopback GraphQL bridge; Node 24+ and npm"],
         "node_install":{"command":npm,"roots":node::ROOT_DEPS,"lock":"mandatory closure from apps/next-frontend/package-lock.json"},
-        "providers":["actual emitted Next transport and route model, actual storefront Apollo executor and Web binding helpers","selected Distribution Remote localized Index binding, real Index/Search, acknowledged Outbox, Channel and DB settings","explicit fixture effective policy and loopback Web context mapping"],
+        "providers":["actual emitted Next transport and route model, actual storefront Apollo executor and Web binding helpers","selected Distribution Remote localized Index binding, real Index/Search, acknowledged Outbox, Channel and DB settings","explicit fixture effective policy, exact Channel language projection and loopback Web context mapping"],
         "lock_resolution_graph":preview_cargo(offline,"tree",&port_api::external_graph(manifest)[1..]),
         "feature_graph":preview_cargo(offline,"tree",&shared::features_args(manifest)),
-        "positive":command,"negative":{"command":command,"mutation":"replace decoded Next storefront result titles","expected_failure":FAILURE}
+        "positive":command,"negative":{"command":command,"mutation":"replace decoded Next storefront result titles","expected_failure":FAILURE},
+        "locale_negative":{"command":command,"mutation":"bypass Channel locale selection before actual remote Index/Search dispatch","expected_failure":LOCALE_FAILURE}
     })
 }
 
@@ -129,6 +137,34 @@ impl Matrix {
             "Expected exact Next storefront response regression:\n{log}"
         );
         println!("Generated Next storefront response regression rejected.");
+
+        let path = self
+            .source
+            .join("crates/modules")
+            .join(public::OWNER)
+            .join("src/services/record/public_list.rs");
+        let original = fs::read_to_string(&path)?;
+        ensure!(
+            original.matches(LOCALE_MARKER).count() == 1,
+            "Expected unique FBA Channel locale selector"
+        );
+        fs::write(
+            &path,
+            original.replace(
+                LOCALE_MARKER,
+                "let locale = locale.unwrap_or(admission.default_locale()).to_owned();",
+            ),
+        )?;
+        let result = run();
+        fs::write(path, original)?;
+        let (ok, log) = result?;
+        ensure!(
+            !ok && log.contains(&format!("test {CASE} ... FAILED"))
+                && log.contains("test result: FAILED. 0 passed; 1 failed")
+                && log.contains(LOCALE_FAILURE),
+            "Expected exact Next storefront locale admission regression:\n{log}"
+        );
+        println!("Generated Next storefront locale bypass rejected at actual client assertion.");
         Ok(())
     }
 }
@@ -154,6 +190,10 @@ mod tests {
         let plan = preview(false, false);
         assert_eq!(plan["requires_postgres"], true);
         assert_eq!(plan["positive"], plan["negative"]["command"]);
+        assert_eq!(plan["positive"], plan["locale_negative"]["command"]);
+        assert_eq!(plan["locale_negative"]["expected_failure"], LOCALE_FAILURE);
+        assert!(include_str!("../fba/storefront_reader.rs.in").contains(LOCALE_MARKER));
+        assert!(SCRIPT.contains(LOCALE_FAILURE));
         syn::parse_file(SOURCE).unwrap();
         syn::parse_file(BRIDGE).unwrap();
     }
