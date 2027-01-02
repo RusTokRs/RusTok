@@ -210,9 +210,24 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
         SOCIAL_GRAPH_INDEX_TOPIC,
     )
     .await?;
-    let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
-    let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route, std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction)).await?;
-    let store = SocialGraphIndexDlqReceiptStore::new(db.clone(), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction));
+    let old_observer = OfflineContractDrainObserver::connect(
+        &db,
+        old_config,
+        &old_route,
+        std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
+    )
+    .await?;
+    let new_observer = OfflineContractDrainObserver::connect(
+        &db,
+        new_config,
+        &new_route,
+        std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
+    )
+    .await?;
+    let store = SocialGraphIndexDlqReceiptStore::new(
+        db.clone(),
+        std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction),
+    );
 
     let listeners = EventBus::new();
     let mut dispatcher = EventDispatcher::new(listeners.clone());
@@ -272,7 +287,14 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
                 broker.admitted_route_fingerprint(),
                 rustok_index_ports::IndexMutationProjectionFactory(
                     rustok_index::in_process_index_mutation_projection,
-                ), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction), std::sync::Arc::new(rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction))
+                ),
+                std::sync::Arc::new(
+                    rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction,
+                ),
+                std::sync::Arc::new(
+                    rustok_iggy_connector::migrations::NativeConsumerPoisonTransaction,
+                ),
+            )
             .await?;
             let social = prepared.into_consumer();
             assert_eq!(social.physical_group(), physical_group);

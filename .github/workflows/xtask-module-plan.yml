@@ -11,6 +11,19 @@ on:
       - 'xtask/src/module_platform_profile.rs'
       - 'xtask/src/validation_runner.rs'
       - 'crates/modules/rustok-accounting/Cargo.toml'
+      - 'crates/modules/rustok-blog/docs/README.md'
+      - 'crates/modules/rustok-blog/docs/implementation-plan.md'
+  pull_request:
+    paths:
+      - '.github/workflows/xtask-module-plan.yml'
+      - 'xtask/src/validation_plans.rs'
+      - 'xtask/src/module_operation_previews.rs'
+      - 'xtask/src/module_commands.rs'
+      - 'xtask/src/module_platform_profile.rs'
+      - 'xtask/src/validation_runner.rs'
+      - 'crates/modules/rustok-accounting/Cargo.toml'
+      - 'crates/modules/rustok-blog/docs/README.md'
+      - 'crates/modules/rustok-blog/docs/implementation-plan.md'
   workflow_dispatch:
 
 permissions:

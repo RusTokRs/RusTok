@@ -64,6 +64,32 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  migration-feature-boundary:
+    name: Forum migration-only feature and plan export
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        env:
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: forum-migration-only
+      - name: Compile isolated Forum migration feature
+        run: cargo check --locked -p rustok-forum --lib --no-default-features --features migrations
+      - name: Export head migration plan through platform entry point
+        run: |
+          cargo run --locked -p rustok-migrations --bin export-migration-plan -- --output "$RUNNER_TEMP/forum-migration-plan.json"
+          test -s "$RUNNER_TEMP/forum-migration-plan.json"
+
   reply-navigation-next:
     name: Forum Next.js reply navigation
     runs-on: ubuntu-latest
