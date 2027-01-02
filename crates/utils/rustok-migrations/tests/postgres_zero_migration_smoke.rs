@@ -28,7 +28,7 @@ use rustok_test_utils::{
 use sea_orm_migration::{
     MigrationTrait, SchemaManager,
     prelude::MigratorTrait,
-    sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait},
+    sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait},
 };
 use support::backfill_fixtures::{
     BackfillFixture, apply_setup as apply_backfill_setup,
@@ -1885,6 +1885,160 @@ async fn apply_migrations_and_assert_schema(
     }
 }
 
+const STATIC_SETTINGS_SCHEMA_IDENTITY: &str = "m20270102_000366_static_settings_schema_identity";
+const STATIC_SETTINGS_SCHEMA_IDENTITY_REFUSAL: &str =
+    "persisted static settings schema identity cannot be discarded";
+
+fn require_static_settings_identity_refusal(
+    result: Result<(), DbErr>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match result {
+        Err(DbErr::Custom(message)) if message == STATIC_SETTINGS_SCHEMA_IDENTITY_REFUSAL => Ok(()),
+        Err(error) => {
+            Err(format!("unexpected static settings identity rollback failure: {error}").into())
+        }
+        Ok(()) => Err("static settings identity rollback unexpectedly succeeded".into()),
+    }
+}
+
+#[test]
+fn static_settings_identity_rollback_requires_exact_owner_refusal() {
+    assert!(
+        require_static_settings_identity_refusal(Err(DbErr::Custom(
+            STATIC_SETTINGS_SCHEMA_IDENTITY_REFUSAL.into()
+        )))
+        .is_ok()
+    );
+    assert!(require_static_settings_identity_refusal(Ok(())).is_err());
+    assert!(
+        require_static_settings_identity_refusal(Err(DbErr::Custom(
+            "unrelated migration failure".into()
+        )))
+        .is_err()
+    );
+    assert!(
+        require_static_settings_identity_refusal(Err(DbErr::Migration(
+            STATIC_SETTINGS_SCHEMA_IDENTITY_REFUSAL.into()
+        )))
+        .is_err()
+    );
+}
+
+async fn static_settings_identity_rollback_snapshot(
+    db: &impl ConnectionTrait,
+) -> Result<String, Box<dyn std::error::Error>> {
+    // Compare complete affected rows, their column/constraint/trigger definitions,
+    // and the entire migration journal including applied timestamps.
+    // Never print the observed documents or digest values.
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            r#"
+SELECT jsonb_build_object(
+    'columns', (SELECT jsonb_agg(to_jsonb(c) ORDER BY table_name, ordinal_position)
+        FROM information_schema.columns c
+        WHERE table_schema = 'public'
+          AND table_name IN ('tenant_modules', 'module_static_settings_schema_archive')),
+    'constraints', (SELECT jsonb_agg(jsonb_build_array(conrelid::regclass::text, conname,
+            pg_get_constraintdef(oid), convalidated) ORDER BY conrelid::regclass::text, conname)
+        FROM pg_constraint
+        WHERE conrelid IN ('tenant_modules'::regclass, 'module_static_settings_schema_archive'::regclass)),
+    'indexes', (SELECT jsonb_agg(to_jsonb(i) ORDER BY tablename, indexname) FROM pg_indexes i
+        WHERE schemaname = 'public' AND tablename IN ('tenant_modules', 'module_static_settings_schema_archive')),
+    'triggers', (SELECT jsonb_agg(pg_get_triggerdef(oid) ORDER BY tgrelid::regclass::text, tgname)
+        FROM pg_trigger
+        WHERE tgrelid IN ('tenant_modules'::regclass, 'module_static_settings_schema_archive'::regclass)
+          AND NOT tgisinternal),
+    'settings', (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM tenant_modules t),
+    'archive', (SELECT jsonb_agg(to_jsonb(a) ORDER BY module_slug, schema_digest)
+        FROM module_static_settings_schema_archive a),
+    'journal', (SELECT jsonb_agg(to_jsonb(m) ORDER BY version) FROM seaql_migrations m)
+)::text AS evidence
+"#,
+        ))
+        .await?
+        .ok_or("missing static settings identity rollback evidence")?;
+    Ok(row.try_get("", "evidence")?)
+}
+
+async fn assert_static_settings_identity_rollback_refused(
+    db: &DatabaseConnection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    assert_column_contract(db, "tenant_modules", "settings_schema_digest", "text", true).await?;
+    let tx = db.begin().await?;
+    // Populate the identity and immutable archive with a canonical empty schema,
+    // alongside an existing-style document with unknown identity. Roll back
+    // this fixture transaction so reuse mode never retains test-only rows.
+    let result = async {
+        let digest = rustok_api::manifest_hash::hash_manifest_snapshot(&serde_json::json!({}));
+        tx.execute_unprepared(
+            r#"INSERT INTO tenants (id, name, slug) VALUES
+                ('e3660000-0000-0000-0000-000000000001', 'Settings rollback fixture', 'settings-rollback-fixture')"#,
+        )
+        .await?;
+        tx.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"INSERT INTO module_static_settings_schema_archive (module_slug, schema_digest, schema_document)
+                VALUES ('settings-rollback-fixture', $1, '{}')"#,
+            [digest.clone().into()],
+        ))
+        .await?;
+        tx.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"INSERT INTO tenant_modules (id, tenant_id, module_slug, settings, settings_schema_digest) VALUES
+                ('e3660000-0000-0000-0000-000000000002', 'e3660000-0000-0000-0000-000000000001', 'settings-rollback-fixture', '{}'::jsonb, $1),
+                ('e3660000-0000-0000-0000-000000000003', 'e3660000-0000-0000-0000-000000000001', 'settings-rollback-legacy', '{}'::jsonb, NULL)"#,
+            [digest.clone().into()],
+        ))
+        .await?;
+        let fixture = tx.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"
+SELECT
+    (SELECT count(*) = 2 AND count(*) FILTER (
+        WHERE module_slug = 'settings-rollback-fixture' AND settings_schema_digest = $1
+    ) = 1 AND count(*) FILTER (
+        WHERE module_slug = 'settings-rollback-legacy' AND settings_schema_digest IS NULL
+    ) = 1 FROM tenant_modules
+    WHERE tenant_id = 'e3660000-0000-0000-0000-000000000001' AND settings = '{}'::jsonb)
+    AND EXISTS (SELECT 1 FROM module_static_settings_schema_archive
+        WHERE module_slug = 'settings-rollback-fixture' AND schema_digest = $1 AND schema_document = '{}')
+    AS populated
+"#,
+            [digest.into()],
+        )).await?.ok_or("missing settings rollback fixture evidence")?;
+        if !fixture.try_get::<bool>("", "populated")? {
+            return Err("static settings rollback fixture was not populated exactly".into());
+        }
+
+        let before = static_settings_identity_rollback_snapshot(&tx).await?;
+        // Exercise precisely the same one-step down entry point as the normal
+        // rehearsal. Accept only this owner's explicit refusal, not any error.
+        require_static_settings_identity_refusal(Migrator::down(&tx, Some(1)).await)?;
+        let after = static_settings_identity_rollback_snapshot(&tx).await?;
+        if before != after {
+            return Err("refused static settings identity rollback changed schema, rows or journal".into());
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    }
+    .await;
+    let cleanup = tx.rollback().await;
+    match (result, cleanup) {
+        (Err(error), Err(cleanup)) => {
+            Err(format!("{error}; settings fixture cleanup: {cleanup}").into())
+        }
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), Err(cleanup)) => Err(cleanup.into()),
+        (Ok(()), Ok(())) => {
+            assert_no_pending_migrations(db, "refused static settings identity rollback").await?;
+            eprintln!(
+                "Verified exact forward-only refusal for {STATIC_SETTINGS_SCHEMA_IDENTITY}; settings evidence and migration journal preserved."
+            );
+            Ok(())
+        }
+    }
+}
+
 async fn rollback_latest_and_reapply(
     db: &DatabaseConnection,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -1892,6 +2046,11 @@ async fn rollback_latest_and_reapply(
     let latest = applied
         .last()
         .ok_or("rollback requires an applied migration")?;
+    if latest.name() == STATIC_SETTINGS_SCHEMA_IDENTITY {
+        // The persisted identity is owner evidence, not disposable schema.
+        // No general forward-only/unknown-error exception is allowed.
+        return assert_static_settings_identity_rollback_refused(db).await;
+    }
     Migrator::down(db, Some(1))
         .await
         .map_err(|error| format!("latest migration must support one-step rollback: {error}"))?;

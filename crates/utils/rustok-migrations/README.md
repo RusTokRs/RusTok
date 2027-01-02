@@ -856,7 +856,15 @@ The smoke script and direct tests require `RUSTOK_MIGRATION_SMOKE_ADMIN_URL` to
 point to an isolated PostgreSQL instance. Fresh runs create a new database and fail
 if its name already exists. `RUSTOK_MIGRATION_SMOKE_ROLLBACK_LATEST=1` checks
 that the last applied migration is the only pending migration after rollback,
-then reapplies it and checks the schema again.
+then reapplies it and checks the schema again. For the explicitly reviewed
+Modules migration `m20270102_000366_static_settings_schema_identity`, rollback
+must instead return the exact owner refusal: persisted identity is evidence
+needed for settings validation. The rehearsal populates an archived schema and
+native settings (including a legacy unknown digest), compares the affected
+schema, rows and full migration journal before/after the refused one-step
+rollback, and rolls back fixture writes. An unexpected successful rollback,
+different error or changed evidence fails. All other latest migrations retain
+the existing rollback/reapply requirement.
 
 The ignored PostgreSQL regression is explicit about its required environment:
 
