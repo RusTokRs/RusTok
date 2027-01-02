@@ -186,6 +186,19 @@ against the exact migration identity before any retry.
 
 - `rustok_migrations::Migrator`
 
+## PostgreSQL latest-step rollback rehearsal
+
+The fresh PostgreSQL rollback smoke still requires the latest ordinary
+migration to roll back exactly one step and reapply. The Modules owner
+migration `m20270102_000366_static_settings_schema_identity` deliberately
+refuses down: removing the digest would discard persisted schema identity.
+For precisely that migration, the smoke seeds a tenant settings document and
+its digest-bound archived schema, expects the exact refusal twice, and checks
+that owner rows, columns, constraints, indexes and the complete migration
+journal (including timestamps) are unchanged, with no pending migrations.
+An unrelated error or a successful down is a failure. The production
+migration and append-only plan policy are unchanged.
+
 ## Shared migration assessment
 
 `schema_diff` and its supplied-operation classifier are available independently

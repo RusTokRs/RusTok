@@ -9,7 +9,10 @@ use rustok_core::MigrationSource;
 use rustok_migrations::{
     Migrator, apply_installer_owner_schema, apply_installer_remaining_schema,
     execution::{ExecutionError, ExecutionPhase, StepRunner},
-    verification::{DatabaseSnapshot, compare, observe_database, validate_journal},
+    verification::{
+        DatabaseSnapshot, compare, observe_database, observe_postgres_migration_journal,
+        validate_journal,
+    },
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_product::{
@@ -28,7 +31,7 @@ use rustok_test_utils::{
 use sea_orm_migration::{
     MigrationTrait, SchemaManager,
     prelude::MigratorTrait,
-    sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait},
+    sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait},
 };
 use support::backfill_fixtures::{
     BackfillFixture, apply_setup as apply_backfill_setup,
@@ -1892,6 +1895,12 @@ async fn rollback_latest_and_reapply(
     let latest = applied
         .last()
         .ok_or("rollback requires an applied migration")?;
+    // This exact owner migration deliberately refuses down to retain the
+    // persisted schema identity. Verify its refusal, not a successful drop.
+    // Every other latest migration still has to roll back and reapply.
+    if latest.name() == STATIC_SETTINGS_SCHEMA_IDENTITY {
+        return assert_static_settings_identity_rollback_refused(db).await;
+    }
     Migrator::down(db, Some(1))
         .await
         .map_err(|error| format!("latest migration must support one-step rollback: {error}"))?;
@@ -1920,6 +1929,131 @@ async fn rollback_latest_and_reapply(
         applied.len()
     );
     Ok(())
+}
+
+const STATIC_SETTINGS_SCHEMA_IDENTITY: &str = "m20270102_000366_static_settings_schema_identity";
+const STATIC_SETTINGS_ROLLBACK_REFUSAL: &str =
+    "persisted static settings schema identity cannot be discarded";
+
+async fn assert_static_settings_identity_rollback_refused(
+    db: &DatabaseConnection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Seed actual non-null schema identity and retained schema evidence on the
+    // disposable database. Use the same digest function as the owner archive.
+    // A successful down, an unrelated failure, or changing evidence/journal
+    // must all fail this rehearsal.
+    let schema = serde_json::json!({
+        "limit": {
+            "type": "integer", "required": false, "default": 5,
+            "description": null, "min": null, "max": null,
+            "options": [], "object_keys": [], "item_type": null,
+            "properties": {}, "items": null
+        }
+    });
+    let digest = rustok_api::manifest_hash::hash_manifest_snapshot(&schema);
+    let document = serde_json::to_string(&schema)?;
+    db.execute_unprepared(
+        "INSERT INTO tenants (id, name, slug) VALUES \
+         ('e6430000-0000-0000-0000-000000000001', 'Static settings rollback fixture', 'settings-rollback-fixture')",
+    )
+    .await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO module_static_settings_schema_archive (module_slug, schema_digest, schema_document) \
+         VALUES ('settings-rollback-fixture', $1, $2)",
+        [digest.as_str().into(), document.as_str().into()],
+    ))
+    .await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, settings_schema_digest)
+           VALUES ('e6430000-0000-0000-0000-000000000002', 'e6430000-0000-0000-0000-000000000001',
+                   'settings-rollback-fixture', TRUE, '{"limit":7}'::jsonb, $1)"#,
+        [digest.as_str().into()],
+    ))
+    .await?;
+    let seed = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            r#"SELECT m.settings->>'limit' AS limit_value, m.settings_schema_digest AS digest,
+                      a.schema_document AS document
+               FROM tenant_modules m JOIN module_static_settings_schema_archive a
+                 ON a.module_slug = m.module_slug AND a.schema_digest = m.settings_schema_digest
+               WHERE m.id = 'e6430000-0000-0000-0000-000000000002'"#,
+        ))
+        .await?
+        .ok_or("missing persisted static settings rollback evidence")?;
+    if seed.try_get::<String>("", "limit_value")? != "7"
+        || seed.try_get::<String>("", "digest")? != digest
+        || seed.try_get::<String>("", "document")? != document
+    {
+        return Err(
+            "static settings rollback fixture does not contain the expected evidence".into(),
+        );
+    }
+    let plan = Migrator::inventory()?;
+    let journal = observe_postgres_migration_journal(db).await?;
+    let names = journal
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect::<Vec<_>>();
+    validate_journal(&names, plan.migrations())?;
+    let before = observe_static_settings_rollback_state(db).await?;
+
+    for _ in 0..2 {
+        match Migrator::down(db, Some(1)).await {
+            Err(DbErr::Custom(reason)) if reason == STATIC_SETTINGS_ROLLBACK_REFUSAL => {}
+            result => {
+                return Err(format!(
+                    "expected exact static settings rollback refusal, got {result:?}"
+                )
+                .into());
+            }
+        }
+        if observe_postgres_migration_journal(db).await? != journal {
+            return Err("refused static settings rollback changed the migration journal".into());
+        }
+        if observe_static_settings_rollback_state(db).await? != before {
+            return Err("refused static settings rollback changed owner data or schema".into());
+        }
+        assert_no_pending_migrations(db, "refused static settings rollback").await?;
+    }
+    eprintln!(
+        "Rehearsed exact refusal for {STATIC_SETTINGS_SCHEMA_IDENTITY}; persisted schema evidence and journal unchanged"
+    );
+    Ok(())
+}
+
+async fn observe_static_settings_rollback_state(
+    db: &DatabaseConnection,
+) -> Result<String, Box<dyn std::error::Error>> {
+    // Compare complete owner rows and their column, constraint and index
+    // declarations. Missing relations are SQL errors, not an empty snapshot.
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            r#"SELECT jsonb_build_object(
+                'settings', (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM tenant_modules m),
+                'archive', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.module_slug, a.schema_digest)
+                            FROM module_static_settings_schema_archive a),
+                'columns', (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.table_name, c.ordinal_position)
+                            FROM information_schema.columns c
+                            WHERE table_schema = 'public'
+                              AND table_name IN ('tenant_modules', 'module_static_settings_schema_archive')),
+                'constraints', (SELECT jsonb_agg(jsonb_build_array(c.conrelid::regclass::text,
+                                   c.conname, pg_get_constraintdef(c.oid), c.convalidated)
+                                   ORDER BY c.conrelid::regclass::text, c.conname)
+                                FROM pg_constraint c
+                                WHERE c.conrelid IN ('tenant_modules'::regclass,
+                                                     'module_static_settings_schema_archive'::regclass)),
+                'indexes', (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.tablename, i.indexname)
+                            FROM pg_indexes i WHERE schemaname = 'public'
+                              AND tablename IN ('tenant_modules', 'module_static_settings_schema_archive'))
+            )::text AS snapshot"#,
+        ))
+        .await?
+        .ok_or("missing static settings rollback snapshot")?;
+    Ok(row.try_get("", "snapshot")?)
 }
 
 async fn assert_no_pending_migrations(
