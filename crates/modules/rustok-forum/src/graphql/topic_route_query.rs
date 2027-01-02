@@ -98,6 +98,11 @@ async fn resolve_authorized_public_route(
 
     let db = ctx.data::<DatabaseConnection>()?;
     let (storage, _) = StorageScope::graphql(ctx, None)?;
+    validate_forum_read_context(
+        storage.for_adapter(),
+        ctx.data_opt::<AuthContext>(),
+        ctx.data_opt::<RequestContext>(),
+    )?;
     let Some(publication) = crate::ForumPublicationLocale::admit(
         storage,
         ctx.data_opt::<RequestContext>(),
@@ -108,11 +113,6 @@ async fn resolve_authorized_public_route(
     };
     let locale = publication.requested().to_owned();
     let default_locale = publication.default_locale();
-    validate_forum_read_context(
-        storage.for_adapter(),
-        ctx.data_opt::<AuthContext>(),
-        ctx.data_opt::<RequestContext>(),
-    )?;
     if ctx.data_opt::<AuthContext>().is_none()
         && !super::forum_graphql_runtime(ctx)
             .anonymous_reading_allowed(storage.for_adapter())

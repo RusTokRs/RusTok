@@ -80,6 +80,15 @@ impl CategoryService {
         }
     }
 
+    pub(crate) fn with_publication_locales(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.read = self.read.with_publication_locales(policy);
+        self.tree_read = self.tree_read.with_publication_locales(policy);
+        self
+    }
+
     pub fn with_event_bus(mut self, event_bus: rustok_core::events::TransactionalEventBus) -> Self {
         self.inner = self.inner.with_event_bus(event_bus.clone());
         self.commands = self.commands.with_event_bus(event_bus.clone());

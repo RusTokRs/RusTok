@@ -12,7 +12,13 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 async fn sqlite_rejects_self_parent_and_category_cycles() -> TestResult<()> {
     let db = setup_sqlite().await?;
     let tenant_id = Uuid::new_v4();
-    let service = rustok_forum::CategoryService::new(db.clone());
+    let service = rustok_forum::CategoryService::new(db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            db.clone(),
+        ))
+        .with_event_bus(rustok_core::events::TransactionalEventBus::new(
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+        ));
     let security = rustok_core::SecurityContext::system();
 
     let root = service

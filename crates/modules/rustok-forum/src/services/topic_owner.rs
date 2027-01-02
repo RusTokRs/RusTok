@@ -53,6 +53,14 @@ pub struct TopicService {
 }
 
 impl TopicService {
+    pub fn with_list_publication(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.inner = self.inner.with_list_publication(policy);
+        self
+    }
+
     pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
         self.inner = self.inner.with_flex_runtime(runtime);
         self

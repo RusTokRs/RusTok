@@ -89,13 +89,13 @@ for (const kind of ['Category', 'Topic']) {
   const end = seo.indexOf('async fn list_bulk_summaries_page(', route);
   const load = seo.slice(start, route);
   const resolve = seo.slice(route, end);
-  for (const marker of ['runtime.route_publication(', 'SeoRoutePublication::Unavailable => return Ok(None)', 'policy.select_exact(', 'exact.effective_locale != effective', 'retain(|locale| policy.admits(locale))']) {
+  for (const marker of ['runtime.route_publication(', 'SeoRoutePublication::Unavailable => return Ok(None)', '.with_publication_locales(publication)']) {
     requireText(load, marker, `Forum ${kind} selected publication`);
   }
   const gate = load.indexOf('runtime.route_publication(');
   const discovery = load.indexOf('let discovery = public_discovery(runtime)');
   const map = load.indexOf(`map_${kind.toLowerCase()}_response(item)`);
-  if (!(gate >= 0 && discovery > gate && map > load.indexOf('policy.select_exact('))) {
+  if (!(gate >= 0 && discovery > gate && map > load.indexOf('.with_publication_locales(publication)'))) {
     throw new Error(`Forum ${kind} selected publication must precede metadata mapping`);
   }
   for (const marker of ['runtime.route_publication(', 'policy.admits(&locale)', '.exact_candidates(&locale)', 'parse_forum_route(request.route)']) {
@@ -103,6 +103,12 @@ for (const kind of ['Category', 'Topic']) {
   }
   rejectText(resolve, `${kind.toLowerCase()}_provider().resolve_route`, 'alternate public route executor');
 }
+const categoryOwner = read('crates/modules/rustok-forum/src/services/category_taxonomy_read.rs');
+const topicOwner = read('crates/modules/rustok-forum/src/services/topic_audience_read.rs');
+requireText(categoryOwner, 'load_scoped_categories_for_publication(', 'selected Category owner projection');
+requireText(categoryOwner, 'policy.select_exact(', 'selected Category locale validation');
+requireText(topicOwner, 'policy.select_exact(', 'selected Topic owner locale validation');
+requireText(owner, 'with_publication_locales(', 'shared public discovery owner projection');
 const localeTests = read('crates/modules/rustok-forum/tests/seo_audience_targets_sqlite.rs');
 for (const marker of ['missing selected policy', 'foreign selected channel', 'foreign storage policy', 'disabled route locale must not resolve', 'independent authoring keeps saved translation', 'selected language is not an audience grant', 'restored.canonical_route, old_route']) {
   requireText(localeTests, marker, 'Forum Channel locale SQLite evidence');

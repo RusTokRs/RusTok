@@ -8,10 +8,7 @@ use std::{
 
 use async_graphql::{Context, Object, Result};
 use prometheus::{IntCounterVec, Opts};
-use rustok_api::{
-    AuthContext, RequestContext,
-    graphql::{require_module_enabled, resolve_graphql_locale},
-};
+use rustok_api::{AuthContext, RequestContext, graphql::require_module_enabled};
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 use rustok_telemetry::metrics;
@@ -62,7 +59,19 @@ impl ForumStorefrontAudienceTopicsQuery {
 
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let Some(publication) = crate::ForumPublicationLocale::admit(
+            storage,
+            ctx.data_opt::<RequestContext>(),
+            ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
+            locale.as_deref(),
+        ) else {
+            return Ok(ForumTopicPage {
+                items: Vec::new(),
+                next_cursor: None,
+            });
+        };
+        let default_locale = publication.default_locale();
         let tenant_id = storage.for_adapter();
         let request = ctx.data_opt::<RequestContext>();
         let requested_limit = per_page.map(|value| value.max(0) as u64);
@@ -74,11 +83,12 @@ impl ForumStorefrontAudienceTopicsQuery {
                     .await?
             }
         };
-        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        let locale = publication.requested().to_owned();
 
         let list_started_at = Instant::now();
         let service = super::forum_graphql_runtime(ctx)
-            .topic_audience_list_service(db.clone(), event_bus.clone());
+            .topic_audience_list_service(db.clone(), event_bus.clone())
+            .with_list_publication(publication.policy());
         let order = match order {
             Some(order) => order,
             None => {

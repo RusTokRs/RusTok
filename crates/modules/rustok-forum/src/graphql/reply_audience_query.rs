@@ -118,16 +118,35 @@ impl ForumReplyAudienceQuery {
         super::require_public_forum_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
         let tenant_id = storage.for_adapter();
-        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        crate::topic_read_transport::validate_forum_read_context(
+            storage.for_adapter(),
+            ctx.data_opt::<AuthContext>(),
+            ctx.data_opt::<RequestContext>(),
+        )?;
+        let Some(publication) = crate::ForumPublicationLocale::admit(
+            storage,
+            ctx.data_opt::<RequestContext>(),
+            ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
+            locale.as_deref(),
+        ) else {
+            return Ok(ForumReplyPage {
+                items: Vec::new(),
+                next_cursor: None,
+            });
+        };
+        let locale = publication.requested().to_owned();
+        let default_locale = publication.default_locale();
         let requested_limit = per_page.map(|value| value.max(0) as u64);
         let runtime = super::forum_graphql_runtime(ctx);
         let per_page = match requested_limit {
             Some(value) => crate::dto::bounded_forum_read_limit(Some(value)),
             None => runtime.default_replies_per_page(tenant_id).await?,
         };
-        let service = runtime.reply_audience_read_service(db.clone(), event_bus.clone());
+        let service = runtime
+            .reply_audience_read_service(db.clone(), event_bus.clone())
+            .with_publication_locales(publication.policy());
         let filter = crate::ListRepliesFilter {
             locale: Some(locale.clone()),
             after,
@@ -237,14 +256,30 @@ async fn load_visible_storefront_reply(
     super::require_public_forum_channel_enabled(ctx).await?;
     let db = ctx.data::<DatabaseConnection>()?;
     let event_bus = ctx.data::<TransactionalEventBus>()?;
-    let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+    let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
     let tenant_id = storage.for_adapter();
-    let locale = resolve_graphql_locale(ctx, requested_locale);
+    crate::topic_read_transport::validate_forum_read_context(
+        storage.for_adapter(),
+        ctx.data_opt::<AuthContext>(),
+        ctx.data_opt::<RequestContext>(),
+    )?;
+    let Some(publication) = crate::ForumPublicationLocale::admit(
+        storage,
+        ctx.data_opt::<RequestContext>(),
+        ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
+        requested_locale,
+    ) else {
+        return Ok((storage, None));
+    };
+    let locale = publication.requested().to_owned();
+    let default_locale = publication.default_locale();
     let runtime = ctx
         .data_opt::<ForumGraphqlRuntimeData>()
         .cloned()
         .unwrap_or_default();
-    let service = runtime.reply_audience_read_service(db.clone(), event_bus.clone());
+    let service = runtime
+        .reply_audience_read_service(db.clone(), event_bus.clone())
+        .with_publication_locales(publication.policy());
 
     let reply = if let Some(auth) = ctx.data_opt::<AuthContext>() {
         let context = reply_read_audience_port_context(

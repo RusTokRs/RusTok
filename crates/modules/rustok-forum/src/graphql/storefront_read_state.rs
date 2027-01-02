@@ -85,7 +85,19 @@ impl ForumStorefrontReadStateQuery {
             &[Permission::FORUM_TOPICS_LIST],
             "Permission denied: forum_topics:list required",
         )?;
-        let (storage, default_locale) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let (storage, _) = rustok_api::StorageScope::graphql(ctx, None)?;
+        let Some(publication) = crate::ForumPublicationLocale::admit(
+            storage,
+            ctx.data_opt::<RequestContext>(),
+            ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
+            locale.as_deref(),
+        ) else {
+            return Ok(GqlForumStorefrontUnreadTopicPage {
+                items: Vec::new(),
+                next_cursor: None,
+            });
+        };
+        let default_locale = publication.default_locale();
         let request = ctx.data::<RequestContext>()?;
         let runtime = ctx
             .data_opt::<ForumGraphqlRuntimeData>()
@@ -106,7 +118,7 @@ impl ForumStorefrontReadStateQuery {
             Some(order) => order,
             None => runtime.default_topic_order(storage.for_adapter()).await?,
         };
-        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        let locale = publication.requested().to_owned();
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
             ForumTopicReadOperation::TopicList,
@@ -117,6 +129,7 @@ impl ForumStorefrontReadStateQuery {
         )?;
         let page = runtime
             .storefront_read_state_service(db.clone(), event_bus.clone())
+            .with_list_publication(publication.policy())
             .list_topics_with_unread_audience_visible(
                 storage,
                 forum_security(auth),

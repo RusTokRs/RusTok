@@ -261,7 +261,10 @@ impl Selection<'_> {
             } else {
                 exact_output(command, None)
             };
-            let effects = output.as_ref().map(|out| safe_counts(&String::from_utf8_lossy(&out.stdout))).unwrap_or_default();
+            let effects = output
+                .as_ref()
+                .map(|out| safe_counts(&String::from_utf8_lossy(&out.stdout)))
+                .unwrap_or_default();
             let (status, observed) = match output {
                 Ok(out) => observation(
                     out.status.success(),
@@ -280,7 +283,10 @@ impl Selection<'_> {
             }
             if !self.json {
                 for count in &effects {
-                    println!("  {} expected {}, observed {}", count.measure, count.expected, count.observed);
+                    println!(
+                        "  {} expected {}, observed {}",
+                        count.measure, count.expected, count.observed
+                    );
                 }
             }
             results.push(json!({"effects":effects,"check":kind,"case":case,"status":status,"expected":"one exact passing case","observed":observed}));
@@ -312,13 +318,30 @@ struct Count {
 fn safe_counts(stdout: &str) -> Vec<Count> {
     let mut counts = Vec::new();
     for line in stdout.lines() {
-        let Some(value) = line.strip_prefix("rustok-api-count ") else {continue};
+        let Some(value) = line.strip_prefix("rustok-api-count ") else {
+            continue;
+        };
         let mut parts = value.split_ascii_whitespace();
         let label = parts.next();
-        let Some(measure) = ["rows","translations","events","receipts"].into_iter().find(|&m| label == Some(m)) else {continue};
-        if let (Some(expected),Some(observed),None) = (parts.next().and_then(|s| s.parse().ok()),parts.next().and_then(|s| s.parse().ok()),parts.next()) {
-            let count = Count { measure, expected, observed };
-            if !counts.contains(&count) { counts.push(count); }
+        let Some(measure) = ["rows", "translations", "events", "receipts"]
+            .into_iter()
+            .find(|&m| label == Some(m))
+        else {
+            continue;
+        };
+        if let (Some(expected), Some(observed), None) = (
+            parts.next().and_then(|s| s.parse().ok()),
+            parts.next().and_then(|s| s.parse().ok()),
+            parts.next(),
+        ) {
+            let count = Count {
+                measure,
+                expected,
+                observed,
+            };
+            if !counts.contains(&count) {
+                counts.push(count);
+            }
         }
     }
     counts

@@ -2622,6 +2622,106 @@ REST routes and persisted scoped sitemap still require the same policy
 before pagination and delivery; the Forum portable ports package remains open.
 No live HTTP, remote Channel CAS, or deployed acceptance is claimed.
 
+### Storefront Topic list publication (2027-01-02)
+
+The canonical Topic list executor now accepts a selected Channel publication
+snapshot on storefront reads. Scope and requested locale are validated;
+an exact bound translation subquery filters the candidate set before keyset
+pagination. The owner hydrates the first existing configured translation,
+applies the same language to localized Flex metadata, and filters exposed
+available locales. A concurrent loss of the required translation is skipped
+before output page closure; search and solved filtering use the same hydrated
+sequence. Cursor selection includes Channel identity, revision and exact
+language candidates; old or foreign policy cursors are refused even if the
+requested/default locale has not changed. Independent owner lists retain
+their existing inventory and cursor semantics.
+
+The existing portable TaxonomyOwnerTermNames snapshot exposes exact names
+without a platform/first/canonical terminal fallback. Distribution uses the
+same Taxonomy-owned Tag projection on the supplied connection for the selected
+Forum list; missing exact labels are absent rather than exposed from a
+disabled locale. The public, authenticated, and unread GraphQL list paths
+and the native widget Topic paths share this selection. Category-tree and
+Reply localization still need the exact policy; their presentation is not
+claimed complete. No new package or storage edge. Verified 372 distinct Rust cases (362 Forum
+library, one expanded real SQLite registered-provider/owner list scenario,
+eight exact audience integration cases, one portable Taxonomy test). The
+fixture demonstrates page size one across mixed translations, disabled-only
+and unrelated topics excluded before lookahead, old-policy cursor refused,
+search cannot match disabled content, missing selected Taxonomy label
+excluded, unchanged neighboring Channel and restored translation without new
+write. Existing owner audience and independent locale contracts remain.
+Six related source guards, twelve Product receipt mutation tests, native
+Forum SSR/selected server compilation and the locked FBA table passed.
+The actual Channel CAS, HTTP cache and deployed evidence remain separate.
+
+### Storefront Category publication (2027-01-02)
+
+The selected Category capability uses the existing strict Taxonomy owner
+materializer with the shared exact Channel candidate selector. Requested
+Category identity and full hierarchy coverage are validated before
+untranslated rows are excluded. Forum checks returned IDs, requested and
+effective language and available locale evidence; selected authenticated
+context must agree with storage and Channel before audience/provider
+lookup. Module-local Category copy, counters and owner policy remain
+separate.
+
+The canonical tree validates the complete parent graph and lifecycle before
+pruning absent translations and their descendants, so no orphan or disabled
+breadcrumb becomes public. The same bounded parent-frontier check filters
+flat lists and selected details before output pagination; a raw page with
+zero language-admitted rows does not terminate a remaining scan. GraphQL
+and native Category storefront use one selected owner; independent owner
+authoring remains unchanged. SEO Category and Topic now consume the same
+selected public discovery owner rather than a duplicate locale re-read
+pipeline. Verified 397 scoped Rust cases (362 library, 31 Taxonomy
+wiring, one Category audience policy, one real SQLite tree, one integrity
+case and one expanded registered-provider SQLite scenario). Two selected
+Channel snapshots over real Category storage demonstrate that disabling a
+parent's saved language hides the entire subtree and corresponding flat/detail
+entries, retains exact counts/depth/ancestors, leaves the other Channel
+unchanged and restores saved copy. The prior integrity fixture was bound to
+Noop Taxonomy; its actual owner is now selected, and self-parent/cycle/archive
+rejections run without weakening the invariants. Nine source guards and
+524 Taxonomy wiring mutation tests passed. Native Forum SSR and selected
+server profile compile; PostgreSQL integrity fixture compiled, not executed.
+No added package or storage edge.
+Reply publication, remaining
+REST and persisted scoped sitemap remain open; no live Channel CAS/cache
+or deployed acceptance claimed.
+
+### Storefront Reply publication (2027-01-02)
+
+The existing exact reply audience owner accepts the admitted Channel
+publication snapshot. The exact saved body is selected using the shared
+configured candidate chain, without unrelated platform/lexical fallback.
+Body and its localized relation revision/saved quote references are loaded
+in the same owner read snapshot. A selected reply with no candidate is absent;
+available locale inventory excludes disabled languages.
+
+The same canonical full-response executor filters the storage-bound reply body
+subquery before keyset and lookahead, then hydrates the admitted rows within
+the same repeatable read snapshot. Selected cursor scope includes storage,
+topic, reader, statuses, locale, Channel ID, policy revision, exact candidates
+and enabled languages. Parent-topic audience admission and post-hydration
+recheck remain mandatory; independent owner reads retain their saved
+translations. GraphQL public/authenticated list and current/quote revision,
+native aggregate, native reply-page continuation and native current/quote
+revision each admit the host Channel proof and select this owner. No new
+package or storage edge.
+
+Verified 376 scoped Rust cases (362 library, five quote-revision tests,
+one expanded real SQLite registered-provider scenario and eight parent
+audience integration tests), eight source guards and four negative source
+mutations. The real fixture verifies French-only/German-only rows, selected
+French vs English body and distinct relation revision, page size one,
+filtering before lookahead, stale and foreign Channel cursors, disabling and
+restoring saved translations. Native Forum SSR and selected server profile
+compiled; the locked FBA table is unchanged. Remaining REST, widget preview,
+historical quote resolution/delivery and persisted scoped sitemap remain
+separate. No live PostgreSQL, actual Channel CAS/cache or deployed acceptance
+is claimed.
+
 ### Selected Search owner and storage scope (2027-01-02)
 
 Search's embedded projection and host request DTOs retain their physical wire

@@ -80,6 +80,11 @@ async fn resolve_authorized_public_category_route(
 
     let db = ctx.data::<DatabaseConnection>()?;
     let (storage, _) = StorageScope::graphql(ctx, None)?;
+    validate_forum_read_context(
+        storage.for_adapter(),
+        ctx.data_opt::<AuthContext>(),
+        ctx.data_opt::<RequestContext>(),
+    )?;
     let Some(publication) = crate::ForumPublicationLocale::admit(
         storage,
         ctx.data_opt::<RequestContext>(),
@@ -90,11 +95,6 @@ async fn resolve_authorized_public_category_route(
     };
     let locale = publication.requested().to_owned();
     let default_locale = publication.default_locale();
-    validate_forum_read_context(
-        storage.for_adapter(),
-        ctx.data_opt::<AuthContext>(),
-        ctx.data_opt::<RequestContext>(),
-    )?;
     if ctx.data_opt::<AuthContext>().is_none()
         && !super::forum_graphql_runtime(ctx)
             .anonymous_reading_allowed(storage.for_adapter())
@@ -128,7 +128,9 @@ async fn resolve_authorized_public_category_route(
     else {
         return Ok(None);
     };
-    let service = runtime.category_audience_read_service(db.clone());
+    let service = runtime
+        .category_audience_read_service(db.clone())
+        .with_publication_locales(publication.policy());
     let visible = if let Some(auth) = ctx.data_opt::<AuthContext>() {
         let security =
             SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);

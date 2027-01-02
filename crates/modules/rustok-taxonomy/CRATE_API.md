@@ -41,9 +41,9 @@
   and fallback locales are validated even for an empty batch; a valid
   empty batch avoids storage. The standalone `rustok-taxonomy-service`
   binary serves this read profile.
-- `rustok-taxonomy-ports::TaxonomyAttachedTagNamesReadPort`: Bounded tenant-scoped Tag vocabulary snapshots, with the canonical `TaxonomyOwnerTermNames` locale-chain resolution. Trusted service/system claim and deadline are required; foreign and missing IDs are omitted. This storage-free contract serves the Profiles read path.
+- `rustok-taxonomy-ports::TaxonomyAttachedTagNamesReadPort`: Bounded tenant-scoped Tag vocabulary snapshots, with the canonical `TaxonomyOwnerTermNames` locale-chain resolution. Trusted service/system claim and deadline are required; foreign and missing IDs are omitted. This storage-free contract serves the Profiles read path. Its portable TaxonomyOwnerTermNames also exposes an exact candidate-chain selection that returns no name rather than substituting a platform/first-available/canonical label. The native owner reader materializes the same kind-bound vocabulary on a caller-supplied connection; Forum selected publication uses only the admitted exact candidates.
 - `TaxonomyService`: Canonical dictionary service for managing shared and module-local terms.
-- `TaxonomyOwnerReader` & `TaxonomyOwnerCategoryReader`: Read ports for owner categories and term hierarchies.
+- `TaxonomyOwnerReader` & `TaxonomyOwnerCategoryReader`: Read ports for owner categories and term hierarchies. Strict Category publication uses the same canonical materializer as existing scoped SEO reads; exact requested identity and full hierarchy are validated before rows without a configured saved translation are omitted.
 - `TaxonomyCategoryRevisionPort<T>`: selected native revision and identity contract, including bounded inventory and exact scoped CAS. See [Category owner contracts](ports/src/category_owner.rs).
 - `EmbeddedTaxonomyOwnerPort::ensure_module_tags_in_tx`: resolves existing
   terms in the selected tenant's module scope, then in that tenant's global

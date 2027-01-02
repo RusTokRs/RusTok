@@ -362,12 +362,21 @@ async fn storefront_forum_reply_page_native(
                     "forum/storefront-reply-page requires TransactionalEventBus in host runtime context",
                 )
             })?;
-        let effective_locale = normalize_locale(
-            locale
-                .as_deref()
-                .or(Some(request.locale.as_str()))
-                .or(Some(tenant.default_locale.as_str())),
-        );
+        let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+            .await
+            .ok();
+        let Some(publication) = rustok_forum::ForumPublicationLocale::admit(
+            storage,
+            Some(&request),
+            admission.as_ref(),
+            locale.as_deref(),
+        ) else {
+            return Ok(ForumReplyPage {
+                items: Vec::new(),
+                next_cursor: None,
+            });
+        };
+        let effective_locale = publication.requested().to_owned();
         let topic_id = uuid::Uuid::parse_str(topic_id.trim())
             .map_err(|_| ServerFnError::new("topic_id must be a valid UUID"))?;
         let db = runtime_ctx.db_clone();
@@ -394,7 +403,11 @@ async fn storefront_forum_reply_page_native(
             ),
             None => ForumReplyAudienceReadService::new(db.clone(), event_bus.clone()),
         }
-        .with_settings_providers(settings_providers);
+        .with_taxonomy_port(super::native_server_adapter::forum_taxonomy_port(
+            &runtime_ctx,
+        ))
+        .with_settings_providers(settings_providers)
+        .with_publication_locales(publication.policy());
 
         if let Some(auth) = auth.as_ref() {
             let security =
@@ -415,7 +428,7 @@ async fn storefront_forum_reply_page_native(
                     audience_context,
                     topic_id,
                     filter,
-                    Some(tenant.default_locale.as_str()),
+                    Some(publication.default_locale()),
                     Some(&approved_statuses),
                 )
                 .await
@@ -431,7 +444,7 @@ async fn storefront_forum_reply_page_native(
                 storage,
                 topic_id,
                 filter,
-                Some(tenant.default_locale.as_str()),
+                Some(publication.default_locale()),
                 request.channel_slug.as_deref(),
                 Some(&approved_statuses),
             )

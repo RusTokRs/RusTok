@@ -592,6 +592,7 @@ impl CategoryProjectionOwnerService {
             security.user_id,
             locale,
             None,
+            None,
         )
         .await
     }

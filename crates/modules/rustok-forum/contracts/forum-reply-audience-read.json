@@ -42,6 +42,13 @@
     "dependency_changed": false,
     "public_response_dto_changed": false
   },
+  "selected_publication": {
+    "request_bound_channel_policy_before_storefront_read": true,
+    "exact_saved_body_and_relation_revision_share_snapshot": true,
+    "filter_exact_candidates_before_keyset_and_lookahead": true,
+    "cursor_bound_to_channel_revision_and_language_inventory": true,
+    "independent_owner_read_preserves_saved_languages": true
+  },
   "compatibility": {
     "existing_rest_routes_changed": false,
     "existing_graphql_fields_removed": false,

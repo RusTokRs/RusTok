@@ -349,6 +349,68 @@ impl TaxonomyOwnerCategoryReader {
     where
         C: ConnectionTrait,
     {
+        Self::load_scoped_categories_in_strict_inner(
+            connection,
+            tenant_id,
+            scope_type,
+            scope_value,
+            term_ids,
+            locale,
+            fallback_locale,
+            None,
+        )
+        .await
+    }
+
+    /// Strict ID-bound publication: absent output is a missing configured
+    /// translation, not missing owner identity or hierarchy.
+    pub async fn load_scoped_categories_for_publication_in<C: ConnectionTrait>(
+        connection: &C,
+        tenant_id: Uuid,
+        scope_type: TaxonomyScopeType,
+        scope_value: Option<&str>,
+        term_ids: &[Uuid],
+        locale: &str,
+        publication: &rustok_api::SiteLocaleAdmission,
+    ) -> TaxonomyResult<Vec<TaxonomyOwnerCategory>> {
+        if !publication
+            .channel_scope()
+            .is_some_and(|scope| scope.tenant_id == tenant_id)
+            || publication.exact_candidates(locale).is_empty()
+            || term_ids.iter().any(Uuid::is_nil)
+            || term_ids
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != term_ids.len()
+        {
+            return Err(TaxonomyError::validation(
+                "Taxonomy Category publication scope mismatch",
+            ));
+        }
+        Self::load_scoped_categories_in_strict_inner(
+            connection,
+            tenant_id,
+            scope_type,
+            scope_value,
+            Some(term_ids),
+            locale,
+            Some(publication.default_locale()),
+            Some(publication),
+        )
+        .await
+    }
+
+    async fn load_scoped_categories_in_strict_inner<C: ConnectionTrait>(
+        connection: &C,
+        tenant_id: Uuid,
+        scope_type: TaxonomyScopeType,
+        scope_value: Option<&str>,
+        term_ids: Option<&[Uuid]>,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        publication: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> TaxonomyResult<Vec<TaxonomyOwnerCategory>> {
         if term_ids.is_some_and(|term_ids| term_ids.is_empty()) {
             return Ok(Vec::new());
         }
@@ -371,6 +433,12 @@ impl TaxonomyOwnerCategoryReader {
             .all(connection)
             .await?;
 
+        if publication.is_some() && term_ids.is_some_and(|ids| ids.len() != terms.len()) {
+            return Err(TaxonomyError::invariant(
+                "Taxonomy Category publication identity coverage is incomplete",
+            ));
+        }
+
         materialize_categories(
             connection,
             tenant_id,
@@ -378,7 +446,7 @@ impl TaxonomyOwnerCategoryReader {
             &locale,
             fallback_locale.as_deref(),
             true,
-            None,
+            publication,
         )
         .await
     }

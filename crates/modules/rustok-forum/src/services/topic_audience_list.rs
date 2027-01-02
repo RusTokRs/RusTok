@@ -71,6 +71,14 @@ pub struct ForumTopicAudienceListService {
 }
 
 impl ForumTopicAudienceListService {
+    pub fn with_list_publication(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.topic_service = self.topic_service.with_list_publication(policy);
+        self
+    }
+
     pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
         self.topic_service = self.topic_service.with_flex_runtime(runtime);
         self

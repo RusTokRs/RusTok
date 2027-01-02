@@ -78,8 +78,8 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
             crate::services::storage_scope(request.tenant_id).map_err(SeoTargetError::provider)?;
         let default_locale =
             publication.map_or(request.default_locale, SiteLocaleAdmission::default_locale);
-        let discovery = public_discovery(runtime);
-        let Some(mut item) = discovery
+        let discovery = public_discovery(runtime).with_publication_locales(publication);
+        let Some(item) = discovery
             .get_public_category_with_locale_fallback(
                 storage,
                 request.target_id,
@@ -91,40 +91,6 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         else {
             return Ok(None);
         };
-        if let Some(policy) = publication {
-            let Some((_, effective)) =
-                policy.select_exact(request.locale, &item.available_locales, String::as_str)
-            else {
-                return Ok(None);
-            };
-            if item.effective_locale != effective {
-                let Some(exact) = discovery
-                    .get_public_category_with_locale_fallback(
-                        storage,
-                        request.target_id,
-                        &effective,
-                        None,
-                    )
-                    .await
-                    .map_err(SeoTargetError::provider)?
-                else {
-                    return Ok(None);
-                };
-                // Recheck selection against this newly admitted owner snapshot.
-                if exact.id != item.id
-                    || exact.effective_locale != effective
-                    || !policy
-                        .select_exact(request.locale, &exact.available_locales, String::as_str)
-                        .is_some_and(|(_, selected)| selected == effective)
-                {
-                    return Ok(None);
-                }
-                item = exact;
-            }
-            item.requested_locale = request.locale.to_owned();
-            item.available_locales
-                .retain(|locale| policy.admits(locale));
-        }
         let record = crate::seo_targets::map_category_response(item);
         Ok(Some(
             rewrite_category_target(runtime, request.tenant_id, default_locale, record).await?,
@@ -428,8 +394,8 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
             crate::services::storage_scope(request.tenant_id).map_err(SeoTargetError::provider)?;
         let default_locale =
             publication.map_or(request.default_locale, SiteLocaleAdmission::default_locale);
-        let discovery = public_discovery(runtime);
-        let Some(mut item) = discovery
+        let discovery = public_discovery(runtime).with_publication_locales(publication);
+        let Some(item) = discovery
             .get_public_topic_with_locale_fallback(
                 storage,
                 request.target_id,
@@ -442,41 +408,6 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         else {
             return Ok(None);
         };
-        if let Some(policy) = publication {
-            let Some((_, effective)) =
-                policy.select_exact(request.locale, &item.available_locales, String::as_str)
-            else {
-                return Ok(None);
-            };
-            if item.effective_locale != effective {
-                let Some(exact) = discovery
-                    .get_public_topic_with_locale_fallback(
-                        storage,
-                        request.target_id,
-                        &effective,
-                        None,
-                        request.channel_slug,
-                    )
-                    .await
-                    .map_err(SeoTargetError::provider)?
-                else {
-                    return Ok(None);
-                };
-                // Recheck selection against this newly admitted owner snapshot.
-                if exact.id != item.id
-                    || exact.effective_locale != effective
-                    || !policy
-                        .select_exact(request.locale, &exact.available_locales, String::as_str)
-                        .is_some_and(|(_, selected)| selected == effective)
-                {
-                    return Ok(None);
-                }
-                item = exact;
-            }
-            item.requested_locale = request.locale.to_owned();
-            item.available_locales
-                .retain(|locale| policy.admits(locale));
-        }
         let record = crate::seo_targets::map_topic_response(item)?;
         Ok(Some(
             rewrite_topic_target(runtime, request.tenant_id, default_locale, record).await?,

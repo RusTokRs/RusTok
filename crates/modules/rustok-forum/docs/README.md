@@ -176,8 +176,19 @@ are not public. Authoring and neutral inventory retain translations. Persisted
 Channel-scoped sitemap remains separate. GraphQL/native exact Category and
 Topic route admissions now bind Channel language (including redirect chain
 and absence vs Gone). GraphQL selected Topic and native Topic revision use
-the same language selection and post-hydration audience owner; the remaining
-list/widget/reply and REST paths are separate storefront transitions.
+the same language selection and post-hydration audience owner. Public and
+personalized/unread Topic lists share exact Channel candidate
+selection before keyset paging and refuse cursors from prior policy revisions.
+The mixed native widget shares the Topic owner and neutral request default;
+the category tree, flat list and exact detail also use the same selected
+Taxonomy copy and prune a branch whose ancestor has no admitted saved
+translation. Reply body and its exact localized relation revision now use
+the same selected Channel policy and owner snapshot; public and authenticated
+GraphQL, native aggregate and native continuation/revision reads filter exact
+saved candidates before keyset lookahead, and reject stale or foreign Channel
+cursors. No independent authoring translation is deleted. Remaining REST,
+widget preview, historical quote delivery and scoped sitemap are separate
+transitions.
 
 Topic richer-audience policy get/set, audience admission and the post-read
 recheck use the same admitted `StorageScope`. The inherited hierarchy and

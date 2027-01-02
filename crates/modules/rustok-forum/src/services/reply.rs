@@ -39,6 +39,7 @@ pub struct ReplyService {
     quote_facts: Option<crate::SharedForumAudienceFactsPort>,
     mention_reader: Option<crate::SharedForumMentionReader>,
     quote_context: Option<rustok_api::PortContext>,
+    publication: Option<rustok_api::SiteLocaleAdmission>,
 }
 
 impl ReplyService {
@@ -51,7 +52,16 @@ impl ReplyService {
             quote_facts: None,
             mention_reader: None,
             quote_context: None,
+            publication: None,
         }
+    }
+
+    pub(crate) fn with_publication_locales(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.publication = policy.cloned();
+        self
     }
 
     pub(crate) fn with_mention_reader(
@@ -148,6 +158,7 @@ impl ReplyService {
             &locale,
             fallback_locale.as_deref(),
             &security,
+            self.publication.as_ref(),
         )
     }
 
@@ -172,7 +183,9 @@ impl ReplyService {
             items: replies,
             next_cursor,
         } = self
-            .fetch_reply_page(storage, topic_id, &filter, None, &security)
+            .fetch_reply_page(
+                &self.db, storage, topic_id, &filter, None, &security, &locale,
+            )
             .await?;
         let solution_reply_id = self
             .load_solution_reply_id_for_topic(storage, topic_id)
@@ -242,17 +255,16 @@ impl ReplyService {
             .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string());
         let locale = normalize_locale(&locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        let txn = super::revision::begin_localized_quote_read(&self.db).await?;
         let ReplyPage {
             items: replies,
             next_cursor,
         } = self
-            .fetch_reply_page(storage, topic_id, &filter, statuses, &security)
-            .await?;
-        let solution_reply_id = self
-            .load_solution_reply_id_for_topic(storage, topic_id)
+            .fetch_reply_page(
+                &txn, storage, topic_id, &filter, statuses, &security, &locale,
+            )
             .await?;
         let reply_ids: Vec<Uuid> = replies.iter().map(|reply| reply.id).collect();
-        let txn = super::revision::begin_localized_quote_read(&self.db).await?;
         let bodies_map = Self::load_bodies_map_in(&txn, storage, &reply_ids).await?;
         let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
             &txn,
@@ -269,6 +281,9 @@ impl ReplyService {
         )
         .await?;
         txn.commit().await?;
+        let solution_reply_id = self
+            .load_solution_reply_id_for_topic(storage, topic_id)
+            .await?;
         let vote_summaries = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
             .reply_vote_summaries(storage, &reply_ids, security.user_id)
@@ -288,6 +303,7 @@ impl ReplyService {
                     &locale,
                     fallback_locale.as_deref(),
                     &security,
+                    self.publication.as_ref(),
                 )
             })
             .collect::<ForumResult<Vec<_>>>()?;
@@ -394,11 +410,13 @@ impl ReplyService {
     /// including callers that request explicit statuses.
     async fn fetch_reply_page(
         &self,
+        conn: &impl ConnectionTrait,
         storage: StorageScope,
         topic_id: Uuid,
         filter: &ListRepliesFilter,
         statuses: Option<&[ReplyStatus]>,
         security: &SecurityContext,
+        locale: &str,
     ) -> ForumResult<ReplyPage<forum_reply::Model>> {
         // The 100-item cap must hold at the owner boundary, not only at DTO
         // deserialization: Rust callers can construct the filter directly.
@@ -418,7 +436,54 @@ impl ReplyService {
             query = query.filter(condition);
         }
 
+        let scope = if let Some(policy) = self.publication.as_ref() {
+            use sea_orm::sea_query::Query;
+            use sha2::{Digest, Sha256};
+            let channel = policy.channel_scope().ok_or_else(|| {
+                ForumError::Validation("Forum reply Channel proof unavailable".into())
+            })?;
+            let candidates = policy.exact_candidates(locale);
+            let translated = Query::select()
+                .column(forum_reply_body::Column::ReplyId)
+                .from(forum_reply_body::Entity)
+                .and_where(storage.predicate::<forum_reply_body::Entity>())
+                .and_where(forum_reply_body::Column::Locale.is_in(candidates.clone()))
+                .to_owned();
+            query = query.filter(forum_reply::Column::Id.in_subquery(translated));
+            let status_keys =
+                statuses.map(|values| values.iter().map(ToString::to_string).collect::<Vec<_>>());
+            let scope = serde_json::to_vec(&(
+                storage.for_adapter(),
+                topic_id,
+                security.user_id,
+                status_keys,
+                locale,
+                channel.channel_id,
+                channel.revision,
+                candidates,
+                policy.enabled_locales().collect::<Vec<_>>(),
+            ))
+            .map_err(|error| ForumError::Validation(error.to_string()))?;
+            Some(hex::encode(Sha256::digest(scope)))
+        } else {
+            None
+        };
+
         if let Some(raw) = filter.after.as_deref() {
+            let raw = match scope.as_deref() {
+                Some(scope) if raw.len() <= ReplyCursor::MAX_TOKEN_LEN => raw
+                    .strip_prefix(scope)
+                    .and_then(|raw| raw.strip_prefix('.'))
+                    .ok_or_else(|| {
+                        ForumError::Validation("Forum reply list cursor scope mismatch".into())
+                    })?,
+                Some(_) => {
+                    return Err(ForumError::Validation(
+                        "Forum reply list cursor is invalid".into(),
+                    ));
+                }
+                None => raw,
+            };
             let after = ReplyCursor::decode(raw)?;
             query = query.filter(
                 Condition::any()
@@ -435,7 +500,7 @@ impl ReplyService {
             .order_by_asc(forum_reply::Column::CreatedAt)
             .order_by_asc(forum_reply::Column::Id)
             .limit(per_page + 1)
-            .all(&self.db)
+            .all(conn)
             .await?;
 
         let has_next_page = replies.len() as u64 > per_page;
@@ -444,13 +509,15 @@ impl ReplyService {
             let last = replies.last().ok_or_else(|| {
                 ForumError::Validation("Reply page reported a next page without rows".to_string())
             })?;
-            Some(
-                ReplyCursor {
-                    created_at: last.created_at,
-                    id: last.id,
-                }
-                .encode(),
-            )
+            let token = ReplyCursor {
+                created_at: last.created_at,
+                id: last.id,
+            }
+            .encode();
+            Some(match scope {
+                Some(scope) => format!("{scope}.{token}"),
+                None => token,
+            })
         } else {
             None
         };
@@ -547,12 +614,26 @@ fn to_reply_response(
     locale: &str,
     fallback_locale: Option<&str>,
     security: &SecurityContext,
+    publication: Option<&rustok_api::SiteLocaleAdmission>,
 ) -> ForumResult<ReplyResponse> {
     ensure_reply_readable(&reply, security)?;
-    let resolved = resolve_reply_body(&bodies, locale, fallback_locale);
-    let body = resolved
-        .item
-        .ok_or_else(|| ForumError::Validation("Forum reply body is unavailable".to_string()))?;
+    let (body, effective_locale) = if let Some(policy) = publication {
+        policy
+            .select_exact(locale, &bodies, |body| body.locale.as_str())
+            .ok_or(ForumError::ReplyNotFound(reply.id))?
+    } else {
+        let resolved = resolve_reply_body(&bodies, locale, fallback_locale);
+        (
+            resolved.item.ok_or_else(|| {
+                ForumError::Validation("Forum reply body is unavailable".to_string())
+            })?,
+            resolved.effective_locale,
+        )
+    };
+    let mut available_locales = available_locales_from(&bodies, |body| body.locale.as_str());
+    if let Some(policy) = publication {
+        available_locales.retain(|locale| policy.admits(locale));
+    }
     let revision = quote_revision_ids.get(&(reply.id, body.locale.clone()));
     let saved_quotes = revision
         .and_then(|id| saved_quote_references.get(id))
@@ -567,8 +648,8 @@ fn to_reply_response(
         id: reply.id,
         requested_locale: locale.to_string(),
         locale: locale.to_string(),
-        effective_locale: resolved.effective_locale,
-        available_locales: available_locales_from(&bodies, |body| body.locale.as_str()),
+        effective_locale,
+        available_locales,
         topic_id: reply.topic_id,
         author_id: reply.author_id,
         content: content.view,

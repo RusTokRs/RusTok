@@ -213,6 +213,24 @@ pub trait ForumTaxonomyPort: Send + Sync {
         fallback_locale: Option<&str>,
     ) -> Result<Vec<ForumTaxonomyCategorySnapshot>, ForumError>;
 
+    /// Exact selected publication projection. The owner validates complete
+    /// requested identity/hierarchy coverage before excluding rows without
+    /// a configured saved translation. Missing returned IDs denote only
+    /// unavailable publication language, never an anonymous fallback.
+    async fn load_scoped_categories_for_publication(
+        &self,
+        _conn: ForumTaxonomyConnection<'_>,
+        _tenant_id: Uuid,
+        _category_ids: &[Uuid],
+        _locale: &str,
+        _policy: &rustok_api::SiteLocaleAdmission,
+    ) -> Result<Vec<ForumTaxonomyCategorySnapshot>, ForumError> {
+        Err(ForumError::capability_unavailable(
+            "taxonomy",
+            "FORUM_CATEGORY_PUBLICATION_UNAVAILABLE",
+        ))
+    }
+
     /// Loads the localized copy of a single category term in transaction.
     async fn load_category_locale_copy_in_tx(
         &self,
@@ -253,6 +271,21 @@ pub trait ForumTaxonomyPort: Send + Sync {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> Result<HashMap<Uuid, String>, ForumError>;
+
+    /// Selected Channel names have no unrelated or anonymous native fallback.
+    async fn resolve_term_names_for_publication(
+        &self,
+        _conn: ForumTaxonomyConnection<'_>,
+        _tenant_id: Uuid,
+        _term_ids: &[Uuid],
+        _locale: &str,
+        _policy: &rustok_api::SiteLocaleAdmission,
+    ) -> Result<HashMap<Uuid, String>, ForumError> {
+        Err(ForumError::capability_unavailable(
+            "taxonomy",
+            "FORUM_TAXONOMY_PUBLICATION_NAMES_UNAVAILABLE",
+        ))
+    }
 
     /// Ensures topic tag terms exist in taxonomy in transaction, returning term UUIDs.
     async fn ensure_tags_in_tx(

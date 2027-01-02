@@ -19,7 +19,7 @@ const graphql = read(graphqlPath);
 
 for (const marker of [
   "async fn forum_unread_topics(",
-  ".list_topics_with_unread(",
+  ".list_authenticated_owner_visible_with_unread_audience_context(",
   ".await?;\n        observe_unread_topic_locale_resolution(&page.items);\n        observe_unread_topic_activity(&page.items);",
   "rustok_forum_graphql_unread_topic_state_total",
   '&["state"]',

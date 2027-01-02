@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rustok_api::{Action, Resource, StorageScope};
@@ -21,6 +21,7 @@ use crate::services::subscription::SubscriptionService;
 pub(in crate::services) struct CategoryTaxonomyReadService {
     db: DatabaseConnection,
     port: Arc<dyn ForumTaxonomyPort>,
+    publication: Option<rustok_api::SiteLocaleAdmission>,
 }
 
 pub(in crate::services) struct CategoryTaxonomyListFilter<'a> {
@@ -49,7 +50,16 @@ impl CategoryTaxonomyReadService {
         Self {
             db,
             port: Arc::new(NoopForumTaxonomyPort),
+            publication: None,
         }
+    }
+
+    pub(in crate::services) fn with_publication_locales(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.publication = policy.cloned();
+        self
     }
 
     pub(in crate::services) fn with_port(mut self, port: Arc<dyn ForumTaxonomyPort>) -> Self {
@@ -83,6 +93,7 @@ impl CategoryTaxonomyReadService {
             security.user_id,
             locale,
             fallback_locale,
+            self.publication.as_ref(),
         )
         .await
     }
@@ -165,29 +176,28 @@ impl CategoryTaxonomyReadService {
             return Ok(Vec::new());
         }
 
-        let projections = self
-            .port
-            .load_scoped_categories(
-                (&self.db).into(),
-                storage.for_adapter(),
-                Some(&category_ids),
-                locale,
-                fallback_locale,
-            )
-            .await?;
-        let projection_by_id = projections
-            .into_iter()
-            .map(|projection| (projection.id, projection))
-            .collect::<HashMap<_, _>>();
+        let projection_by_id = load_visible_category_projections(
+            self.port.as_ref(),
+            &self.db,
+            storage,
+            &category_ids,
+            locale,
+            fallback_locale,
+            self.publication.as_ref(),
+        )
+        .await?;
 
         let subscription_flags = SubscriptionService::new(self.db.clone())
             .category_subscription_flags(storage, &category_ids, user_id)
             .await?;
         let mut items = Vec::with_capacity(categories.len());
         for category in categories {
-            let projection = projection_by_id
-                .get(&category.id)
-                .ok_or_else(|| missing_projection(category.id))?;
+            let Some(projection) = projection_by_id.get(&category.id) else {
+                if self.publication.is_some() {
+                    continue;
+                }
+                return Err(missing_projection(category.id));
+            };
 
             items.push(CategoryListItem {
                 id: category.id,
@@ -223,25 +233,26 @@ pub(super) async fn project_selected_category(
     user_id: Option<Uuid>,
     locale: &str,
     fallback_locale: Option<&str>,
+    publication: Option<&rustok_api::SiteLocaleAdmission>,
 ) -> ForumResult<CategoryResponse> {
     let category_id = category.id;
-    let mut projections = port
-        .load_scoped_categories(
-            conn.as_forum_taxonomy_connection(),
-            storage.for_adapter(),
-            Some(&[category_id]),
-            locale,
-            fallback_locale,
-        )
-        .await?;
-    let projection = projections
-        .pop()
-        .ok_or_else(|| missing_projection(category_id))?;
-    if !projections.is_empty() || projection.id != category_id {
-        return Err(ForumError::Validation(
-            "Forum category Taxonomy projection returned an inconsistent identity".to_string(),
-        ));
-    }
+    let mut projections = load_visible_category_projections(
+        port,
+        conn,
+        storage,
+        &[category_id],
+        locale,
+        fallback_locale,
+        publication,
+    )
+    .await?;
+    let projection = projections.remove(&category_id).ok_or_else(|| {
+        if publication.is_some() {
+            ForumError::CategoryNotFound(category_id)
+        } else {
+            missing_projection(category_id)
+        }
+    })?;
     let is_subscribed =
         SubscriptionService::category_subscription_flags_on(conn, storage, &[category_id], user_id)
             .await?
@@ -267,6 +278,164 @@ pub(super) async fn project_selected_category(
         moderated: category.moderated,
         is_subscribed,
     })
+}
+
+pub(in crate::services) async fn load_category_projections(
+    port: &dyn ForumTaxonomyPort,
+    conn: &(impl ConnectionTrait + AsForumTaxonomyConnection),
+    storage: StorageScope,
+    ids: &[Uuid],
+    locale: &str,
+    fallback_locale: Option<&str>,
+    publication: Option<&rustok_api::SiteLocaleAdmission>,
+) -> ForumResult<HashMap<Uuid, crate::ForumTaxonomyCategorySnapshot>> {
+    let requested = ids.iter().copied().collect::<HashSet<_>>();
+    if requested.len() != ids.len() || ids.iter().any(Uuid::is_nil) {
+        return Err(ForumError::Validation(
+            "Forum Category projection identity is invalid".into(),
+        ));
+    }
+    let rows = if let Some(policy) = publication {
+        if !policy
+            .channel_scope()
+            .is_some_and(|scope| scope.tenant_id == storage.for_adapter())
+            || policy.exact_candidates(locale).is_empty()
+        {
+            return Err(ForumError::Validation(
+                "Forum Category publication scope mismatch".into(),
+            ));
+        }
+        port.load_scoped_categories_for_publication(
+            conn.as_forum_taxonomy_connection(),
+            storage.for_adapter(),
+            ids,
+            locale,
+            policy,
+        )
+        .await?
+    } else {
+        port.load_scoped_categories(
+            conn.as_forum_taxonomy_connection(),
+            storage.for_adapter(),
+            Some(ids),
+            locale,
+            fallback_locale,
+        )
+        .await?
+    };
+    let mut result = HashMap::with_capacity(rows.len());
+    for row in rows {
+        if !requested.contains(&row.id) || result.contains_key(&row.id) {
+            return Err(ForumError::Validation(
+                "Forum Category projection returned duplicate or foreign identity".into(),
+            ));
+        }
+        if publication.is_some_and(|policy| {
+            rustok_api::RuntimeLocale::new(locale)
+                .ok()
+                .as_ref()
+                .map(rustok_api::RuntimeLocale::as_str)
+                != Some(row.requested_locale.as_str())
+                || row.available_locales.iter().any(|tag| !policy.admits(tag))
+                || !policy
+                    .select_exact(locale, &row.available_locales, String::as_str)
+                    .is_some_and(|(_, selected)| selected == row.effective_locale)
+        }) {
+            return Err(ForumError::Validation(
+                "Forum Category projection returned an unadmitted language".into(),
+            ));
+        }
+        result.insert(row.id, row);
+    }
+    if publication.is_none() && result.len() != requested.len() {
+        return Err(ForumError::Validation(
+            "Forum Taxonomy Category projection is missing (identity coverage is incomplete)"
+                .into(),
+        ));
+    }
+    Ok(result)
+}
+
+/// Flat and selected reads must agree with the tree: a descendant below a
+/// category without an admitted saved translation is not promoted to a root.
+/// Walk the canonical parent frontier in bounded batches; no guessed ancestry.
+async fn load_visible_category_projections(
+    port: &dyn ForumTaxonomyPort,
+    conn: &(impl ConnectionTrait + AsForumTaxonomyConnection),
+    storage: StorageScope,
+    ids: &[Uuid],
+    locale: &str,
+    fallback_locale: Option<&str>,
+    publication: Option<&rustok_api::SiteLocaleAdmission>,
+) -> ForumResult<HashMap<Uuid, crate::ForumTaxonomyCategorySnapshot>> {
+    let mut projected = load_category_projections(
+        port,
+        conn,
+        storage,
+        ids,
+        locale,
+        fallback_locale,
+        publication,
+    )
+    .await?;
+    let Some(policy) = publication else {
+        return Ok(projected);
+    };
+    let mut admitted_parents = projected
+        .iter()
+        .map(|(id, item)| (*id, item.parent_id))
+        .collect::<HashMap<_, _>>();
+    let mut attempted = ids.iter().copied().collect::<HashSet<_>>();
+    for _ in 0..=crate::dto::MAX_FORUM_CATEGORY_TREE_DEPTH {
+        let pending = admitted_parents
+            .values()
+            .filter_map(|parent| *parent)
+            .filter(|id| !attempted.contains(id))
+            .collect::<HashSet<_>>();
+        if pending.is_empty() {
+            break;
+        }
+        let pending = pending.into_iter().collect::<Vec<_>>();
+        attempted.extend(pending.iter().copied());
+        let ancestors = load_category_projections(
+            port,
+            conn,
+            storage,
+            &pending,
+            locale,
+            fallback_locale,
+            Some(policy),
+        )
+        .await?;
+        admitted_parents.extend(ancestors.into_iter().map(|(id, item)| (id, item.parent_id)));
+    }
+
+    let mut unavailable = HashSet::new();
+    for id in projected.keys() {
+        let mut cursor = Some(*id);
+        let mut visited = HashSet::new();
+        while let Some(current) = cursor {
+            if !visited.insert(current)
+                || visited.len() > crate::dto::MAX_FORUM_CATEGORY_TREE_DEPTH + 1
+            {
+                return Err(ForumError::Validation(
+                    "Forum Category publication ancestry is invalid".into(),
+                ));
+            }
+            let Some(parent) = admitted_parents.get(&current) else {
+                if !attempted.contains(&current) {
+                    return Err(ForumError::Validation(
+                        "Forum Category publication ancestry exceeds its bound".into(),
+                    ));
+                }
+                unavailable.insert(*id);
+                break;
+            };
+            cursor = *parent;
+        }
+    }
+    projected.retain(|id, _| !unavailable.contains(id));
+    Ok(projected)
 }
 
 fn visible_categories_query(

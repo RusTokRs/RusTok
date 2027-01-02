@@ -20,9 +20,7 @@ const visibility = read(
 const owner = read(
   'crates/modules/rustok-forum/src/services/category_audience_read.rs',
 );
-const ownerInline = read(
-  'crates/modules/rustok-forum/src/services/category_audience_read_inline.rs',
-);
+const ownerInline = owner;
 const services = read('crates/modules/rustok-forum/src/services/mod.rs');
 const lib = read('crates/modules/rustok-forum/src/lib.rs');
 const rest = read('crates/modules/rustok-forum/src/controllers/categories.rs');
@@ -89,6 +87,27 @@ requireText(
   'tree_authenticated_owner_visible_with_audience_context',
   'exact category tree',
 );
+const categoryRead = read('crates/modules/rustok-forum/src/services/category_taxonomy_read.rs');
+const treeRead = read('crates/modules/rustok-forum/src/services/category_taxonomy_tree_read.rs');
+const taxonomy = read('crates/modules/rustok-taxonomy/src/owner_category_read.rs');
+for (const marker of ['load_scoped_categories_for_publication(', '.select_exact(', 'load_visible_category_projections(', 'admitted_parents', 'projected.retain(|id, _| !unavailable.contains(id))']) {
+  requireText(categoryRead, marker, 'selected Category owner');
+}
+for (const marker of ['load_category_projections(', '.load_category_parents(', 'validate_category_parent_projection(', 'if !canonical.contains_key(&id)', 'categories.retain(']) {
+  requireText(treeRead, marker, 'complete hierarchy before language pruning');
+}
+requireText(taxonomy, 'load_scoped_categories_for_publication_in', 'strict Taxonomy selected publication');
+requireText(taxonomy, 'Taxonomy Category publication identity coverage is incomplete', 'strict coverage before language exclusion');
+requireText(owner, 'self.validate_publication(storage, &locale, Some(&context))?', 'selected authenticated Category proof');
+const listOwner = owner.slice(owner.indexOf('async fn list_visible('), owner.indexOf('pub async fn tree_authenticated_owner_visible_with_audience_context('));
+if (listOwner.includes('if candidates.is_empty()')) throw new Error('selected list must scan past an empty language-filtered raw batch');
+const seo = read('crates/modules/rustok-forum/src/seo_audience_targets.rs');
+requireText(seo, 'public_discovery(runtime).with_publication_locales(publication)', 'SEO shared selected owner');
+
+for (const source of [graphql, nativeAdapter]) {
+  requireText(source, 'ForumPublicationLocale::admit(', 'shared storefront publication admission');
+  requireText(source, '.with_publication_locales(publication.policy())', 'shared selected Category projection');
+}
 requireText(
   owner,
   'visible_total',
@@ -111,8 +130,8 @@ requireText(
 );
 requireText(
   services,
-  'include!("category_audience_read_inline.rs")',
-  'category read inline composition',
+  'mod category_audience_read;',
+  'canonical category read module composition',
 );
 requireText(
   services,
@@ -173,7 +192,7 @@ requireText(
 );
 requireText(
   graphqlAdapter,
-  'forumStorefrontCategories',
+  'forumStorefrontCategoryTree',
   'canonical GraphQL storefront category request',
 );
 requireText(
@@ -208,6 +227,11 @@ for (const key of [
   'list_items_and_total_share_exact_allowed_sequence',
   'tree_prunes_denied_nodes_before_output',
   'tree_total_and_max_depth_recomputed_after_pruning',
+  'selected_channel_language_before_category_copy',
+  'strict_taxonomy_identity_and_hierarchy_before_language_filter',
+  'selected_tree_list_detail_prune_untranslated_ancestors',
+  'category_list_scans_past_empty_raw_language_batch',
+  'seo_uses_same_selected_public_discovery_owner',
   'rest_category_list_uses_exact_owner',
   'rest_selected_category_uses_exact_owner',
   'rest_category_tree_uses_exact_owner',

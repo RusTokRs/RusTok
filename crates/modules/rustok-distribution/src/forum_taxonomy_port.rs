@@ -294,6 +294,20 @@ impl ForumTaxonomyPort for NativeForumTaxonomyPort {
         Ok(categories.into_iter().map(snapshot).collect())
     }
 
+    async fn load_scoped_categories_for_publication(
+        &self,
+        conn: ForumTaxonomyConnection<'_>,
+        tenant_id: Uuid,
+        category_ids: &[Uuid],
+        locale: &str,
+        policy: &rustok_api::SiteLocaleAdmission,
+    ) -> Result<Vec<ForumTaxonomyCategorySnapshot>, ForumError> {
+        let categories = on_connection!(conn, db => TaxonomyOwnerCategoryReader::load_scoped_categories_for_publication_in(
+            db, tenant_id, TaxonomyScopeType::Module, Some(FORUM_MODULE_SLUG), category_ids, locale, policy,
+        ).await.map_err(map_error))?;
+        Ok(categories.into_iter().map(snapshot).collect())
+    }
+
     async fn load_category_locale_copy_in_tx(
         &self,
         txn: &DatabaseTransaction,
@@ -380,6 +394,36 @@ impl ForumTaxonomyPort for NativeForumTaxonomyPort {
         fallback_locale: Option<&str>,
     ) -> Result<HashMap<Uuid, String>, ForumError> {
         on_connection!(conn, db => self.taxonomy.resolve_term_names_in(db, tenant_id, term_ids, locale, fallback_locale).await.map_err(map_error))
+    }
+
+    async fn resolve_term_names_for_publication(
+        &self,
+        conn: ForumTaxonomyConnection<'_>,
+        tenant_id: Uuid,
+        term_ids: &[Uuid],
+        locale: &str,
+        policy: &rustok_api::SiteLocaleAdmission,
+    ) -> Result<HashMap<Uuid, String>, ForumError> {
+        let candidates = policy.exact_candidates(locale);
+        if !policy
+            .channel_scope()
+            .is_some_and(|scope| scope.tenant_id == tenant_id)
+            || candidates.is_empty()
+        {
+            return Err(ForumError::Validation(
+                "Forum Taxonomy publication scope mismatch".into(),
+            ));
+        }
+        let names = on_connection!(conn, db => rustok_taxonomy::TaxonomyOwnerReader::load_term_names_in(
+            db, tenant_id, TaxonomyTermKind::Tag, term_ids,
+        ).await.map_err(map_error))?;
+        Ok(names
+            .into_iter()
+            .filter_map(|(id, term)| {
+                term.resolve_exact_name_for_locale_chain(&candidates)
+                    .map(|name| (id, name.to_owned()))
+            })
+            .collect())
     }
 
     async fn ensure_tags_in_tx(

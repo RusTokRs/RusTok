@@ -31,7 +31,7 @@
 
 ## Domain Collaborations
 
-- Registers selected platform domain modules into the registry. Social Graph is gated by `mod-social_graph` (required by Profiles); Flex by `mod-flex` (required by Docs); Forum selects Media without forcing Page Builder.
+- Registers selected platform domain modules into the registry. Social Graph is gated by `mod-social_graph` (required by Profiles); Flex by `mod-flex` (required by Docs); Forum selects Media without forcing Page Builder. The native Forum Taxonomy adapter selects publication tag names from the shared Tag vocabulary projection on the supplied connection and refuses unrelated language fallbacks. The selected Category copy uses the same strict Taxonomy owner materializer, validating complete requested IDs before omitting unavailable localized copy.
 - Bridges product indices when `mod-product` feature is enabled.
 - Retains explicitly registered Product Taxonomy factories; the serving host materializes the default selected Product Taxonomy binding after Category lifecycle cleanup is composed. Declaration-only distribution does not publish a cleanup-less native factory.
 - Bridges inventory stock index when `mod-inventory` feature is enabled.

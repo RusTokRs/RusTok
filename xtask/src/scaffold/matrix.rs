@@ -235,7 +235,7 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         "case": GENERATED_API_TEST,
         "fixture": GENERATED_API_FIXTURE,
         "operation": DRAFT_CHECK,
-        "comparison_negative": { "command": [DRAFT_CHECK, &["--parity"]].concat(),
+        "comparison_negative": { "command": ([DRAFT_CHECK, &["--parity"]].concat()),
             "expected_failure": "response field mismatch" },
         "database": if postgres {
             "disposable in-memory SQLite and two exclusively created PostgreSQL databases"

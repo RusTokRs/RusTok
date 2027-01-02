@@ -209,12 +209,18 @@ async fn storefront_forum_native(
                     "forum/storefront-data requires TransactionalEventBus in host runtime context",
                 )
             })?;
-        let effective_locale = normalize_locale(
-            locale
-                .as_deref()
-                .or(Some(request.locale.as_str()))
-                .or(Some(tenant.default_locale.as_str())),
-        );
+        let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+            .await
+            .ok();
+        let publication = rustok_forum::ForumPublicationLocale::admit(
+            storage,
+            Some(&request),
+            admission.as_ref(),
+            locale.as_deref(),
+        )
+        .ok_or_else(|| ServerFnError::new("Forum publication language is unavailable"))?;
+        let effective_locale = publication.requested().to_owned();
+        let default_locale = publication.default_locale();
         let db = runtime_ctx.db_clone();
         let audience_facts = runtime_ctx.shared_get::<SharedForumAudienceFactsPort>();
         // Page sizes are the tenant's own settings, resolved through the owner accessor the
@@ -238,7 +244,8 @@ async fn storefront_forum_native(
             None => ForumCategoryAudienceReadService::new(db.clone()),
         }
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
-        .with_settings_providers(settings_providers.clone());
+        .with_settings_providers(settings_providers.clone())
+        .with_publication_locales(publication.policy());
         let topic_audience_service = match audience_facts.clone() {
             Some(facts) => ForumTopicAudienceReadService::with_audience_facts(
                 db.clone(),
@@ -249,7 +256,8 @@ async fn storefront_forum_native(
         }
         .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
-        .with_settings_providers(settings_providers.clone());
+        .with_settings_providers(settings_providers.clone())
+        .with_publication_locales(publication.policy());
         let topic_audience_list_service = match audience_facts.clone() {
             Some(facts) => ForumTopicAudienceListService::with_audience_facts(
                 db.clone(),
@@ -260,7 +268,8 @@ async fn storefront_forum_native(
         }
         .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
-        .with_settings_providers(settings_providers.clone());
+        .with_settings_providers(settings_providers.clone())
+        .with_list_publication(publication.policy());
         let reply_audience_service = match audience_facts.clone() {
             Some(facts) => ForumReplyAudienceReadService::with_audience_facts(
                 db.clone(),
@@ -270,7 +279,8 @@ async fn storefront_forum_native(
             None => ForumReplyAudienceReadService::new(db.clone(), event_bus.clone()),
         }
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
-        .with_settings_providers(settings_providers.clone());
+        .with_settings_providers(settings_providers.clone())
+        .with_publication_locales(publication.policy());
         let read_state_service = match audience_facts {
             Some(facts) => ForumStorefrontReadStateService::with_audience_facts(
                 db.clone(),
@@ -281,7 +291,8 @@ async fn storefront_forum_native(
         }
         .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
-        .with_settings_providers(settings_providers.clone());
+        .with_settings_providers(settings_providers.clone())
+        .with_list_publication(publication.policy());
         let channel_slug = request.channel_slug.as_deref();
 
         let category_tree = if let Some(auth) = auth.as_ref() {
@@ -303,7 +314,7 @@ async fn storefront_forum_native(
                     audience_context,
                     CategoryTreeQuery {
                         locale: Some(effective_locale.clone()),
-                        fallback_locale: Some(tenant.default_locale.clone()),
+                        fallback_locale: Some(default_locale.to_owned()),
                     },
                 )
                 .await
@@ -313,7 +324,7 @@ async fn storefront_forum_native(
                 .tree_public_storefront_visible_with_locale_fallback(
                     storage,
                     effective_locale.as_str(),
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                 )
                 .await
                 .map_err(server_error)?
@@ -345,7 +356,7 @@ async fn storefront_forum_native(
                     &request,
                     topic_id,
                     effective_locale.as_str(),
-                    tenant.default_locale.as_str(),
+                    default_locale,
                 )
                 .await?
             }
@@ -365,7 +376,7 @@ async fn storefront_forum_native(
                     &request,
                     category_id,
                     effective_locale.as_str(),
-                    tenant.default_locale.as_str(),
+                    default_locale,
                 )
                 .await?
             }
@@ -409,7 +420,7 @@ async fn storefront_forum_native(
                         security,
                         audience_context,
                         topic_filter,
-                        Some(tenant.default_locale.as_str()),
+                        Some(default_locale),
                         selection.unread_only,
                     )
                     .await
@@ -434,7 +445,7 @@ async fn storefront_forum_native(
                     .list_public_storefront_visible_with_locale_fallback(
                         storage,
                         topic_filter,
-                        Some(tenant.default_locale.as_str()),
+                        Some(default_locale),
                         channel_slug,
                     )
                     .await
@@ -476,7 +487,7 @@ async fn storefront_forum_native(
                 &request,
                 topic_id,
                 effective_locale.as_str(),
-                tenant.default_locale.as_str(),
+                default_locale,
             )
             .await?;
         }
@@ -510,7 +521,7 @@ async fn storefront_forum_native(
                             after: None,
                             per_page: replies_per_page,
                         },
-                        Some(tenant.default_locale.as_str()),
+                        Some(default_locale),
                         Some(&approved_statuses),
                     )
                     .await
@@ -525,7 +536,7 @@ async fn storefront_forum_native(
                             after: None,
                             per_page: replies_per_page,
                         },
-                        Some(tenant.default_locale.as_str()),
+                        Some(default_locale),
                         channel_slug,
                         Some(&approved_statuses),
                     )
@@ -586,7 +597,7 @@ async fn storefront_forum_native(
                     storefront_member_card_audience(auth.as_ref()),
                     &member_card_user_ids,
                     Some(effective_locale.as_str()),
-                    Some(tenant.default_locale.as_str()),
+                    Some(default_locale),
                 )
                 .await
                 .map_err(server_error)?
@@ -1530,7 +1541,8 @@ async fn storefront_category_route_native(
             None => ForumCategoryAudienceReadService::new(db),
         }
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
-        .with_settings_providers(settings_providers);
+        .with_settings_providers(settings_providers)
+        .with_publication_locales(publication.policy());
         let visible = if let Some(auth) = auth.as_ref() {
             let security =
                 SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
@@ -2050,6 +2062,9 @@ async fn storefront_reply_current_revision_native(
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
+        if !forum_channel_enabled(&runtime_ctx, tenant.id, &request).await? {
+            return Ok(None);
+        }
         let event_bus = runtime_ctx
             .shared_get::<TransactionalEventBus>()
             .ok_or_else(|| {
@@ -2059,12 +2074,18 @@ async fn storefront_reply_current_revision_native(
             })?;
         let reply_id = uuid::Uuid::parse_str(reply_id.trim())
             .map_err(|_| ServerFnError::new("reply_id must be a valid UUID"))?;
-        let effective_locale = normalize_locale(
-            locale
-                .as_deref()
-                .or(Some(request.locale.as_str()))
-                .or(Some(tenant.default_locale.as_str())),
-        );
+        let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+            .await
+            .ok();
+        let Some(publication) = rustok_forum::ForumPublicationLocale::admit(
+            storage,
+            Some(&request),
+            admission.as_ref(),
+            locale.as_deref(),
+        ) else {
+            return Ok(None);
+        };
+        let effective_locale = publication.requested().to_owned();
         let db = runtime_ctx.db_clone();
         let audience_facts = runtime_ctx.shared_get::<SharedForumAudienceFactsPort>();
         let reply_audience_service = match audience_facts {
@@ -2076,7 +2097,8 @@ async fn storefront_reply_current_revision_native(
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
         .with_settings_providers(super::native_server_adapter::forum_settings_providers(
             &runtime_ctx,
-        ));
+        ))
+        .with_publication_locales(publication.policy());
         let approved_statuses = [ReplyStatus::Approved];
         let reply = if let Some(auth) = auth.as_ref() {
             let security =
@@ -2096,7 +2118,7 @@ async fn storefront_reply_current_revision_native(
                     security,
                     context,
                     reply_id,
-                    Some(tenant.default_locale.as_str()),
+                    Some(publication.default_locale()),
                     Some(&approved_statuses),
                 )
                 .await
@@ -2107,7 +2129,7 @@ async fn storefront_reply_current_revision_native(
                     storage,
                     reply_id,
                     effective_locale.as_str(),
-                    Some(tenant.default_locale.as_str()),
+                    Some(publication.default_locale()),
                     request.channel_slug.as_deref(),
                     Some(&approved_statuses),
                 )
@@ -2174,12 +2196,18 @@ async fn storefront_reply_quote_revision_native(
             })?;
         let reply_id = uuid::Uuid::parse_str(reply_id.trim())
             .map_err(|_| ServerFnError::new("reply_id must be a valid UUID"))?;
-        let effective_locale = normalize_locale(
-            locale
-                .as_deref()
-                .or(Some(request.locale.as_str()))
-                .or(Some(tenant.default_locale.as_str())),
-        );
+        let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+            .await
+            .ok();
+        let Some(publication) = rustok_forum::ForumPublicationLocale::admit(
+            storage,
+            Some(&request),
+            admission.as_ref(),
+            locale.as_deref(),
+        ) else {
+            return Ok(None);
+        };
+        let effective_locale = publication.requested().to_owned();
         let db = runtime_ctx.db_clone();
         let audience_facts = runtime_ctx.shared_get::<SharedForumAudienceFactsPort>();
         let reply_audience_service = match audience_facts {
@@ -2191,7 +2219,8 @@ async fn storefront_reply_quote_revision_native(
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
         .with_settings_providers(super::native_server_adapter::forum_settings_providers(
             &runtime_ctx,
-        ));
+        ))
+        .with_publication_locales(publication.policy());
         let approved_statuses = [ReplyStatus::Approved];
         let reply = if let Some(auth) = auth.as_ref() {
             let security = security_context_from_access_token(
@@ -2214,7 +2243,7 @@ async fn storefront_reply_quote_revision_native(
                     security,
                     context,
                     reply_id,
-                    Some(tenant.default_locale.as_str()),
+                    Some(publication.default_locale()),
                     Some(&approved_statuses),
                 )
                 .await
@@ -2225,7 +2254,7 @@ async fn storefront_reply_quote_revision_native(
                     storage,
                     reply_id,
                     effective_locale.as_str(),
-                    Some(tenant.default_locale.as_str()),
+                    Some(publication.default_locale()),
                     request.channel_slug.as_deref(),
                     Some(&approved_statuses),
                 )

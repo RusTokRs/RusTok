@@ -39,9 +39,44 @@ pub struct ForumCategoryAudiencePage {
 pub struct ForumCategoryAudienceReadService {
     category_service: CategoryService,
     visibility: ForumCategoryAudienceVisibilityService,
+    publication: Option<rustok_api::SiteLocaleAdmission>,
 }
 
 impl ForumCategoryAudienceReadService {
+    pub fn with_publication_locales(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.category_service = self.category_service.with_publication_locales(policy);
+        self.publication = policy.cloned();
+        self
+    }
+
+    fn validate_publication(
+        &self,
+        storage: StorageScope,
+        locale: &str,
+        context: Option<&PortContext>,
+    ) -> ForumResult<()> {
+        if let Some(policy) = &self.publication {
+            if !policy
+                .channel_scope()
+                .is_some_and(|scope| scope.tenant_id == storage.for_adapter())
+                || !policy.admits(locale)
+                || context.is_some_and(|context| {
+                    !context.channel.as_deref().is_some_and(|slug| {
+                        policy.matches_publication(storage.for_adapter(), slug, locale)
+                    })
+                })
+            {
+                return Err(ForumError::Validation(
+                    "Forum Category publication scope mismatch".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(db: DatabaseConnection) -> Self {
         Self::with_optional_audience_facts(db, None)
     }
@@ -71,6 +106,7 @@ impl ForumCategoryAudienceReadService {
         Self {
             category_service: CategoryService::new(db.clone()),
             visibility: ForumCategoryAudienceVisibilityService::new(db, facts_port),
+            publication: None,
         }
     }
 
@@ -120,6 +156,7 @@ impl ForumCategoryAudienceReadService {
     ) -> ForumResult<CategoryResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::Read)?;
         let locale = context_locale(&context, "selected category")?;
+        self.validate_publication(storage, &locale, Some(&context))?;
         let viewer = ForumCategoryAudienceViewer::authenticated(security.clone(), context)?;
         self.get_visible(
             storage,
@@ -140,6 +177,7 @@ impl ForumCategoryAudienceReadService {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<CategoryResponse> {
+        self.validate_publication(storage, locale, None)?;
         self.get_visible(
             storage,
             SecurityContext::public_read(),
@@ -232,6 +270,7 @@ impl ForumCategoryAudienceReadService {
     ) -> ForumResult<ForumCategoryAudiencePage> {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let locale = context_locale(&context, "category list")?;
+        self.validate_publication(storage, &locale, Some(&context))?;
         let viewer = ForumCategoryAudienceViewer::authenticated(security.clone(), context)?;
         self.list_visible(
             storage,
@@ -253,6 +292,7 @@ impl ForumCategoryAudienceReadService {
         per_page: u64,
         fallback_locale: Option<&str>,
     ) -> ForumResult<ForumCategoryAudiencePage> {
+        self.validate_publication(storage, locale, None)?;
         self.list_visible(
             storage,
             SecurityContext::public_read(),
@@ -314,10 +354,6 @@ impl ForumCategoryAudienceReadService {
                 )
                 .await?;
 
-            if candidates.is_empty() {
-                break;
-            }
-
             for category in candidates {
                 if self
                     .visibility
@@ -353,6 +389,7 @@ impl ForumCategoryAudienceReadService {
     ) -> ForumResult<CategoryTreeResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let locale = context_locale(&context, "category tree")?;
+        self.validate_publication(storage, &locale, Some(&context))?;
         let viewer = ForumCategoryAudienceViewer::authenticated(security.clone(), context)?;
         query.locale = Some(locale);
 
@@ -460,6 +497,7 @@ impl ForumCategoryAudienceReadService {
     ) -> ForumResult<CategoryResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         let locale = context_locale(&context, "storefront selected category")?;
+        self.validate_publication(storage, &locale, Some(&context))?;
         let viewer = ForumCategoryAudienceViewer::authenticated(security.clone(), context)?;
         self.get_visible(
             storage,
@@ -483,6 +521,7 @@ impl ForumCategoryAudienceReadService {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<CategoryTreeResponse> {
+        self.validate_publication(storage, locale, None)?;
         let security = SecurityContext::public_read();
         enforce_scope(&security, Resource::ForumCategories, Action::List)?;
         // Do not even load Taxonomy rows when the tenant disallows public discovery.

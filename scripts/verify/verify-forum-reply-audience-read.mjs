@@ -157,4 +157,58 @@ if (contract.downstream_task !== 'FORUM-20BG') {
   throw new Error('unexpected downstream task');
 }
 
+// Storefront paths must admit the host Channel proof and pass it to the
+// exact reply owner; the independent authoring entry points do not do so.
+const functionBody = (source, name) => {
+  const start = source.indexOf(`async fn ${name}(`);
+  if (start < 0) throw new Error(`missing ${name}`);
+  const end = source.indexOf('async fn ', start + 9);
+  return source.slice(start, end < 0 ? source.length : end);
+};
+const nativePages = read(
+  'crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_pages.rs',
+);
+for (const [source, name] of [
+  [canonicalGraphql, 'forum_storefront_replies'],
+  [additiveGraphql, 'forum_storefront_audience_replies'],
+  [additiveGraphql, 'load_visible_storefront_reply'],
+  [nativeAdapter, 'storefront_forum_native'],
+  [nativeAdapter, 'storefront_reply_current_revision_native'],
+  [nativeAdapter, 'storefront_reply_quote_revision_native'],
+  [nativePages, 'storefront_forum_reply_page_native'],
+]) {
+  const body = functionBody(source, name);
+  requireText(body, 'ForumPublicationLocale::admit(', `${name} Channel proof`);
+  const ownerStart = body.indexOf('let reply_audience_service =');
+  const owner = ownerStart < 0 ? body : body.slice(ownerStart, body.indexOf(';', ownerStart));
+  requireText(owner, '.with_publication_locales(publication.policy())', `${name} selected reply owner`);
+  if (body.includes('tenant.default_locale')) {
+    throw new Error(`${name} must not reconstruct Tenant language`);
+  }
+}
+const bodyOwner = read('crates/modules/rustok-forum/src/services/reply.rs');
+const fetch = functionBody(bodyOwner, 'fetch_reply_page');
+for (const marker of [
+  'policy.exact_candidates(locale)',
+  'forum_reply::Column::Id.in_subquery(translated)',
+  'channel.channel_id',
+  'channel.revision',
+  'policy.enabled_locales()',
+  'Forum reply list cursor scope mismatch',
+]) requireText(fetch, marker, 'reply selection before keyset paging');
+if (fetch.indexOf('in_subquery(translated)') > fetch.indexOf('.limit(per_page + 1)')) {
+  throw new Error('reply language must be selected before lookahead');
+}
+requireText(bodyOwner, '.select_exact(locale, &bodies,', 'exact saved body selection');
+requireText(bodyOwner, 'quote_revision_ids.get(&(reply.id, body.locale.clone()))', 'selected relation revision');
+for (const key of [
+  'request_bound_channel_policy_before_storefront_read',
+  'exact_saved_body_and_relation_revision_share_snapshot',
+  'filter_exact_candidates_before_keyset_and_lookahead',
+  'cursor_bound_to_channel_revision_and_language_inventory',
+  'independent_owner_read_preserves_saved_languages',
+]) {
+  if (!contract.selected_publication?.[key]) throw new Error(`contract must lock ${key}`);
+}
+
 console.log('forum reply audience read composition verified');

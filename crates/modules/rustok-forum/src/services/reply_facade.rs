@@ -76,6 +76,14 @@ impl ReplyService {
         self
     }
 
+    pub(crate) fn with_publication_locales(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.inner = self.inner.with_publication_locales(policy);
+        self
+    }
+
     pub fn with_taxonomy_port(
         mut self,
         port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,

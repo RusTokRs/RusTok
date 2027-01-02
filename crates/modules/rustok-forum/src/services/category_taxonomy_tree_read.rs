@@ -38,6 +38,7 @@ struct BoundTaxonomyCategory {
 pub(super) struct CategoryTaxonomyTreeReadService {
     db: DatabaseConnection,
     port: Arc<dyn ForumTaxonomyPort>,
+    publication: Option<rustok_api::SiteLocaleAdmission>,
 }
 
 impl CategoryTaxonomyTreeReadService {
@@ -45,7 +46,16 @@ impl CategoryTaxonomyTreeReadService {
         Self {
             db,
             port: Arc::new(NoopForumTaxonomyPort),
+            publication: None,
         }
+    }
+
+    pub(super) fn with_publication_locales(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.publication = policy.cloned();
+        self
     }
 
     pub(super) fn with_port(mut self, port: Arc<dyn ForumTaxonomyPort>) -> Self {
@@ -90,7 +100,7 @@ impl CategoryTaxonomyTreeReadService {
             .iter()
             .map(|category| category.id)
             .collect::<Vec<_>>();
-        let canonical = self
+        let (canonical, parents) = self
             .load_bound_categories(
                 storage,
                 &category_ids,
@@ -98,14 +108,6 @@ impl CategoryTaxonomyTreeReadService {
                 fallback_locale.as_deref(),
             )
             .await?;
-
-        categories.sort_by_key(|category| {
-            // INVARIANT: categories are bounded by load_bound_categories for all category_ids.
-            let projected = canonical
-                .get(&category.id)
-                .expect("canonical projection cardinality checked before tree sort");
-            (projected.parent_id, projected.position, category.id)
-        });
 
         let subscriptions = SubscriptionService::new(self.db.clone())
             .category_subscription_flags(storage, &category_ids, user_id)
@@ -121,6 +123,46 @@ impl CategoryTaxonomyTreeReadService {
             .into_iter()
             .map(|lifecycle| (lifecycle.category_id, lifecycle))
             .collect::<HashMap<_, _>>();
+
+        // Validate lifecycle and hierarchy over ALL identities, not just
+        // the localized subset; hidden translations must not mask corruption.
+        for (id, parent) in &parents {
+            if parent.is_some_and(|parent| lifecycle_by_category.contains_key(&parent))
+                && !lifecycle_by_category.contains_key(id)
+            {
+                return Err(ForumError::Validation(
+                    "Forum category tree contains an active child beneath an archived parent"
+                        .to_string(),
+                ));
+            }
+        }
+        if self.publication.is_some() {
+            categories.retain(|category| {
+                let mut cursor = Some(category.id);
+                while let Some(id) = cursor {
+                    if !canonical.contains_key(&id) {
+                        return false;
+                    }
+                    // Complete acyclic parent projection was checked before filtering.
+                    cursor = parents.get(&id).copied().flatten();
+                }
+                true
+            });
+        }
+        if categories.is_empty() {
+            return Ok(CategoryTreeResponse {
+                roots: Vec::new(),
+                total_nodes: 0,
+                max_depth: 0,
+            });
+        }
+        categories.sort_by_key(|category| {
+            // INVARIANT: categories are bounded by load_bound_categories for all category_ids.
+            let projected = canonical
+                .get(&category.id)
+                .expect("canonical projection cardinality checked before tree sort");
+            (projected.parent_id, projected.position, category.id)
+        });
 
         let mut nodes = HashMap::<Uuid, CategoryTreeNode>::with_capacity(categories.len());
         let mut children_by_parent = HashMap::<Option<Uuid>, Vec<Uuid>>::new();
@@ -230,44 +272,46 @@ impl CategoryTaxonomyTreeReadService {
         forum_category_ids: &[Uuid],
         locale: &str,
         fallback_locale: Option<&str>,
-    ) -> ForumResult<HashMap<Uuid, BoundTaxonomyCategory>> {
-        let unique_forum_ids = forum_category_ids.iter().copied().collect::<HashSet<_>>();
-        let unique_forum_vec = unique_forum_ids.iter().copied().collect::<Vec<_>>();
-        let projected = self
-            .port
-            .load_scoped_categories(
-                (&self.db).into(),
-                storage.for_adapter(),
-                Some(&unique_forum_vec),
-                locale,
-                fallback_locale,
-            )
-            .await?;
-        if projected.len() != unique_forum_ids.len() {
-            return Err(ForumError::Validation(
-                "Forum category tree cutover: Taxonomy Category projection is missing".to_string(),
-            ));
-        }
-
-        let mut result = HashMap::with_capacity(projected.len());
-        let mut parents = HashMap::with_capacity(projected.len());
-        for category in projected {
-            let parent_id = category.parent_id;
-            if !unique_forum_ids.contains(&category.id)
-                || parents.insert(category.id, parent_id).is_some()
-            {
-                return Err(ForumError::Validation(
-                    "Forum category tree projection contains duplicate or foreign identities"
-                        .into(),
-                ));
-            }
-            result.insert(category.id, bind_owner_projection(&category, parent_id));
-        }
+    ) -> ForumResult<(
+        HashMap<Uuid, BoundTaxonomyCategory>,
+        HashMap<Uuid, Option<Uuid>>,
+    )> {
+        let projected = crate::services::category::taxonomy_read::load_category_projections(
+            self.port.as_ref(),
+            &self.db,
+            storage,
+            forum_category_ids,
+            locale,
+            fallback_locale,
+            self.publication.as_ref(),
+        )
+        .await?;
+        let parents = if self.publication.is_some() {
+            // Selected copy may be absent. Authoritative membership and
+            // parent identity still come from the full Taxonomy graph.
+            self.port
+                .load_category_parents((&self.db).into(), storage.for_adapter(), forum_category_ids)
+                .await?
+        } else {
+            projected
+                .iter()
+                .map(|(id, category)| (*id, category.parent_id))
+                .collect()
+        };
         crate::services::category_hierarchy::validate_category_parent_projection(
-            &unique_forum_vec,
+            forum_category_ids,
             &parents,
         )?;
-        Ok(result)
+        let mut result = HashMap::with_capacity(projected.len());
+        for (id, category) in projected {
+            if parents.get(&id).copied() != Some(category.parent_id) {
+                return Err(ForumError::Validation(
+                    "Forum Category tree canonical parent changed between projections".into(),
+                ));
+            }
+            result.insert(id, bind_owner_projection(&category, category.parent_id));
+        }
+        Ok((result, parents))
     }
 }
 

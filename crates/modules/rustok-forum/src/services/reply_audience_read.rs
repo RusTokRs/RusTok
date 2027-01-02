@@ -25,6 +25,7 @@ use super::topic_visibility::ForumTopicVisibilityScope;
 pub struct ForumReplyAudienceReadService {
     reply_service: ReplyService,
     visibility: ForumTopicAudienceVisibilityService,
+    publication: Option<rustok_api::SiteLocaleAdmission>,
 }
 
 impl ForumReplyAudienceReadService {
@@ -38,6 +39,31 @@ impl ForumReplyAudienceReadService {
         facts_port: SharedForumAudienceFactsPort,
     ) -> Self {
         Self::with_optional_audience_facts(db, event_bus, Some(facts_port))
+    }
+
+    pub fn with_publication_locales(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.reply_service = self.reply_service.with_publication_locales(policy);
+        self.publication = policy.cloned();
+        self
+    }
+
+    fn validate_publication(
+        &self,
+        storage: StorageScope,
+        channel: Option<&str>,
+        locale: &str,
+    ) -> ForumResult<()> {
+        if self.publication.as_ref().is_some_and(|p| {
+            !channel.is_some_and(|slug| p.matches_publication(storage.for_adapter(), slug, locale))
+        }) {
+            return Err(ForumError::Validation(
+                "Forum reply publication language scope mismatch".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn with_taxonomy_port(
@@ -62,6 +88,7 @@ impl ForumReplyAudienceReadService {
         Self {
             reply_service: ReplyService::new(db.clone(), event_bus),
             visibility: ForumTopicAudienceVisibilityService::new(db, facts_port),
+            publication: None,
         }
     }
 
@@ -121,6 +148,7 @@ impl ForumReplyAudienceReadService {
         channel_slug: Option<&str>,
         statuses: Option<&[ReplyStatus]>,
     ) -> ForumResult<Option<ReplyResponse>> {
+        self.validate_publication(storage, channel_slug, locale)?;
         let security = SecurityContext::public_read();
         enforce_scope(&security, Resource::ForumReplies, Action::Read)?;
         if !self.visibility.anonymous_reading_allowed(storage).await? {
@@ -188,6 +216,7 @@ impl ForumReplyAudienceReadService {
         let channel_slug = context.channel.clone();
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         self.visibility.validate_viewer_context(storage, &viewer)?;
+        self.validate_publication(storage, channel_slug.as_deref(), &locale)?;
         let reply = match self.reply_service.find_reply(storage, reply_id).await {
             Ok(reply) => reply,
             Err(ForumError::ReplyNotFound(_)) => return Ok(None),
@@ -321,6 +350,14 @@ impl ForumReplyAudienceReadService {
         channel_slug: Option<&str>,
         statuses: Option<&[ReplyStatus]>,
     ) -> ForumResult<ReplyPage<ReplyResponse>> {
+        self.validate_publication(
+            storage,
+            channel_slug,
+            filter
+                .locale
+                .as_deref()
+                .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE),
+        )?;
         let security = SecurityContext::public_read();
         enforce_scope(&security, Resource::ForumReplies, Action::List)?;
         let viewer = ForumTopicAudienceViewer::public();
@@ -376,6 +413,7 @@ impl ForumReplyAudienceReadService {
         let locale = required_context_locale(&context)?;
         let channel_slug = context.channel.clone();
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
+        self.validate_publication(storage, channel_slug.as_deref(), &locale)?;
         let scope =
             ForumTopicVisibilityScope::storefront_for_viewer(channel_slug.as_deref(), true)?;
         let Some(admission) = self

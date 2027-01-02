@@ -29,6 +29,16 @@ pub struct ForumPublicDiscoveryService {
 }
 
 impl ForumPublicDiscoveryService {
+    pub fn with_publication_locales(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.categories = self.categories.with_publication_locales(policy);
+        self.topics = self.topics.with_publication_locales(policy);
+        self.replies = self.replies.with_publication_locales(policy);
+        self
+    }
+
     pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
         self.topics = self.topics.with_flex_runtime(runtime);
         self

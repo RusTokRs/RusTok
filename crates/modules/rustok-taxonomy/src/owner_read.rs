@@ -257,6 +257,16 @@ impl TaxonomyOwnerReader {
         kind: TaxonomyTermKind,
         term_ids: &[Uuid],
     ) -> TaxonomyResult<HashMap<Uuid, TaxonomyOwnerTermNames>> {
+        Self::load_term_names_in(&self.db, tenant_id, kind, term_ids).await
+    }
+
+    /// Same canonical vocabulary projection on the caller's exact connection.
+    pub async fn load_term_names_in<C: ConnectionTrait>(
+        conn: &C,
+        tenant_id: Uuid,
+        kind: TaxonomyTermKind,
+        term_ids: &[Uuid],
+    ) -> TaxonomyResult<HashMap<Uuid, TaxonomyOwnerTermNames>> {
         if term_ids.is_empty() {
             return Ok(HashMap::new());
         }
@@ -265,7 +275,7 @@ impl TaxonomyOwnerReader {
             .filter(taxonomy_term::Column::TenantId.eq(tenant_id))
             .filter(taxonomy_term::Column::Kind.eq(kind))
             .filter(taxonomy_term::Column::Id.is_in(term_ids.to_vec()))
-            .all(&self.db)
+            .all(conn)
             .await?;
         if terms.is_empty() {
             return Ok(HashMap::new());
@@ -275,7 +285,7 @@ impl TaxonomyOwnerReader {
         let translations = taxonomy_term_translation::Entity::find()
             .filter(taxonomy_term_translation::Column::TenantId.eq(tenant_id))
             .filter(taxonomy_term_translation::Column::TermId.is_in(loaded_term_ids))
-            .all(&self.db)
+            .all(conn)
             .await?;
 
         let mut names = terms

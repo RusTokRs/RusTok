@@ -28,6 +28,25 @@ const replyContract = JSON.parse(
   read('crates/modules/rustok-forum/contracts/forum-reply-audience-read.json'),
 );
 
+const ownerList = read('crates/modules/rustok-forum/src/services/topic.rs');
+const readState = read('crates/modules/rustok-forum/src/graphql/storefront_read_state.rs');
+const taxonomy = read('crates/modules/rustok-taxonomy/ports/src/lib.rs');
+const taxonomyAdapter = read('crates/modules/rustok-distribution/src/forum_taxonomy_port.rs');
+const nativeData = nativeAdapter.slice(nativeAdapter.indexOf('async fn storefront_forum_native('), nativeAdapter.indexOf('async fn storefront_topic_read_state_native(') > 0 ? nativeAdapter.indexOf('async fn storefront_topic_read_state_native(') : nativeAdapter.length);
+for (const [label, body] of [['public GraphQL', graphqlQuery], ['personalized GraphQL', readState], ['native', nativeData]]) {
+  for (const marker of ['ForumPublicationLocale::admit(', '.with_list_publication(publication.policy())']) {
+    requireText(body, marker, label + ' selected Channel list');
+  }
+}
+for (const marker of ['policy.matches_publication(storage.for_adapter()', 'forum_topic_translation::Column::Locale.is_in(policy.exact_candidates(&locale))', 'channel.channel_id', 'channel.revision', 'publication.is_none() && filter.search.is_none()', 'policy.select_exact(locale', 'resolve_term_names_for_publication(', 'available_locales.retain(|tag| policy.admits(tag))']) {
+  requireText(ownerList, marker, 'selected owner list');
+}
+requireText(taxonomy, 'resolve_exact_name_for_locale_chain', 'shared Taxonomy exact name contract');
+requireText(taxonomyAdapter, 'TaxonomyOwnerReader::load_term_names_in(', 'selected Taxonomy owner projection');
+requireText(taxonomyAdapter, 'resolve_exact_name_for_locale_chain(&candidates)', 'selected Taxonomy exact names');
+const flags = ['selected_channel_language_before_keyset_and_lookahead', 'selected_exact_saved_translation_before_search_and_metadata', 'cursor_bound_to_channel_identity_and_language_policy_revision', 'selected_tag_names_no_unrelated_fallback', 'independent_owner_inventory_unchanged'];
+for (const flag of flags) if (contract.composition_boundary[flag] !== true) throw new Error('missing selected list contract: ' + flag);
+
 requireText(
   graphqlQuery,
   '.topic_audience_list_service(db.clone(), event_bus.clone())',

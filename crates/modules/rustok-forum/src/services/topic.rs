@@ -379,6 +379,7 @@ pub struct TopicService {
     mention_reader: Option<crate::SharedForumMentionReader>,
     quote_context: Option<rustok_api::PortContext>,
     posting_policy_facts: Option<crate::SharedForumPostingPolicyFactsComposer>,
+    list_publication: Option<rustok_api::SiteLocaleAdmission>,
 }
 
 pub(crate) fn live_topic_rows(
@@ -439,7 +440,16 @@ impl TopicService {
             mention_reader: None,
             quote_context: None,
             posting_policy_facts: None,
+            list_publication: None,
         }
+    }
+
+    pub fn with_list_publication(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.list_publication = policy.cloned();
+        self
     }
 
     pub fn with_flex_runtime(mut self, runtime: Option<ForumTopicFlexRuntime>) -> Self {
@@ -1155,7 +1165,7 @@ impl TopicService {
         fallback_locale: Option<&str>,
     ) -> ForumResult<Vec<crate::dto::TopicTag>> {
         let mut tags = self
-            .load_topic_tag_terms_map(storage, &[topic_id], locale, fallback_locale, None)
+            .load_topic_tag_terms_map(storage, &[topic_id], locale, fallback_locale, None, None)
             .await?;
         Ok(tags.remove(&topic_id).unwrap_or_default())
     }
@@ -1169,6 +1179,7 @@ impl TopicService {
         locale: &str,
         fallback_locale: Option<&str>,
         per_topic_limit: Option<usize>,
+        publication: Option<&rustok_api::SiteLocaleAdmission>,
     ) -> ForumResult<HashMap<Uuid, Vec<crate::dto::TopicTag>>> {
         let relations = storage
             .rows::<forum_topic_tag::Entity>()
@@ -1200,16 +1211,27 @@ impl TopicService {
 
         let mut term_ids = term_ids.into_iter().collect::<Vec<_>>();
         term_ids.sort_unstable();
-        let resolved_names = self
-            .taxonomy_port
-            .resolve_term_names(
-                (&self.db).into(),
-                storage.for_adapter(),
-                &term_ids,
-                locale,
-                fallback_locale,
-            )
-            .await?;
+        let resolved_names = if let Some(policy) = publication {
+            self.taxonomy_port
+                .resolve_term_names_for_publication(
+                    (&self.db).into(),
+                    storage.for_adapter(),
+                    &term_ids,
+                    locale,
+                    policy,
+                )
+                .await?
+        } else {
+            self.taxonomy_port
+                .resolve_term_names(
+                    (&self.db).into(),
+                    storage.for_adapter(),
+                    &term_ids,
+                    locale,
+                    fallback_locale,
+                )
+                .await?
+        };
         Ok(terms_by_topic
             .into_iter()
             .map(|(topic_id, ids)| {
@@ -1444,6 +1466,7 @@ impl TopicService {
         topics: Vec<forum_topic::Model>,
         locale: &str,
         fallback_locale: Option<&str>,
+        publication: Option<&rustok_api::SiteLocaleAdmission>,
     ) -> ForumResult<Vec<TopicListItem>> {
         if topics.is_empty() {
             return Ok(Vec::new());
@@ -1457,6 +1480,7 @@ impl TopicService {
                 locale,
                 fallback_locale,
                 Some(TOPIC_LIST_TAG_PREVIEW_LIMIT),
+                publication,
             )
             .await?;
         let translations_by_topic_id = self
@@ -1500,10 +1524,18 @@ impl TopicService {
                 Default::default()
             };
             for row in rows {
-                metadata_by_topic_id.insert(
-                    row.id,
-                    resolver.resolve(&row.metadata, localized.get(&row.id)),
-                );
+                let metadata = if let Some(policy) = publication {
+                    let Some((_, exact)) = translations_by_topic_id.get(&row.id).and_then(|rows| {
+                        policy.select_exact(locale, rows, |item| item.locale.as_str())
+                    }) else {
+                        continue;
+                    };
+                    AttachedPayloadResolver::new(&schema, &exact, &exact)
+                        .resolve(&row.metadata, localized.get(&row.id))
+                } else {
+                    resolver.resolve(&row.metadata, localized.get(&row.id))
+                };
+                metadata_by_topic_id.insert(row.id, metadata);
             }
         }
         txn.commit().await?;
@@ -1521,12 +1553,31 @@ impl TopicService {
                 .get(&topic.id)
                 .cloned()
                 .unwrap_or_default();
-            let resolved = resolve_by_locale_with_fallback(
-                &localized,
-                locale,
-                fallback_locale,
-                |translation| translation.locale.as_str(),
-            );
+            let resolved = if let Some(policy) = publication {
+                let Some((translation, effective_locale)) =
+                    policy.select_exact(locale, &localized, |translation| {
+                        translation.locale.as_str()
+                    })
+                else {
+                    continue;
+                };
+                rustok_api::locale::ResolvedLocale {
+                    item: Some(translation),
+                    effective_locale,
+                }
+            } else {
+                resolve_by_locale_with_fallback(
+                    &localized,
+                    locale,
+                    fallback_locale,
+                    |translation| translation.locale.as_str(),
+                )
+            };
+            let mut available_locales =
+                available_locales_from(&localized, |translation| translation.locale.as_str());
+            if let Some(policy) = publication {
+                available_locales.retain(|tag| policy.admits(tag));
+            }
             let metadata = metadata_by_topic_id
                 .get(&topic.id)
                 .cloned()
@@ -1547,9 +1598,7 @@ impl TopicService {
                 requested_locale: locale.to_string(),
                 locale: locale.to_string(),
                 effective_locale: resolved.effective_locale,
-                available_locales: available_locales_from(&localized, |translation| {
-                    translation.locale.as_str()
-                }),
+                available_locales,
                 category_id: topic.category_id,
                 author_id: topic.author_id,
                 title: resolved
@@ -2652,6 +2701,7 @@ impl TopicService {
             security.user_id,
             (&locale, fallback_locale.as_deref()),
             scope,
+            None,
         )
         .await
     }
@@ -2673,11 +2723,36 @@ impl TopicService {
             .clone()
             .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string());
         let locale = normalize_locale(&locale)?;
-        let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        let publication = self.list_publication.as_ref();
+        if publication.is_some_and(|policy| {
+            !channel_slug.is_some_and(|slug| {
+                policy.matches_publication(storage.for_adapter(), slug, &locale)
+            })
+        }) {
+            return Err(ForumError::Validation(
+                "Forum list publication language scope mismatch".into(),
+            ));
+        }
+        let fallback_locale = publication
+            .map(rustok_api::SiteLocaleAdmission::default_locale)
+            .or(fallback_locale)
+            .map(normalize_locale)
+            .transpose()?;
 
         let mut select = storage
             .rows::<forum_topic::Entity>()
             .filter(forum_topic::Column::Status.eq(TopicStatus::Open));
+        if let Some(policy) = publication {
+            let translations = Query::select()
+                .column(forum_topic_translation::Column::TopicId)
+                .from(forum_topic_translation::Entity)
+                .and_where(storage.predicate::<forum_topic_translation::Entity>())
+                .and_where(
+                    forum_topic_translation::Column::Locale.is_in(policy.exact_candidates(&locale)),
+                )
+                .to_owned();
+            select = select.filter(forum_topic::Column::Id.in_subquery(translations));
+        }
         if let Some(category_id) = filter.category_id {
             select = select.filter(forum_topic::Column::CategoryId.eq(category_id));
         }
@@ -2704,7 +2779,7 @@ impl TopicService {
             select = select.filter(forum_topic::Column::IsLocked.eq(false));
         }
 
-        let scope = filter.cursor_scope(
+        let mut scope = filter.cursor_scope(
             storage,
             security.user_id,
             &locale,
@@ -2712,6 +2787,21 @@ impl TopicService {
             cursor_channel.as_deref(),
             true,
         )?;
+        if let Some(policy) = publication {
+            use sha2::{Digest, Sha256};
+            let channel = policy.channel_scope().ok_or_else(|| {
+                ForumError::Validation("Forum list Channel proof unavailable".into())
+            })?;
+            let selection = serde_json::to_vec(&(
+                scope,
+                channel.channel_id,
+                channel.revision,
+                policy.exact_candidates(&locale),
+                policy.enabled_locales().collect::<Vec<_>>(),
+            ))
+            .map_err(|error| ForumError::Validation(error.to_string()))?;
+            scope = Sha256::digest(selection).into();
+        }
         self.fetch_localized_topic_page(
             select,
             &filter,
@@ -2719,6 +2809,7 @@ impl TopicService {
             security.user_id,
             (&locale, fallback_locale.as_deref()),
             scope,
+            publication,
         )
         .await
     }
@@ -2732,11 +2823,19 @@ impl TopicService {
         viewer_id: Option<Uuid>,
         locale: (&str, Option<&str>),
         scope: [u8; 32],
+        publication: Option<&rustok_api::SiteLocaleAdmission>,
     ) -> ForumResult<TopicPage<TopicListItem>> {
-        if filter.search.is_none() && !filter.solved_only {
+        if publication.is_none() && filter.search.is_none() && !filter.solved_only {
             let page = self.fetch_topic_keyset_page(select, filter, scope).await?;
             let mut items = self
-                .hydrate_topic_list_items(storage, viewer_id, page.items, locale.0, locale.1)
+                .hydrate_topic_list_items(
+                    storage,
+                    viewer_id,
+                    page.items,
+                    locale.0,
+                    locale.1,
+                    publication,
+                )
                 .await?;
             for topic in &mut items {
                 if let Some(key) = topic.sort_key.as_mut() {
@@ -2757,7 +2856,14 @@ impl TopicService {
                 .fetch_topic_keyset_page(select.clone(), &candidate, scope)
                 .await?;
             let hydrated = self
-                .hydrate_topic_list_items(storage, viewer_id, page.items, locale.0, locale.1)
+                .hydrate_topic_list_items(
+                    storage,
+                    viewer_id,
+                    page.items,
+                    locale.0,
+                    locale.1,
+                    publication,
+                )
                 .await?;
             for mut topic in hydrated {
                 if !filter.matches_selection(&topic) {
@@ -3075,6 +3181,7 @@ impl TopicService {
                 selected,
                 &locale,
                 fallback_locale.as_deref(),
+                None,
             )
             .await?;
         Ok((items, visible_total))

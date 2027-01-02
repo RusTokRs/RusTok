@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use async_trait::async_trait;
 use rustok_api::{
@@ -14,10 +14,11 @@ use sea_orm_migration::SchemaManager;
 
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateTopicInput, ForumAudienceConstraints,
-    ForumCategoryAudiencePolicyService, ForumModule, ForumSettingsProviders,
-    ForumTopicAudienceListService, ForumTopicAudiencePolicyService, ForumTopicAudienceReadService,
-    ListTopicsFilter, SetForumCategoryAudiencePolicyInput, SetForumTopicAudiencePolicyInput,
-    TopicListCursor, TopicService, UpdateCategoryInput, UpdateTopicInput,
+    ForumCategoryAudiencePolicyService, ForumCategoryAudienceReadService, ForumModule,
+    ForumSettingsProviders, ForumTopicAudienceListService, ForumTopicAudiencePolicyService,
+    ForumTopicAudienceReadService, ListTopicsFilter, SetForumCategoryAudiencePolicyInput,
+    SetForumTopicAudiencePolicyInput, TopicListCursor, TopicService, UpdateCategoryInput,
+    UpdateTopicInput,
 };
 use rustok_seo_targets::{
     SeoTargetBulkPageRequest, SeoTargetLoadRequest, SeoTargetLoadScope, SeoTargetProvider,
@@ -821,6 +822,548 @@ async fn open_forum_seo_loads_topics_and_pages_only_public_owner_candidates() {
             "selected language is not an audience grant"
         );
     }
+
+    // A live selected feed must filter before cursor/lookahead, not after a
+    // browser page. Use a French-only and an unrelated German-only topic.
+    let author = SecurityContext::new(UserRole::Admin, Some(admin_id));
+    let writer = TopicService::new(runtime.db.clone(), runtime.event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            runtime.db.clone(),
+        ))
+        .with_settings_providers(settings.clone());
+    let mut language_only = Vec::new();
+    for (locale, title) in [("fr", "Un seul sujet français"), ("de", "Nur Deutsch")] {
+        let row = writer
+            .create(
+                storage,
+                author.clone(),
+                CreateTopicInput {
+                    locale: locale.into(),
+                    category_id: categories[0],
+                    title: title.into(),
+                    slug: Some(format!("only-{locale}")),
+                    body: rustok_api::RichTextDocument::single_paragraph(title),
+                    metadata: serde_json::json!({}),
+                    tags: vec![],
+                    channel_slugs: None,
+                },
+            )
+            .await
+            .unwrap();
+        language_only.push(row.id);
+    }
+    writer
+        .update(
+            storage,
+            visible_topic_id,
+            author,
+            UpdateTopicInput {
+                locale: "fr".into(),
+                title: None,
+                body: None,
+                metadata: None,
+                tags: Some(vec!["balise-francaise".into()]),
+                channel_slugs: None,
+            },
+        )
+        .await
+        .unwrap();
+    let list = |policy: &rustok_api::SiteLocaleAdmission| {
+        ForumTopicAudienceListService::new(runtime.db.clone(), runtime.event_bus.clone())
+            .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+                runtime.db.clone(),
+            ))
+            .with_settings_providers(settings.clone())
+            .with_list_publication(Some(policy))
+    };
+    let list_filter = ListTopicsFilter {
+        search: None,
+        order: Default::default(),
+        solved_only: false,
+        tag_id: None,
+        category_id: None,
+        status: None,
+        locale: Some("fr-CA".into()),
+        after: None,
+        per_page: 1,
+    };
+    let warm_policy = make_policy("a", a_id, 4, &["en", "fr", "fr-CA"]);
+    let warm_list = list(&warm_policy);
+    let mut filter = list_filter.clone();
+    let mut warm_items = Vec::new();
+    let mut first_cursor = None;
+    loop {
+        let page = warm_list
+            .list_public_storefront_visible_with_locale_fallback(
+                storage,
+                filter.clone(),
+                Some("ru"),
+                Some("a"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        warm_items.extend(page.items);
+        if first_cursor.is_none() {
+            first_cursor = page.next_cursor.clone();
+        }
+        let Some(after) = page.next_cursor else {
+            break;
+        };
+        filter.after = Some(after);
+    }
+    assert_eq!(warm_items.len(), 3);
+    assert!(
+        warm_items
+            .iter()
+            .any(|item| item.id == language_only[0] && item.effective_locale == "fr")
+    );
+    assert!(
+        !warm_items
+            .iter()
+            .any(|item| item.id == language_only[1] || item.id == hidden_topic)
+    );
+    let translated = warm_items
+        .iter()
+        .find(|item| item.id == visible_topic_id)
+        .unwrap();
+    assert_eq!(translated.title, "Sujet français");
+    assert!(
+        translated
+            .tag_terms
+            .iter()
+            .any(|tag| tag.name == "balise-francaise")
+    );
+    let disabled_policy = make_policy("a", a_id, 5, &["en", "fr-CA"]);
+    let disabled_list = list(&disabled_policy);
+    assert!(
+        disabled_list
+            .list_public_storefront_visible_with_locale_fallback(
+                storage,
+                ListTopicsFilter {
+                    after: first_cursor.clone(),
+                    ..list_filter.clone()
+                },
+                Some("ru"),
+                Some("a")
+            )
+            .await
+            .is_err(),
+        "cursor bound to previous Channel policy must be refused"
+    );
+    let fresh = disabled_list
+        .list_public_storefront_visible_with_locale_fallback(
+            storage,
+            ListTopicsFilter {
+                per_page: 10,
+                ..list_filter.clone()
+            },
+            Some("ru"),
+            Some("a"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fresh.items.len(), 2);
+    assert!(fresh.next_cursor.is_none());
+    assert!(
+        fresh
+            .items
+            .iter()
+            .all(|item| item.effective_locale == "en" && item.available_locales == ["en"])
+    );
+    let fallback_item = fresh
+        .items
+        .iter()
+        .find(|item| item.id == visible_topic_id)
+        .unwrap();
+    assert!(
+        fallback_item.tag_terms.is_empty(),
+        "disabled Taxonomy label must not leak"
+    );
+    let search = disabled_list
+        .list_public_storefront_visible_with_locale_fallback(
+            storage,
+            ListTopicsFilter {
+                search: Some("français".into()),
+                per_page: 10,
+                ..list_filter.clone()
+            },
+            Some("ru"),
+            Some("a"),
+        )
+        .await
+        .unwrap();
+    assert!(search.items.is_empty());
+    assert!(search.next_cursor.is_none());
+    let neighbor = list(b.publication.as_ref().unwrap())
+        .list_public_storefront_visible_with_locale_fallback(
+            storage,
+            ListTopicsFilter {
+                per_page: 10,
+                ..list_filter.clone()
+            },
+            Some("ru"),
+            Some("b"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(neighbor.items.len(), 3);
+    let restored_policy = make_policy("a", a_id, 6, &["en", "fr", "fr-CA"]);
+    let restored = list(&restored_policy)
+        .list_public_storefront_visible_with_locale_fallback(
+            storage,
+            ListTopicsFilter {
+                per_page: 10,
+                ..list_filter
+            },
+            Some("ru"),
+            Some("a"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(restored.items.len(), 3);
+    assert!(
+        restored
+            .items
+            .iter()
+            .any(|item| item.id == language_only[0])
+    );
+
+    // Tree and flat/detail views share language admission and ancestry.
+    // A child with an enabled translation must not become an orphan root
+    // or appear in list/detail when its parent has only a disabled translation.
+    let writer = CategoryService::new(runtime.db.clone()).with_taxonomy_port(
+        rustok_distribution::in_process_forum_taxonomy_port(runtime.db.clone()),
+    );
+    let mut branch_ids = Vec::new();
+    for (locale, name, slug, parent_id) in [
+        ("fr", "Branche française", "branche-fr", None),
+        ("en", "Child in English", "child-en", None),
+        ("de", "Nur Deutsch", "category-de", None),
+    ] {
+        let parent_id = if slug == "child-en" {
+            Some(branch_ids[0])
+        } else {
+            parent_id
+        };
+        let row = writer
+            .create(
+                storage,
+                SecurityContext::new(UserRole::Admin, Some(admin_id)),
+                CreateCategoryInput {
+                    locale: locale.into(),
+                    name: name.into(),
+                    slug: slug.into(),
+                    description: None,
+                    icon: None,
+                    color: None,
+                    parent_id,
+                    position: Some(0),
+                    moderated: false,
+                },
+            )
+            .await
+            .unwrap();
+        branch_ids.push(row.id);
+    }
+    let category_read = |policy: &rustok_api::SiteLocaleAdmission| {
+        ForumCategoryAudienceReadService::new(runtime.db.clone())
+            .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+                runtime.db.clone(),
+            ))
+            .with_settings_providers(settings.clone())
+            .with_publication_locales(Some(policy))
+    };
+    let current_policy = make_policy("a", a_id, 7, &["en", "fr", "fr-CA"]);
+    let current_categories = category_read(&current_policy);
+    let warm_tree = current_categories
+        .tree_public_storefront_visible_with_locale_fallback(storage, "fr-CA", Some("ru"))
+        .await
+        .unwrap();
+    assert_eq!(warm_tree.total_nodes, 5);
+    assert_eq!(warm_tree.max_depth, 1);
+    let branch = warm_tree
+        .roots
+        .iter()
+        .find(|node| node.id == branch_ids[0])
+        .unwrap();
+    assert_eq!(branch.effective_locale, "fr");
+    assert_eq!(branch.children_count, 1);
+    assert_eq!(branch.children[0].id, branch_ids[1]);
+    assert_eq!(branch.children[0].effective_locale, "en");
+    assert!(!warm_tree.roots.iter().any(|node| node.id == branch_ids[2]));
+    let mut flat_ids = BTreeSet::new();
+    for page_no in 1..=5 {
+        let page = current_categories
+            .list_public_storefront_visible_with_locale_fallback(
+                storage,
+                "fr-CA",
+                page_no,
+                1,
+                Some("ru"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.total, 5);
+        assert_eq!(page.items.len(), 1);
+        assert!(flat_ids.insert(page.items[0].id));
+    }
+    assert!(flat_ids.contains(&branch_ids[0]) && flat_ids.contains(&branch_ids[1]));
+    assert!(!flat_ids.contains(&branch_ids[2]) && !flat_ids.contains(&hidden_category));
+    let closed_policy = make_policy("a", a_id, 8, &["en", "fr-CA"]);
+    let closed_categories = category_read(&closed_policy);
+    let closed_tree = closed_categories
+        .tree_public_storefront_visible_with_locale_fallback(storage, "fr-CA", Some("ru"))
+        .await
+        .unwrap();
+    assert_eq!(closed_tree.total_nodes, 3);
+    assert_eq!(closed_tree.max_depth, 0);
+    assert!(
+        closed_tree
+            .roots
+            .iter()
+            .all(|node| node.effective_locale == "en" && node.available_locales == ["en"])
+    );
+    let closed_page = closed_categories
+        .list_public_storefront_visible_with_locale_fallback(storage, "fr-CA", 1, 10, Some("ru"))
+        .await
+        .unwrap();
+    assert_eq!(closed_page.total, 3);
+    assert_eq!(closed_page.items.len(), 3);
+    assert!(
+        closed_page
+            .items
+            .iter()
+            .all(|item| !branch_ids.contains(&item.id))
+    );
+    assert!(matches!(
+        closed_categories
+            .get_public_storefront_visible_with_locale_fallback(
+                storage,
+                branch_ids[1],
+                "fr-CA",
+                Some("ru"),
+            )
+            .await,
+        Err(rustok_forum::ForumError::CategoryNotFound(_))
+    ));
+    let neighbor = category_read(b.publication.as_ref().unwrap())
+        .tree_public_storefront_visible_with_locale_fallback(storage, "fr-CA", Some("ru"))
+        .await
+        .unwrap();
+    assert_eq!(neighbor.total_nodes, 5);
+    let restored_policy = make_policy("a", a_id, 9, &["en", "fr", "fr-CA"]);
+    let restored_tree = category_read(&restored_policy)
+        .tree_public_storefront_visible_with_locale_fallback(storage, "fr-CA", Some("ru"))
+        .await
+        .unwrap();
+    assert_eq!(restored_tree.total_nodes, 5);
+    assert_eq!(
+        restored_tree
+            .roots
+            .iter()
+            .find(|node| node.id == branch_ids[0])
+            .unwrap()
+            .name,
+        "Branche française"
+    );
+    let owner_read = ForumCategoryAudienceReadService::new(runtime.db.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            runtime.db.clone(),
+        ))
+        .with_settings_providers(settings.clone());
+    assert_eq!(
+        owner_read
+            .get_public_storefront_visible_with_locale_fallback(storage, branch_ids[0], "fr", None,)
+            .await
+            .unwrap()
+            .name,
+        "Branche française"
+    );
+
+    // Reply pagination and localized relation revision derive from the same
+    // selected Channel proof and owner snapshot, not the Tenant default.
+    use rustok_forum::{
+        CreateReplyInput, ForumReplyAudienceReadService, ListRepliesFilter, ReplyService,
+        ReplyStatus, UpdateReplyInput,
+    };
+    let reply_writer = ReplyService::new(runtime.db.clone(), runtime.event_bus.clone())
+        .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+            runtime.db.clone(),
+        ))
+        .with_settings_providers(settings.clone());
+    let author = SecurityContext::new(UserRole::Admin, Some(admin_id));
+    let mut reply_ids = Vec::new();
+    for (locale, content) in [
+        ("fr", "Réponse française"),
+        ("de", "Deutsche Antwort"),
+        ("en", "English answer"),
+        ("en", "Last answer"),
+    ] {
+        let reply = reply_writer
+            .create(
+                storage,
+                author.clone(),
+                visible_topic_id,
+                CreateReplyInput {
+                    locale: locale.into(),
+                    content: rustok_api::RichTextDocument::single_paragraph(content),
+                    parent_reply_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        reply_ids.push(reply.id);
+    }
+    let translated = reply_writer
+        .update(
+            storage,
+            reply_ids[2],
+            author.clone(),
+            UpdateReplyInput {
+                locale: "fr".into(),
+                content: Some(rustok_api::RichTextDocument::single_paragraph(
+                    "Réponse traduite",
+                )),
+            },
+        )
+        .await
+        .unwrap();
+    let english = reply_writer
+        .get(storage, author.clone(), reply_ids[2], "en")
+        .await
+        .unwrap();
+    assert_ne!(translated.quote_revision_id, english.quote_revision_id);
+    let reader = |policy: &rustok_api::SiteLocaleAdmission| {
+        ForumReplyAudienceReadService::new(runtime.db.clone(), runtime.event_bus.clone())
+            .with_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+                runtime.db.clone(),
+            ))
+            .with_settings_providers(settings.clone())
+            .with_publication_locales(Some(policy))
+    };
+    let warm = make_policy("a", a_id, 10, &["en", "fr", "fr-CA"]);
+    let closed = make_policy("a", a_id, 11, &["en", "fr-CA"]);
+    let filter = ListRepliesFilter {
+        locale: Some("fr-CA".into()),
+        per_page: 1,
+        after: None,
+    };
+    let statuses = [ReplyStatus::Approved];
+    let first = reader(&warm)
+        .list_public_storefront_visible_with_locale_fallback(
+            storage,
+            visible_topic_id,
+            filter.clone(),
+            Some("de"),
+            Some("a"),
+            Some(&statuses),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.items[0].id, reply_ids[0]);
+    let cursor = first.next_cursor.expect("selected next page");
+    let next = ListRepliesFilter {
+        after: Some(cursor),
+        ..filter.clone()
+    };
+    let second = reader(&warm)
+        .list_public_storefront_visible_with_locale_fallback(
+            storage,
+            visible_topic_id,
+            next.clone(),
+            None,
+            Some("a"),
+            Some(&statuses),
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.items[0].id, reply_ids[2]);
+    assert_eq!(second.items[0].effective_locale, "fr");
+    assert_eq!(
+        second.items[0].quote_revision_id,
+        translated.quote_revision_id
+    );
+    assert!(
+        reader(&closed)
+            .list_public_storefront_visible_with_locale_fallback(
+                storage,
+                visible_topic_id,
+                next.clone(),
+                None,
+                Some("a"),
+                Some(&statuses)
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        reader(b.publication.as_ref().unwrap())
+            .list_public_storefront_visible_with_locale_fallback(
+                storage,
+                visible_topic_id,
+                next,
+                None,
+                Some("b"),
+                Some(&statuses)
+            )
+            .await
+            .is_err()
+    );
+    let first_closed = reader(&closed)
+        .list_public_storefront_visible_with_locale_fallback(
+            storage,
+            visible_topic_id,
+            filter,
+            Some("fr"),
+            Some("a"),
+            Some(&statuses),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first_closed.items[0].id, reply_ids[2]);
+    assert_eq!(first_closed.items[0].effective_locale, "en");
+    assert_eq!(
+        first_closed.items[0].quote_revision_id,
+        english.quote_revision_id
+    );
+    assert_eq!(first_closed.items[0].available_locales, vec!["en"]);
+    assert!(
+        reader(&closed)
+            .get_public_storefront_visible_with_locale_fallback(
+                storage,
+                reply_ids[0],
+                "fr-CA",
+                None,
+                Some("a"),
+                Some(&statuses)
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let restored = make_policy("a", a_id, 12, &["en", "fr", "fr-CA"]);
+    let exact = reader(&restored)
+        .get_public_storefront_visible_with_locale_fallback(
+            storage,
+            reply_ids[2],
+            "fr-CA",
+            None,
+            Some("a"),
+            Some(&statuses),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(exact.quote_revision_id, translated.quote_revision_id);
+    assert_eq!(
+        reply_writer
+            .get(storage, author, reply_ids[0], "fr")
+            .await
+            .unwrap()
+            .effective_locale,
+        "fr"
+    );
 
     runtime.static_settings_reader = None;
     assert!(

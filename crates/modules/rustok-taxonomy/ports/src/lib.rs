@@ -70,13 +70,19 @@ pub struct TaxonomyOwnerTermNames {
 }
 
 impl TaxonomyOwnerTermNames {
+    /// Exact consumer-selected publication candidates: no unrelated locale
+    /// or canonical-key substitution when a translation is unavailable.
+    pub fn resolve_exact_name_for_locale_chain(&self, locales: &[String]) -> Option<&str> {
+        locales.iter().find_map(|locale| {
+            normalize_locale_code(locale)
+                .and_then(|locale| self.names_by_locale.get(&locale))
+                .map(String::as_str)
+        })
+    }
+
     pub fn resolve_name_for_locale_chain(&self, locales: &[String]) -> String {
-        for locale in locales {
-            if let Some(locale) = normalize_locale_code(locale)
-                && let Some(name) = self.names_by_locale.get(&locale)
-            {
-                return name.clone();
-            }
+        if let Some(name) = self.resolve_exact_name_for_locale_chain(locales) {
+            return name.to_owned();
         }
 
         if let Some(name) = self.names_by_locale.get(PLATFORM_FALLBACK_LOCALE) {
@@ -88,6 +94,49 @@ impl TaxonomyOwnerTermNames {
             .next()
             .cloned()
             .unwrap_or_else(|| self.canonical_key.clone())
+    }
+}
+
+#[cfg(test)]
+mod exact_publication_names_tests {
+    use super::*;
+
+    #[test]
+    fn exact_chain_does_not_substitute_platform_or_canonical_names() {
+        let term = TaxonomyOwnerTermNames {
+            id: Uuid::new_v4(),
+            canonical_key: "tag-key".into(),
+            names_by_locale: [
+                ("en".into(), "English".into()),
+                ("fr".into(), "Français".into()),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        assert_eq!(
+            term.resolve_exact_name_for_locale_chain(&["fr-CA".into(), "fr".into()]),
+            Some("Français")
+        );
+        assert_eq!(
+            term.resolve_exact_name_for_locale_chain(&["de".into()]),
+            None
+        );
+        assert_eq!(
+            term.resolve_name_for_locale_chain(&["de".into()]),
+            "English"
+        );
+        let no_names = TaxonomyOwnerTermNames {
+            names_by_locale: Default::default(),
+            ..term
+        };
+        assert_eq!(
+            no_names.resolve_exact_name_for_locale_chain(&["en".into()]),
+            None
+        );
+        assert_eq!(
+            no_names.resolve_name_for_locale_chain(&["en".into()]),
+            "tag-key"
+        );
     }
 }
 

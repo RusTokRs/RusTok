@@ -52,9 +52,18 @@ pub struct ForumStorefrontReadStateService {
     audience_facts: Option<SharedForumAudienceFactsPort>,
     settings: ForumSettingsProviders,
     taxonomy_port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
+    list_publication: Option<rustok_api::SiteLocaleAdmission>,
 }
 
 impl ForumStorefrontReadStateService {
+    pub fn with_list_publication(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.list_publication = policy.cloned();
+        self
+    }
+
     pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
         self.flex_runtime = runtime;
         self
@@ -84,6 +93,7 @@ impl ForumStorefrontReadStateService {
             audience_facts,
             settings: ForumSettingsProviders::default(),
             taxonomy_port: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
+            list_publication: None,
         }
     }
 
@@ -130,7 +140,8 @@ impl ForumStorefrontReadStateService {
         }
         .with_flex_runtime(self.flex_runtime.clone())
         .with_taxonomy_port(self.taxonomy_port.clone())
-        .with_settings_providers(self.settings.clone());
+        .with_settings_providers(self.settings.clone())
+        .with_list_publication(self.list_publication.as_ref());
         if unread_only {
             return self
                 .list_unread_topics(
