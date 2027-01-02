@@ -1083,6 +1083,47 @@ contract, not a separate broker deployment. Native selected projection and
 existing database settings fixtures use the current control-plane grants
 and intent-generation migrations instead of an outdated tenant_modules shape.
 
+**Selected remote FBA projection Channel locale increment.** Extend the same
+acknowledged relay fixture with an independently published English copy in
+the real gRPC owner. After all five sealed publication facts settle, both
+public transports must expose exactly the English Index/Search result for
+an English-only host projection despite the French wire preference, and
+the exact remote detail must return only an English copy or null. A missing,
+unbound or foreign language projection denies collection reads despite
+independently valid Channel/module admission; the French encrypted cursor
+cannot be reused after selection becomes English. Retain the retry,
+duplicate/withdrawal, restart, allowance and no read-effect controls with
+the updated explicit fact counts. The selected loopback profile requires
+both the existing mounted title and raw-locale-selector mutation to fail at
+their named consumer assertions. The shared TLS contract retains its
+separate trust controls. Fixture language admission is not production host
+middleware; record actual evidence separately.
+
+**Selected remote FBA projection Channel locale evidence, 2027-01-02 (MSK).**
+PR [#4968](https://github.com/RusTokRs/RusTok/pull/4968), base `b092e52c`,
+code head `2792c0513f9bb9a47874a0a8899ea10011098da9`, source snapshot
+`cf512fd573fa4687290243448a041711c984cc01987f8be6f5caee17c0578068`.
+`--generated-selected-fba-public-projection-api-tests-only --postgres`
+exited 0 on private PostgreSQL 17.12 with `pg_trgm`: the exact
+`postgres_generated_selected_fba_public_projection_contract` passed (1/1)
+with actual gRPC owner, two databases, real Index/Search and acknowledged
+Outbox relay. Both disposable mounted-title and locale-selector mutations
+failed at their specified real remote Index assertions (2/2). English-only
+collection/detail selection, missing/unbound/foreign policy refusal and
+cross-locale encrypted continuation refusal passed in the real consumers,
+as did the retained retry, duplicate, stale, withdrawal, restart, allowance
+and no-read-effect checks. On the same preserved pristine generated source
+and after forcing rebuild of restored owner/adapter files, the exact
+`postgres_generated_selected_fba_public_tls_projection_contract` also passed
+(1/1, 4.74s) with its actual private-CA owner and trust rotation. This was
+a direct named TLS test recheck, not an end-to-end rerun of the TLS matrix.
+The selected xtask manifest/preview test, both CLI previews, architecture,
+publish metadata and dependency/feature isolation checks passed. Both
+post-run database catalogs contained only `postgres`, `template0`,
+`template1`, and both PostgreSQL runs were stopped. Latest main remained
+`b092e52c`. No general test suite, separate broker or production host
+middleware was run. This evidence record is documentation only.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 
