@@ -1987,7 +1987,9 @@ async fn assert_static_settings_identity_rollback_refused(
         || seed.try_get::<String>("", "digest")? != digest
         || seed.try_get::<String>("", "document")? != document
     {
-        return Err("static settings rollback fixture does not contain the expected evidence".into());
+        return Err(
+            "static settings rollback fixture does not contain the expected evidence".into(),
+        );
     }
     let plan = Migrator::inventory()?;
     let journal = observe_postgres_migration_journal(db).await?;
