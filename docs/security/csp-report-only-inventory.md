@@ -152,8 +152,30 @@ The scoped browser test verifies the actual locale switch and persistence.
 The next focused fixture runs the actual enforced target on public auth
 documents, including nonce rotation, real browser refusal, redirects and
 isolated frame; a separate production HTTP run checks default report-only
-delivery. Authenticated dashboard interactions and default enforcement
-remain open; a passing fixture is not deployed evidence.
+delivery. [Scoped CI 53221530993](https://github.com/RusTokRs/RusTok/actions/runs/53221530993)
+passed 19/19 Next Admin cases; [Storefront CI 53221530869](https://github.com/RusTokRs/RusTok/actions/runs/53221530869)
+passed 98/98 before PR #4969 merged. The authenticated module-navigation
+fixture now runs the enforced policy for real browser login, module admission
+and sidebar disclosure interactions. The shell disclosure no longer measures
+dimensions or writes style attributes through Radix Collapsible. The first authenticated run
+found blocked script and style-element dependencies, while all 19 public
+and policy cases passed. Radix ScrollArea injects an unnonced scrollbar
+stylesheet on page mount; the shared viewport now uses native overflow,
+with a keyboard-scroll regression. The production client bundle contains Zod’s default Function() capability
+probe on construction of object schemas (including shared table parsers).
+The host facade configures jitless mode before schema construction; all
+admin-owned schema imports are migrated, preserving validation rules. A
+unit regression rejects even attempted dynamic JavaScript compilation.
+[Admin CI 53271355963](https://github.com/RusTokRs/RusTok/actions/runs/53271355963)
+passed all 46 focused cases including the three authenticated Chromium
+scenarios; [Storefront CI 53271356006](https://github.com/RusTokRs/RusTok/actions/runs/53271356006)
+passed 98/98. Header and sidebar now share a static-positioned account
+menu: native buttons, hidden state and ARIA association, keyboard navigation,
+outside dismissal, and the original confirmed logout action. New Chromium
+evidence checks both menus, profile navigation, an unconfirmed owner
+logout and confirmed retry. Scoped rerun pending. Other
+authenticated overlays, default enforcement and real-service/deployed
+acceptance remain open; the fixture is not deployed evidence.
 
 ### Classic admin boundary
 

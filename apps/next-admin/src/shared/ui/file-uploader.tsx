@@ -242,8 +242,8 @@ export function FileUploader(props: FileUploaderProps) {
         )}
       </Dropzone>
       {files?.length ? (
-        <ScrollArea className='h-fit w-full px-3'>
-          <div className='max-h-48 space-y-4'>
+        <ScrollArea className='max-h-48 w-full px-3' aria-label='Uploaded files'>
+          <div className='space-y-4'>
             {files?.map((file, index) => (
               <FileCard
                 key={index}

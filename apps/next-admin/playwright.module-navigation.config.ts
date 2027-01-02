@@ -25,7 +25,9 @@ export default defineConfig({
     }
   },
   webServer: {
-    command: [
+    command: process.env.RUSTOK_MODULE_NAVIGATION_PREBUILT === '1'
+      ? `node ${standalone}/server.js`
+      : [
       'npm run build',
       `cp -R .next/static ${standalone}/.next/`,
       `cp -R public ${standalone}/`,
@@ -43,7 +45,8 @@ export default defineConfig({
       NEXTAUTH_SECRET: authSecret,
       RUSTOK_API_URL: fixtureOrigin,
       NEXT_PUBLIC_API_URL: fixtureOrigin,
-      NEXT_PUBLIC_SENTRY_DISABLED: 'true'
+      NEXT_PUBLIC_SENTRY_DISABLED: 'true',
+      RUSTOK_STRICT_CSP: '1'
     }
   }
 });
