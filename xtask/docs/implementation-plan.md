@@ -456,12 +456,12 @@ Neither establishes an equivalent public REST operation. The
 
 Implementation order for the scaffold maintainer:
 
-1. [ ] Identify a real emitted operation with two comparable surfaces.
+1. [x] Identify a real emitted operation with two comparable surfaces.
    Derive the selection from the existing generation plan, owner fixtures
    and published contracts. If a template has no REST operation, retain
    the supported pair and report REST as inapplicable. Keep required
    but unwired adapters visible as missing. Preserve owner edits on reruns.
-2. [ ] Emit the corresponding cases beside the existing consumer tests.
+2. [x] Emit the corresponding cases beside the existing consumer tests.
    Reuse public test utilities through dev dependencies only. Keep
    domain-specific DTOs, expected outcomes, ports and migrations in the
    generated package. Compare preview, emitted files and deterministic
@@ -548,6 +548,43 @@ and omission gate (step 3) is executed, and this is concrete local evidence
 for steps 1, 2, 4–6 without closing their remaining requirements. No
 PostgreSQL, remote or UI host, full workspace/matrix, or new CI workflow
 was selected. Affected-case CI wiring remains separately authorized work.
+
+**Executed generated API golden plan and edited-owner rerun, 2027-01-02.**
+PR [#4982](https://github.com/RusTokRs/RusTok/pull/4982), tested code head
+`86b206d7abae34d0c8957a534ee0072466d6334b` (tree
+`1b8223dd49d164db6e2da325b328589fb695bbb7`), passed two exact xtask
+cases on Rust 1.100.1:
+`scaffold::tests::generated_draft_api_preview_and_apply_match_reviewed_golden_tree`
+and
+`scaffold::matrix::generated_api_tests::generated_api_preview_selects_only_named_target_and_same_negative_command`.
+The reviewed headless persisted REST/GraphQL golden has 75 generated and
+registration paths with a fixed migration-name anchor. Two dry-run previews
+match the complete planned bytes without writing; transactional application
+matches every planned file byte-for-byte. Actual owner validation and
+execution are separate from this renderer test.
+
+The exact `cargo xtask module verify-scaffold --generated-api-tests-only`
+SQLite profile and its dry-run passed from disposable snapshot SHA-256
+`f971b4eb75804adc8e82ea6e5d9774dbc5cc1eaa1d93340bde91c935efecb102`.
+The generated comparable draft operation again passed all five reviewed
+REST, GraphQL, parity and bidirectional cases; the response-field mutation
+failed exactly as intended and restored parity passed 1/1. An appended
+handwritten test deliberately panics if an unreviewed case runs; a
+maintainer's Cargo.toml note is also retained. This changed owner revision
+`62e3326d9aec86c9fc212e682f2f7c7f17d1f933dc6c52caf002c155b2692f20`
+to `412e5179a35838199428862f008a65920b745a5d986d2b8430b70a9734ac925f`.
+Both scaffold aliases refused dry-run and actual application over the
+edited owner (4/4 unchanged workspace controls). Direct selection of the
+handwritten case refused preview and execution (2/2 unchanged controls).
+The edited owner's reviewed parity still passed exactly 1/1, proving the
+runner did not widen to a suite; restoring fixture bytes reproduced the
+original revision and selection. The identity and GraphQL-only omissions,
+GraphQL-only 1/1 and four unsupported choices, public GraphQL 1/1 and
+independent title negative all remained green. The selected graph again
+omitted the server, Distribution, UI hosts and unrelated owners. Steps
+1–2 are closed from this and the preceding generated consumer evidence;
+steps 4–7 remain open. No PostgreSQL, general matrix, or CI workflow
+changes were selected.
 
 #### Existing generated API evidence
 

@@ -675,6 +675,64 @@ mod tests {
     }
 
     #[test]
+    fn generated_draft_api_preview_and_apply_match_reviewed_golden_tree() {
+        let scratch = super::registration::TempWorkspace::new().unwrap();
+        let root = &scratch.root;
+        copy_record_admin_inputs(root);
+        // Use a fixed future migration anchor so that the reviewed path tree
+        // does not depend on the wall clock or on the live migration ledger.
+        let anchor = root.join("crates/modules/m20991231_000040_seed.rs");
+        fs::write(&anchor, "// fixture migration name only").unwrap();
+        let mut request = record_admin_options(ScaffoldUi::None);
+        request.slug = "scaffold_golden_api_draft".into();
+        request.title = "Golden generated draft API".into();
+        request.with_rest = true;
+        let module_dir = root.join("crates/modules").join(request.crate_name());
+        let pascal = crate::manifest_validation::to_pascal_case(&request.slug);
+        let plan = build_scaffold_plan(root, &module_dir, &request, &pascal).unwrap();
+
+        assert_eq!(
+            plan_path_snapshot(root, &plan),
+            include_str!("goldens/plan-api-draft.golden"),
+            "generated draft API file tree changed"
+        );
+        assert!(!module_dir.exists());
+        let before = crate::migrations::copied_source_digest(root).unwrap();
+        let mut expected_preview = Vec::new();
+        super::preview::write_preview(&mut expected_preview, root, &plan).unwrap();
+        for _ in 0..2 {
+            let mut actual = Vec::new();
+            super::scaffold_in_workspace(root, &request, &mut actual, |_, _| {
+                panic!("preview must not validate or write")
+            })
+            .unwrap();
+            assert_eq!(actual, expected_preview);
+            assert_eq!(
+                crate::migrations::copied_source_digest(root).unwrap(),
+                before
+            );
+            assert!(!module_dir.exists());
+        }
+        request.dry_run = false;
+        super::scaffold_in_workspace(root, &request, Vec::new(), |slug, skipped| {
+            assert_eq!(slug, request.slug);
+            assert!(skipped);
+            Ok(super::ScaffoldValidation::Skipped)
+        })
+        .unwrap();
+        for file in plan {
+            assert_eq!(
+                fs::read(&file.path).unwrap(),
+                file.content.as_bytes(),
+                "preview/application drift: {}",
+                file.path.display()
+            );
+        }
+        // Real executable owner coverage is exercised separately by the
+        // selected generated API matrix, not by this isolated renderer test.
+    }
+
+    #[test]
     fn scaffold_validation_runs_architecture_before_publish_metadata() {
         let calls = std::cell::RefCell::new(Vec::new());
         let state = super::validate_scaffold_with(
