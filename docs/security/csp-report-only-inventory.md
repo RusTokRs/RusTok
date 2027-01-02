@@ -152,8 +152,14 @@ The scoped browser test verifies the actual locale switch and persistence.
 The next focused fixture runs the actual enforced target on public auth
 documents, including nonce rotation, real browser refusal, redirects and
 isolated frame; a separate production HTTP run checks default report-only
-delivery. Authenticated dashboard interactions and default enforcement
-remain open; a passing fixture is not deployed evidence.
+delivery. [Scoped CI 53221530993](https://github.com/RusTokRs/RusTok/actions/runs/53221530993)
+passed 19/19 Next Admin cases; [Storefront CI 53221530869](https://github.com/RusTokRs/RusTok/actions/runs/53221530869)
+passed 98/98 before PR #4969 merged. The authenticated module-navigation
+fixture now runs the enforced policy for real browser login, module admission
+and sidebar disclosure interactions. The shell disclosure no longer measures
+dimensions or writes style attributes through Radix Collapsible. Other
+authenticated overlays, default enforcement and real-service/deployed
+acceptance remain open; the fixture is not deployed evidence.
 
 ### Classic admin boundary
 

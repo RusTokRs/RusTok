@@ -11,7 +11,12 @@ on:
       - 'apps/next-admin/src/app/loading.tsx'
       - 'apps/next-admin/src/shared/lib/themes/**'
       - 'apps/next-admin/src/shared/ui/toast/**'
-      - 'apps/next-admin/src/widgets/app-shell/language-select.tsx'
+      - 'apps/next-admin/src/widgets/app-shell/**'
+      - 'apps/next-admin/src/app/dashboard/layout.tsx'
+      - 'apps/next-admin/src/shared/ui/shadcn/collapsible.tsx'
+      - 'apps/next-admin/src/shared/ui/shadcn/sidebar.tsx'
+      - 'apps/next-admin/playwright.module-navigation.config.ts'
+      - 'apps/next-admin/tests/module-navigation/**'
       - 'packages/rustok-ui-controls/**'
       - 'apps/next-admin/packages/auth/src/auth/components/**'
       - 'apps/next-admin/src/styles/globals.css'
@@ -62,10 +67,14 @@ jobs:
       - name: Typecheck Next Admin
         run: npm run typecheck
       - name: Lint affected shell
-        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts src/shared/ui/toast/store.ts src/shared/ui/toast/toaster.tsx src/shared/security/admin-csp.ts src/proxy.ts src/widgets/app-shell/language-select.tsx
+        run: npx --no-install eslint src/app/layout.tsx src/app/loading.tsx src/shared/lib/themes/theme-provider.tsx src/shared/lib/themes/document-theme.ts src/shared/lib/themes/theme.config.ts src/shared/ui/toast/store.ts src/shared/ui/toast/toaster.tsx src/shared/security/admin-csp.ts src/proxy.ts src/widgets/app-shell/language-select.tsx src/shared/ui/shadcn/collapsible.tsx
       - name: Install Chromium
         run: npx --no-install playwright install --with-deps chromium
       - name: Build production host and verify focused browser shell cases
         run: npx --no-install playwright test --config=playwright.csp-shell.config.ts
       - name: Verify default production report-only response
         run: node --test src/shared/security/admin-csp-runtime.test.mjs
+      - name: Verify authenticated dashboard navigation under enforced CSP
+        env:
+          RUSTOK_MODULE_NAVIGATION_PREBUILT: '1'
+        run: npx --no-install playwright test --config=playwright.module-navigation.config.ts
