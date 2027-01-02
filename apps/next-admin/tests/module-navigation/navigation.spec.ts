@@ -7,6 +7,8 @@ const sessionId = 'a2222222-2222-4222-8222-222222222222';
 const actorId = 'a3333333-3333-4333-8333-333333333333';
 const email = 'admin@example.test';
 const brandId = 'a4444444-4444-4444-8444-444444444444';
+const categoryId = 'a6666666-6666-4666-8666-666666666666';
+const invitationId = 'a7777777-7777-4777-8777-777777777777';
 
 // Keep bounded evidence from every document, including the full navigation
 // from Auth.js sign-in to the authenticated dashboard. No URL query, CSS
@@ -131,7 +133,19 @@ test('collapsed sidebar labels escape the viewport and preserve keyboard and hov
   await verify();
 });
 
-async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'shell' | 'account' | 'palette-modal' | 'palette-search' | 'palette-navigation' | 'mobile-sidebar' | 'mobile-infobar' | 'sidebar-tooltip') {
+test('category confirmation is native, non-destructive by default and receipt-fenced under strict CSP', async ({ page }) => {
+  const checkPolicy = await observeStrictPolicy(page);
+  await runWithFixture(page, 'category-confirmation');
+  await checkPolicy();
+});
+
+test('invitation revocation uses the same native confirmation and owner receipt under strict CSP', async ({ page }) => {
+  const checkPolicy = await observeStrictPolicy(page);
+  await runWithFixture(page, 'invitation-confirmation');
+  await checkPolicy();
+});
+
+async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'shell' | 'account' | 'palette-modal' | 'palette-search' | 'palette-navigation' | 'mobile-sidebar' | 'mobile-infobar' | 'sidebar-tooltip' | 'category-confirmation' | 'invitation-confirmation') {
   let loginMode: 'select' | 'fixed' | 'unavailable' = 'select';
   let brandEnabled = true;
   let mcpAllowed = false;
@@ -143,6 +157,18 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
   const searchClicks: unknown[] = [];
   const searchLogId = 'a5555555-5555-4555-8555-555555555555';
   let releaseSlowSearch: (() => void) | undefined;
+  let releaseCategoryDelete: (() => void) | undefined;
+  const categoryDeletes: string[] = [];
+  let categoryReads = 0;
+  let categoryDeleted = false;
+  let invitationRevoked = false;
+  let releaseInvitationRevoke: (() => void) | undefined;
+  const invitationWrites: string[] = [];
+  const invitation = {
+    id: invitationId, email: 'invitee@example.test', role: 'customer',
+    expiresAt: '2028-01-01T00:00:00Z', createdAt: '2026-01-01T00:00:00Z',
+    revokedAt: null, consumedAt: null, status: 'ISSUED'
+  };
   const fixture = createServer(async (request, response) => {
     const json = (body: unknown, status = 200) => {
       response.writeHead(status, { 'content-type': 'application/json' });
@@ -162,6 +188,8 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
       query?: string;
       email?: string;
       variables?: {
+        id?: string;
+        tenantId?: string;
         pagination?: { offset: number; limit: number };
         snapshot?: string | null;
         input?: { query?: string; limit?: number; offset?: number };
@@ -234,6 +262,7 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
         ...prefix,
         'auth',
         ...(brandEnabled ? ['brand'] : []),
+        ...(scenario === 'category-confirmation' ? ['blog'] : []),
         'product'
       ];
       const pagination = body.variables?.pagination;
@@ -314,6 +343,56 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
           }] : []
         } }
       });
+    }
+    if (scenario === 'invitation-confirmation' && query.includes('query UserDirectoryAccess')) {
+      return json({ data: { me: { id: actorId, list: true, create: true, manage: true } } });
+    }
+    if (scenario === 'invitation-confirmation' && query.includes('query Users(')) {
+      return json({ data: { users: { edges: [], pageInfo: { totalCount: 0 } } } });
+    }
+    if (scenario === 'invitation-confirmation' && query.includes('query UserInviteLedger')) {
+      const row = invitationRevoked
+        ? { ...invitation, status: 'REVOKED', revokedAt: '2027-01-02T00:00:00Z' }
+        : invitation;
+      return json({ data: { userInviteLedger: { items: [row], nextAfter: null } } });
+    }
+    if (scenario === 'invitation-confirmation' && query.includes('mutation RevokeInvitation')) {
+      if (body.variables?.id !== invitationId ||
+          request.headers['x-tenant-id'] !== tenantId ||
+          request.headers['x-tenant-slug'] !== 'navigation-fixture') {
+        return json({ errors: [{ message: 'Unexpected invitation revocation scope' }] });
+      }
+      invitationWrites.push(body.variables.id);
+      await new Promise<void>(resolve => { releaseInvitationRevoke = resolve; });
+      invitationRevoked = true;
+      return json({ data: { revokeUserInvite: {
+        ...invitation, status: 'REVOKED', revokedAt: '2027-01-02T00:00:00Z'
+      } } });
+    }
+    if (query.includes('query BlogCategories(')) {
+      categoryReads++;
+      const stamp = '2026-01-01T00:00:00Z';
+      const items = categoryDeleted ? [] : [{
+        id: categoryId, locale: 'en', effectiveLocale: 'en',
+        name: 'Fixture Category', slug: 'fixture-category',
+        description: null, parentId: null, position: 0,
+        createdAt: stamp, updatedAt: stamp
+      }];
+      return json({ data: { blogCategories: { items, total: items.length } } });
+    }
+    if (query.includes('mutation DeleteBlogCategory(')) {
+      if (body.variables?.id !== categoryId ||
+          body.variables.tenantId !== tenantId ||
+          request.headers['x-tenant-slug'] !== 'navigation-fixture') {
+        return json({ errors: [{ message: 'Unexpected category deletion scope' }] });
+      }
+      categoryDeletes.push(body.variables.id);
+      if (categoryDeletes.length === 1) {
+        await new Promise<void>(resolve => { releaseCategoryDelete = resolve; });
+        return json({ data: { deleteBlogCategory: false } });
+      }
+      categoryDeleted = true;
+      return json({ data: { deleteBlogCategory: true } });
     }
     if (query.includes('ProductAdminBrands')) {
       brandReads++;
@@ -402,6 +481,105 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
     const dialog = page.getByRole('dialog', { name: 'Command palette' });
     const input = dialog.getByRole('combobox');
     const options = dialog.getByRole('option');
+
+    if (scenario === 'invitation-confirmation') {
+      await page.goto('/dashboard/users?locale=en');
+      const row = page.getByRole('row').filter({ hasText: invitation.email });
+      const revoke = row.getByRole('button', { name: 'Revoke', exact: true });
+      await expect(revoke).toBeVisible();
+      const alert = page.getByRole('alertdialog', { name: 'Revoke invitation?' });
+      const cancel = alert.getByRole('button', { name: 'Cancel', exact: true });
+      const confirm = alert.getByRole('button', { name: 'Revoke', exact: true });
+      await revoke.click();
+      await expect(cancel).toBeFocused();
+      await expect(alert).toHaveAccessibleDescription(/invitee@example.test/);
+      await expect(alert).not.toHaveAttribute('style', /.+/);
+      await expect(alert.locator('[style]')).toHaveCount(0);
+      await page.mouse.click(4, 4);
+      await expect(alert).toBeVisible();
+      await cancel.click();
+      await expect(alert).toHaveCount(0);
+      expect(invitationWrites).toEqual([]);
+      await revoke.click();
+      await confirm.click();
+      await expect.poll(() => invitationWrites).toEqual([invitationId]);
+      await expect(cancel).toBeDisabled();
+      await expect(alert.getByRole('button', { name: 'Revoking…' })).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(alert).toBeVisible();
+      releaseInvitationRevoke?.();
+      await expect(alert).toHaveCount(0);
+      await expect(row.getByText('Revoked', { exact: true }).first()).toBeVisible();
+      await expect(revoke).toHaveCount(0);
+      await expect(page.locator('body')).not.toHaveAttribute('style', /.+/);
+      expect(invitationWrites).toEqual([invitationId]);
+      return;
+    }
+
+    if (scenario === 'category-confirmation') {
+      await page.goto('/dashboard/blog/categories?locale=en');
+      const row = page.getByRole('row').filter({ hasText: 'Fixture Category' });
+      const remove = row.getByRole('button', { name: 'Delete', exact: true });
+      await expect(remove).toBeVisible();
+      const alert = page.getByRole('alertdialog', { name: 'Delete Category', exact: true });
+      const cancel = alert.getByRole('button', { name: 'Cancel', exact: true });
+      const confirm = alert.getByRole('button', { name: 'Delete', exact: true });
+      const body = page.locator('body');
+
+      await remove.click();
+      await expect(alert).toBeVisible();
+      await expect(alert).toHaveAttribute('open', '');
+      await expect(alert).toHaveAccessibleDescription(/Fixture Category/);
+      await expect(cancel).toBeFocused();
+      await expect(alert.locator('[style]')).toHaveCount(0);
+      await expect(alert).not.toHaveAttribute('style', /.+/);
+      await expect(body).not.toHaveAttribute('style', /.+/);
+      await expect(body).toHaveCSS('overflow', 'hidden');
+      // Clicking the backdrop must never confirm or dismiss an alert.
+      await page.mouse.click(4, 4);
+      await expect(alert).toBeVisible();
+      expect(categoryDeletes).toEqual([]);
+      await remove.evaluate(node => (node as HTMLElement).focus());
+      await expect(remove).not.toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(alert).toBeHidden();
+      await expect(remove).toBeFocused();
+      expect(categoryDeletes).toEqual([]);
+      await remove.click();
+      await cancel.click();
+      await expect(alert).toBeHidden();
+      await expect(remove).toBeFocused();
+      expect(categoryDeletes).toEqual([]);
+
+      // Owner rejects the first delayed receipt. No duplicate submit or Escape
+      // can dismiss the pending operation, and no success is invented.
+      await remove.click();
+      const previousReads = categoryReads;
+      await confirm.click();
+      await expect.poll(() => categoryDeletes).toEqual([categoryId]);
+      await expect(confirm).toBeDisabled();
+      await expect(cancel).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(alert).toBeVisible();
+      await page.mouse.click(4, 4);
+      await expect(alert).toBeVisible();
+      expect(categoryDeletes).toEqual([categoryId]);
+      releaseCategoryDelete?.();
+      await expect(alert).toBeHidden();
+      await expect(page.getByText('Failed to delete category', { exact: true })).toBeVisible();
+      await expect.poll(() => categoryReads).toBeGreaterThan(previousReads);
+      await expect(remove).toBeVisible();
+
+      // Explicitly reopen only after the owner read has reconciled the row.
+      await remove.click();
+      await confirm.click();
+      await expect(alert).toBeHidden();
+      await expect(row).toHaveCount(0);
+      expect(categoryDeletes).toEqual([categoryId, categoryId]);
+      await expect(page.getByText('Category deleted', { exact: true })).toBeVisible();
+      await expect(body).not.toHaveAttribute('style', /.+/);
+      return;
+    }
 
     if (scenario === 'sidebar-tooltip') {
       const sidebar = page.locator('[data-slot="sidebar"][data-side="left"]');
@@ -858,6 +1036,8 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
     ).toBeVisible();
   } finally {
     releaseSlowSearch?.();
+    releaseCategoryDelete?.();
+    releaseInvitationRevoke?.();
     fixture.closeAllConnections();
     await new Promise<void>((resolve) => fixture.close(() => resolve()));
   }

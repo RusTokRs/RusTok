@@ -1,65 +1,89 @@
 'use client';
 
 import * as React from 'react';
-import * as AlertDialogPrimitive from '@radix-ui/react-alert-dialog';
-
 import { cn } from '@/shared/lib/utils';
 import { buttonVariants } from '@/shared/ui/shadcn/button';
 
+type AlertDialogContextValue = {
+  open: boolean;
+  requestClose: () => void;
+  titleId: string;
+  descriptionId: string;
+};
+
+const AlertDialogContext = React.createContext<AlertDialogContextValue | null>(null);
+
+function useAlertDialog() {
+  const context = React.useContext(AlertDialogContext);
+  if (!context) throw new Error('Alert dialog content requires its owner.');
+  return context;
+}
+
+// Confirmation state is controlled by the module that owns the mutation.
 function AlertDialog({
-  ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
-  return <AlertDialogPrimitive.Root data-slot='alert-dialog' {...props} />;
-}
-
-function AlertDialogTrigger({
-  ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Trigger>) {
+  open,
+  onOpenChange,
+  children
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: React.ReactNode;
+}) {
+  const titleId = React.useId();
+  const descriptionId = React.useId();
   return (
-    <AlertDialogPrimitive.Trigger data-slot='alert-dialog-trigger' {...props} />
-  );
-}
-
-function AlertDialogPortal({
-  ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Portal>) {
-  return (
-    <AlertDialogPrimitive.Portal data-slot='alert-dialog-portal' {...props} />
-  );
-}
-
-function AlertDialogOverlay({
-  className,
-  ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Overlay>) {
-  return (
-    <AlertDialogPrimitive.Overlay
-      data-slot='alert-dialog-overlay'
-      className={cn(
-        'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50',
-        className
-      )}
-      {...props}
-    />
+    <AlertDialogContext.Provider value={{
+      open, requestClose: () => onOpenChange(false), titleId, descriptionId
+    }}>
+      {children}
+    </AlertDialogContext.Provider>
   );
 }
 
 function AlertDialogContent({
   className,
-  ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Content>) {
+  children
+}: {
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const { open, requestClose, titleId, descriptionId } = useAlertDialog();
+  const dialog = React.useRef<HTMLDialogElement>(null);
+
+  React.useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!node) return;
+    if (open && !node.open) {
+      node.showModal();
+      // Initial focus is always the non-destructive action.
+      node.querySelector<HTMLButtonElement>('[data-slot="alert-dialog-cancel"]')?.focus();
+    }
+    // Close even when a module conditionally removes its dialog; the browser
+    // restores focus to the prior control when it still exists and is enabled.
+    return () => {
+      if (node.open) node.close();
+    };
+  }, [open]);
+
   return (
-    <AlertDialogPortal>
-      <AlertDialogOverlay />
-      <AlertDialogPrimitive.Content
-        data-slot='alert-dialog-content'
-        className={cn(
-          'bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border p-6 shadow-lg duration-200 sm:max-w-lg',
-          className
-        )}
-        {...props}
-      />
-    </AlertDialogPortal>
+    <dialog
+      ref={dialog}
+      role='alertdialog'
+      aria-modal='true'
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      data-slot='alert-dialog-content'
+      className={cn(
+        'bg-background fixed inset-0 m-auto hidden w-full max-h-[calc(100dvh-2rem)] max-w-[calc(100%-2rem)] gap-4 overflow-y-auto rounded-lg border p-6 shadow-lg backdrop:bg-black/50 open:grid sm:max-w-lg',
+        className
+      )}
+      onCancel={(event) => {
+        event.preventDefault();
+        requestClose();
+      }}
+    >
+      {open ? children : null}
+    </dialog>
   );
 }
 
@@ -92,40 +116,26 @@ function AlertDialogFooter({
   );
 }
 
-function AlertDialogTitle({
-  className,
-  ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Title>) {
+function AlertDialogTitle({ className, ...props }: React.ComponentProps<'h2'>) {
+  const { titleId } = useAlertDialog();
   return (
-    <AlertDialogPrimitive.Title
+    <h2
+      {...props}
+      id={titleId}
       data-slot='alert-dialog-title'
       className={cn('text-lg font-semibold', className)}
-      {...props}
     />
   );
 }
 
-function AlertDialogDescription({
-  className,
-  ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Description>) {
+function AlertDialogDescription({ className, ...props }: React.ComponentProps<'p'>) {
+  const { descriptionId } = useAlertDialog();
   return (
-    <AlertDialogPrimitive.Description
+    <p
+      {...props}
+      id={descriptionId}
       data-slot='alert-dialog-description'
       className={cn('text-muted-foreground text-sm', className)}
-      {...props}
-    />
-  );
-}
-
-function AlertDialogAction({
-  className,
-  ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Action>) {
-  return (
-    <AlertDialogPrimitive.Action
-      className={cn(buttonVariants(), className)}
-      {...props}
     />
   );
 }
@@ -133,25 +143,25 @@ function AlertDialogAction({
 function AlertDialogCancel({
   className,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Cancel>) {
+}: Omit<React.ComponentProps<'button'>, 'type' | 'onClick'>) {
+  const { requestClose } = useAlertDialog();
   return (
-    <AlertDialogPrimitive.Cancel
-      className={cn(buttonVariants({ variant: 'outline' }), className)}
+    <button
       {...props}
+      data-slot='alert-dialog-cancel'
+      type='button'
+      className={cn(buttonVariants({ variant: 'outline' }), className)}
+      onClick={requestClose}
     />
   );
 }
 
 export {
   AlertDialog,
-  AlertDialogPortal,
-  AlertDialogOverlay,
-  AlertDialogTrigger,
   AlertDialogContent,
   AlertDialogHeader,
   AlertDialogFooter,
   AlertDialogTitle,
   AlertDialogDescription,
-  AlertDialogAction,
   AlertDialogCancel
 };
