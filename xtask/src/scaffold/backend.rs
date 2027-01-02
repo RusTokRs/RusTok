@@ -1165,6 +1165,24 @@ mod tests {
             if admin {
                 let checks = recipes["draft"]["cases"].as_table().unwrap();
                 assert_eq!(checks.len(), if rest { 5 } else { 1 });
+                if rest {
+                    let name = "graphql::rest::postgres_draft_parity";
+                    assert_eq!(recipes["draft"]["database"].as_str(), Some(name));
+                    assert_eq!(recipes["draft"]["database-check"].as_str(), Some("parity"));
+                    let database = &cargo["package"]["metadata"]["rustok"]["database-cases"][name];
+                    assert_eq!(database["test-target"].as_str(), Some("record"));
+                    assert_eq!(
+                        database["owner-url-env"].as_str(),
+                        Some("RUSTOK_EXAMPLE_TEST_POSTGRES_URL")
+                    );
+                    assert!(
+                        file("tests/record/graphql/rest.rs")
+                            .unwrap()
+                            .contains("async fn postgres_draft_parity()")
+                    );
+                } else {
+                    assert!(recipes["draft"].get("database").is_none());
+                }
                 for case in checks.values() {
                     let name = case.as_str().unwrap().rsplit("::").next().unwrap();
                     let method = format!("async fn {name}(");

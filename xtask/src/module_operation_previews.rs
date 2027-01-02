@@ -104,6 +104,8 @@ pub(crate) struct ModuleDatabaseCasePreview {
 pub(crate) struct ModuleDatabaseFixture {
     #[serde(rename(deserialize = "test-target"))]
     pub(crate) test_target: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) features: Vec<String>,
     #[serde(rename(deserialize = "owner-url-env"))]
     pub(crate) owner_url_env: String,
     #[serde(rename(deserialize = "migration-selections"))]

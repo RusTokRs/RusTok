@@ -182,6 +182,7 @@ pub(super) fn render(
             } else {
                 ""
             })
+            .replace("__OWNER_TEST_POSTGRES_URL__", &format!("RUSTOK_{}_TEST_POSTGRES_URL", options.slug.to_ascii_uppercase().replace('-', "_")))
             .replace("__SLUG__", &options.slug)
             .replace("__ENTITY_SLUG__", entity)
             .replace("__PAGE_SIZE_KEY__", PAGE_SIZE_KEY)
@@ -840,6 +841,35 @@ graphql-to-rest = "graphql::rest::graphql_to_rest""#,
             "",
         )
     };
+    let database_binding = if options.with_rest {
+        "database = \"graphql::rest::postgres_draft_parity\"\ndatabase-check = \"parity\"\n"
+    } else {
+        ""
+    };
+    let database_fixture = if options.with_rest {
+        let env_slug = slug.to_ascii_uppercase().replace('-', "_");
+        format!(
+            r#"
+[package.metadata.rustok.database-cases."graphql::rest::postgres_draft_parity"]
+test-target = "record"
+owner-url-env = "RUSTOK_{env_slug}_TEST_POSTGRES_URL"
+features = ["graphql", "rest"]
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::SysEventsMigration"]
+fixture-providers = ["database-settings", "transactional-outbox", "tenant-module-policy"]
+supervisor = "rustok-test-utils::postgres_fixture"
+
+[package.metadata.rustok.database-cases."graphql::rest::postgres_draft_parity".migration-selections]
+"{slug}" = ["all"]
+modules = [
+    "m20250101_000060_create_tenant_modules",
+    "m20261127_000105_static_intent_authority_generation",
+    "m20261225_000354_native_module_grants",
+]
+"#
+        )
+    } else {
+        String::new()
+    };
     format!(
         r#"{public}
 [package.metadata.rustok.api-tests.draft]
@@ -851,9 +881,10 @@ audience = "admin"
 authority = "authenticated tenant and permission snapshot"
 exclusions = ["{exclusions}", "no login, UI host, external services or PostgreSQL"]
 write = true
-
+{database_binding}
 [package.metadata.rustok.api-tests.draft.cases]
 graphql = "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands"{cases}
+{database_fixture}
 "#
     )
 }

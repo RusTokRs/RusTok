@@ -51,8 +51,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn new() -> Self {
-        let db = rustok_test_utils::db::setup_test_db().await;
+    async fn new(db: DatabaseConnection) -> Self {
         let (tenant, foreign) = seed(&db).await;
         let schema = setup(&db, tenant).await;
         let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
@@ -239,7 +238,11 @@ impl Fixture {
 }
 
 async fn scenario(writer_rest: bool, reader_rest: bool) -> Record {
-    let f = Fixture::new().await;
+    scenario_on(rustok_test_utils::db::setup_test_db().await, writer_rest, reader_rest).await
+}
+
+async fn scenario_on(db: DatabaseConnection, writer_rest: bool, reader_rest: bool) -> Record {
+    let f = Fixture::new(db).await;
     f.refusals(writer_rest).await;
     let created = f.record(writer_rest, None).await;
     let id = created.id;
@@ -313,4 +316,31 @@ async fn rest_to_graphql() {
 #[tokio::test]
 async fn graphql_to_rest() {
     scenario(false, true).await;
+}
+
+
+// Isolated stores for each scenario prevent one successful wire check from
+// satisfying another direction. The canonical supervisor reaps every pool
+// and database even when an assertion fails.
+#[tokio::test]
+#[ignore = "requires an explicitly disposable owner PostgreSQL control URL"]
+async fn postgres_draft_parity() {
+    let admin_url = std::env::var("__OWNER_TEST_POSTGRES_URL__")
+        .expect("set the reviewed owner-specific fixture URL");
+    let names = ["draft_rest", "draft_graphql", "draft_rest_to_graphql", "draft_graphql_to_rest"]
+        .map(unique_postgres_database_name);
+    rustok_test_utils::postgres_fixture::with_postgres_databases(
+        &admin_url, names.each_ref().map(String::as_str), |[rest, graphql, r2g, g2r]| async move {
+            for db in [&rest, &graphql, &r2g, &g2r] {
+                assert_eq!(db.connection().get_database_backend(), sea_orm::DbBackend::Postgres);
+            }
+            let rest = scenario_on(rest.connection(), true, true).await;
+            let graphql = scenario_on(graphql.connection(), false, false).await;
+            assert_eq!(rest, Record { id: rest.id, ..graphql }, "rustok-api:response-field");
+            let r2g = scenario_on(r2g.connection(), true, false).await;
+            let g2r = scenario_on(g2r.connection(), false, true).await;
+            assert_eq!(r2g, Record { id: r2g.id, ..g2r }, "rustok-api:response-field");
+            Ok::<_, sea_orm::DbErr>(())
+        },
+    ).await.unwrap();
 }
