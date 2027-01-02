@@ -91,12 +91,13 @@ still need explicit operation mappings and execution evidence.
    The three owner examples now have local execution evidence. The
    [reuse decision](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#reuse-across-api-transports)
    retains the existing response helpers and owner-specific expectations.
-4. **Generate and run cases.** Follow the
-   [scaffold and runner work](../../xtask/docs/implementation-plan.md#operation-parity-in-generated-modules).
-   Prove the emitted cases on an isolated generated consumer, including
-   detection of an intentional defect, selection of an exact case, a
-   machine-readable result and a clean refusal of an unsupported pair.
-   Single-interface modules must keep working without extra dependencies.
+4. **Generate and run cases.** The
+   [scaffold and runner checks](../../xtask/docs/implementation-plan.md#operation-parity-in-generated-modules)
+   passed on an isolated generated consumer. The runner selected exact
+   cases and reported an intentional GraphQL response defect in JSON.
+   The GraphQL-only consumer omitted REST dependencies and rejected
+   unsupported pairs. Use the [affected-case selection](../../xtask/docs/implementation-plan.md#affected-case-ci-selection)
+   when adapting CI.
 5. **Roll out by operation.** Recompute candidates for each supported
    composition. Start with Pages repair and Commerce shipping, then group
    remaining work by owner risk. Retain exact commands, revisions,

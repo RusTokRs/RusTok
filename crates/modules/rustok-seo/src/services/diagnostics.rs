@@ -74,10 +74,10 @@ impl SeoService {
             let candidates = provider
                 .sitemap_candidates(
                     &self.target_runtime(),
-                    rustok_seo_targets::SeoTargetSitemapRequest {
-                        tenant_id: tenant.id,
-                        default_locale: tenant.default_locale.as_str(),
-                    },
+                    rustok_seo_targets::SeoTargetSitemapRequest::independent(
+                        rustok_api::StorageScope::from_active(tenant)
+                            .map_err(|error| SeoError::validation(error.to_string()))?,
+                    ),
                 )
                 .await
                 .map_err(|error| {

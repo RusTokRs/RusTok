@@ -4303,7 +4303,7 @@ impl SeoService {
     }
 }
 use super::sitemaps::{
-    SitemapUrlRecord, index_generation, sitemaps_enabled, submission_adapters,
+    PublicOrigin, SitemapUrlRecord, index_generation, sitemaps_enabled, submission_adapters,
     submission_aggregation,
 };
 
@@ -4525,16 +4525,14 @@ impl SeoService {
             ));
         }
 
-        let preview = self.robots_preview(&tenant).await?;
-        let public_origin = preview
-            .public_url
-            .strip_suffix("/robots.txt")
-            .ok_or_else(|| SeoError::configuration("invalid SEO robots public URL"))?
-            .to_string();
+        let public_origin = PublicOrigin::resolve(&tenant)?;
         let urls = self
-            .collect_background_sitemap_urls(
-                &tenant,
-                public_origin.as_str(),
+            .collect_sitemap_urls(
+                rustok_seo_targets::SeoTargetSitemapRequest::independent(
+                    rustok_api::StorageScope::from_active(&tenant)
+                        .map_err(|error| SeoError::validation(error.to_string()))?,
+                ),
+                &public_origin,
                 &settings.sitemap_exclude_patterns,
             )
             .await?;
@@ -4606,114 +4604,6 @@ impl SeoService {
 
         self.record_background_sitemap_submission(job, endpoint_count, error.map(|e| e.to_string()))
             .await
-    }
-
-    async fn collect_background_sitemap_urls(
-        &self,
-        tenant: &TenantContext,
-        public_origin: &str,
-        exclude_patterns: &[String],
-    ) -> SeoResult<Vec<SitemapUrlRecord>> {
-        let mut urls = Vec::new();
-        for provider in self
-            .registry
-            .providers_with_capability(rustok_seo_targets::SeoTargetCapabilityKind::Sitemaps)
-        {
-            if !self
-                .owner_module_enabled(tenant.id, provider.owner_module_slug())
-                .await?
-            {
-                continue;
-            }
-            let candidates = provider
-                .sitemap_candidates(
-                    &self.target_runtime(),
-                    rustok_seo_targets::SeoTargetSitemapRequest {
-                        tenant_id: tenant.id,
-                        default_locale: tenant.default_locale.as_str(),
-                    },
-                )
-                .await
-                .map_err(|error| {
-                    SeoError::validation(format!(
-                        "SEO target provider `{}` failed to collect sitemap candidates: {error}",
-                        provider.slug().as_str()
-                    ))
-                })?;
-            let candidate_target_ids: Vec<Uuid> = candidates.iter().map(|c| c.target_id).collect();
-            let noindex_ids = super::sitemaps::load_noindex_target_ids(
-                &self.db,
-                tenant.id,
-                provider.slug().as_str(),
-                candidate_target_ids.as_slice(),
-            )
-            .await?;
-            for candidate in candidates {
-                if noindex_ids.contains(&candidate.target_id) {
-                    continue;
-                }
-                let locale = super::normalize_effective_locale(
-                    candidate.locale.as_str(),
-                    tenant.default_locale.as_str(),
-                )?;
-                let route =
-                    super::sitemaps::sitemap_locale_path(locale.as_str(), candidate.route.as_str());
-                if !super::sitemaps::sitemap_route_excluded(
-                    candidate.route.as_str(),
-                    exclude_patterns,
-                ) && !super::sitemaps::sitemap_route_excluded(route.as_str(), exclude_patterns)
-                {
-                    let alternates = candidate
-                        .alternates
-                        .into_iter()
-                        .filter_map(|alternate| {
-                            let alternate_locale = super::normalize_effective_locale(
-                                alternate.locale.as_str(),
-                                tenant.default_locale.as_str(),
-                            )
-                            .ok()?;
-                            let alternate_route = super::sitemaps::sitemap_locale_path(
-                                alternate_locale.as_str(),
-                                alternate.route.as_str(),
-                            );
-                            Some(rustok_seo_targets::SeoTargetAlternateRoute {
-                                locale: alternate_locale,
-                                route: super::sitemaps::sitemap_public_url(
-                                    public_origin,
-                                    alternate_route.as_str(),
-                                ),
-                            })
-                        })
-                        .collect();
-                    let images = candidate
-                        .images
-                        .into_iter()
-                        .filter_map(|mut image| {
-                            let is_absolute = image.url.starts_with("http://")
-                                || image.url.starts_with("https://");
-                            let is_root_relative =
-                                image.url.starts_with('/') && !image.url.starts_with("//");
-                            if is_root_relative {
-                                image.url = super::sitemaps::sitemap_public_url(
-                                    public_origin,
-                                    image.url.as_str(),
-                                );
-                            }
-                            (is_absolute || is_root_relative).then_some(image)
-                        })
-                        .collect();
-                    urls.push(SitemapUrlRecord {
-                        url: super::sitemaps::sitemap_public_url(public_origin, route.as_str()),
-                        images,
-                        alternates,
-                    });
-                }
-            }
-        }
-
-        urls.sort_by(|left, right| left.url.cmp(&right.url));
-        urls.dedup_by(|left, right| left.url == right.url);
-        Ok(urls)
     }
 
     async fn persist_background_sitemap_generation(

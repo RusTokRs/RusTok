@@ -5,7 +5,9 @@ requires the open results below. The [developer guide](README.md) describes
 current behavior. The [backend verification contract](../../../../docs/backend/module-backend-verification.md#applicable-reference-evidence)
 defines acceptable evidence for each profile.
 
-## FFA/FBA status
+## Current state
+
+### FFA/FBA status
 
 - FFA status: `in_progress`
 - FBA status: `boundary_ready`
@@ -44,7 +46,9 @@ the first local cases.
   [next stage](../../../../docs/roadmaps/platform-delivery.md#api-delivery-sequence)
   before extracting shared code or changing the generator.
 
-#### Local execution on 2027-01-02
+## Verification
+
+### Local execution on 2027-01-02
 
 Base `main` at `a8af0e44dcd52254782c5b35edadb45714f082e1` plus the
 Blog pilot changes in this working tree. The [case list](testing.md#case-selection)

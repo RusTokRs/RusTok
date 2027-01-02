@@ -109,19 +109,60 @@ impl ReplyCursor {
     }
 
     pub fn decode(value: &str) -> ForumResult<Self> {
+        Self::decode_scoped(value, None)
+    }
+
+    pub(crate) fn encode_scoped(&self, scope: Option<&str>) -> String {
+        let position = self.encode();
+        match scope {
+            Some(scope) => format!("{scope}.{position}"),
+            None => position,
+        }
+    }
+
+    pub(crate) fn decode_scoped(value: &str, expected: Option<&str>) -> ForumResult<Self> {
+        let (position, scope) = Self::decode_envelope(value)?;
+        if scope != expected {
+            return Err(ForumError::Validation(
+                "Forum reply list cursor scope mismatch".into(),
+            ));
+        }
+        Ok(position)
+    }
+
+    /// Widget props may validate the syntax, not authorize a continuation.
+    /// The selected reply owner validates the concrete expected scope.
+    pub(crate) fn validate_shape(value: &str) -> ForumResult<()> {
+        Self::decode_envelope(value).map(|_| ())
+    }
+
+    fn decode_envelope(value: &str) -> ForumResult<(Self, Option<&str>)> {
         let invalid = || ForumError::Validation("Forum reply list cursor is invalid".to_string());
         if value.len() > Self::MAX_TOKEN_LEN {
             return Err(invalid());
         }
-        let bytes = URL_SAFE_NO_PAD
-            .decode(value.trim())
-            .map_err(|_| invalid())?;
+        let (scope, position) = match value.trim().split_once('.') {
+            Some((scope, position))
+                if scope.len() == 64
+                    && scope
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')) =>
+            {
+                (Some(scope), position)
+            }
+            Some(_) => return Err(invalid()),
+            None => (None, value.trim()),
+        };
+        let bytes = URL_SAFE_NO_PAD.decode(position).map_err(|_| invalid())?;
         let raw = String::from_utf8(bytes).map_err(|_| invalid())?;
         let (created_at, id) = raw.split_once('|').ok_or_else(invalid)?;
-        Ok(Self {
-            created_at: DateTime::parse_from_rfc3339(created_at).map_err(|_| invalid())?,
-            id: Uuid::parse_str(id).map_err(|_| invalid())?,
-        })
+        Ok((
+            Self {
+                created_at: DateTime::parse_from_rfc3339(created_at).map_err(|_| invalid())?,
+                id: Uuid::parse_str(id).map_err(|_| invalid())?,
+            },
+            scope,
+        ))
     }
 }
 

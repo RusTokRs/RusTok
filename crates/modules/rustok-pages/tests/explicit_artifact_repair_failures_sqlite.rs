@@ -1,3 +1,5 @@
+#[path = "explicit_artifact_repair_failures_sqlite/repair.rs"]
+mod repair;
 mod support;
 
 use std::error::Error;

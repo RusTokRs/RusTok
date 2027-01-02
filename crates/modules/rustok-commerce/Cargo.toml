@@ -14,7 +14,9 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["server"]
+default = ["server", "catalog-tests"]
+# Only catalog and pricing integration tests compose the native taxonomy adapter.
+catalog-tests = ["rustok-test-host/product-taxonomy"]
 migrations = [
     "dep:async-trait",
     "dep:flex",
@@ -146,7 +148,6 @@ rustok-region.workspace = true
 rustok-tax.workspace = true
 rustok-brand.workspace = true
 rustok-customer.workspace = true
-rustok-distribution = { workspace = true, features = ["mod-product"] }
 flex-ports.workspace = true
 rustok-outbox.workspace = true
 async-trait.workspace = true
@@ -168,7 +169,7 @@ tonic.workspace = true
 [[test]]
 name = "catalog_service_test"
 path = "tests/catalog_service_test.rs"
-required-features = ["server"]
+required-features = ["server", "catalog-tests"]
 
 [[test]]
 name = "checkout_fulfillment_label_boundary_test"
@@ -253,7 +254,7 @@ required-features = ["server"]
 [[test]]
 name = "pricing_service_test"
 path = "tests/pricing_service_test/main.rs"
-required-features = ["server"]
+required-features = ["server", "catalog-tests"]
 
 [[test]]
 name = "product_event_index_integration_test"
@@ -294,3 +295,51 @@ required-features = ["server"]
 name = "brand_public_contract_test"
 path = "tests/brand_public_contract_test.rs"
 required-features = ["server"]
+
+[package.metadata.rustok.api-tests.storefront_shipping_options]
+target = "fulfillment_read_port_failure_contract"
+features = ["server"]
+migration-owners = ["commerce", "fulfillment", "product", "region", "inventory"]
+foundation-migrations = ["rustok-test-utils::db::setup_test_db", "rustok-outbox::migration"]
+providers = ["selected-fulfillment-reader", "fixture-effective-policy", "fixture-channel-locale"]
+audience = "storefront"
+authority = "active commerce tenant and storefront locale"
+exclusions = ["read only, no shared write or replay", "no installed host, login, remote provider or external capture"]
+write = false
+
+[package.metadata.rustok.api-tests.storefront_shipping_options.cases]
+rest = "shipping::storefront_shipping_options::rest"
+graphql = "shipping::storefront_shipping_options::graphql"
+parity = "shipping::storefront_shipping_options::parity"
+
+[package.metadata.rustok.api-tests.shipping_option]
+target = "fulfillment_read_port_failure_contract"
+features = ["server"]
+migration-owners = ["commerce", "fulfillment", "product", "region", "inventory"]
+foundation-migrations = ["rustok-test-utils::db::setup_test_db", "rustok-outbox::migration"]
+providers = ["selected-fulfillment-reader", "fixture-effective-policy", "fixture-channel-locale"]
+audience = "admin"
+authority = "current tenant and fulfillments:read"
+exclusions = ["read only, no shared write or replay", "no installed host, login, remote provider or external capture"]
+write = false
+
+[package.metadata.rustok.api-tests.shipping_option.cases]
+rest = "shipping::shipping_option::rest"
+graphql = "shipping::shipping_option::graphql"
+parity = "shipping::shipping_option::parity"
+
+[package.metadata.rustok.api-tests.shipping_options]
+target = "fulfillment_read_port_failure_contract"
+features = ["server"]
+migration-owners = ["commerce", "fulfillment", "product", "region", "inventory"]
+foundation-migrations = ["rustok-test-utils::db::setup_test_db", "rustok-outbox::migration"]
+providers = ["selected-fulfillment-reader", "fixture-effective-policy", "fixture-channel-locale"]
+audience = "admin"
+authority = "current tenant and fulfillments:read"
+exclusions = ["read only, no shared write or replay", "no installed host, login, remote provider or external capture"]
+write = false
+
+[package.metadata.rustok.api-tests.shipping_options.cases]
+rest = "shipping::shipping_options::rest"
+graphql = "shipping::shipping_options::graphql"
+parity = "shipping::shipping_options::parity"

@@ -25,7 +25,10 @@ const privacy = read("crates/modules/rustok-profiles/src/privacy.rs");
 const hostPolicy = read("apps/server/src/graphql/profile_summary_policy.rs");
 
 need(query, "load_author_profiles_map(", "Forum query author composition");
-need(query, "Some(tenant.default_locale.as_str())", "Forum query fallback locale");
+need(query, "let default_locale = rustok_api::PLATFORM_FALLBACK_LOCALE;", "Forum independent query fallback");
+need(query, "let default_locale = publication.default_locale();", "Forum scoped query fallback");
+forbid(query, "tenant.default_locale", "Forum query cannot use Tenant locale");
+need(authors, "storage: rustok_api::StorageScope", "Forum author admitted binding");
 need(mutation, "load_mutation_author_profile(", "Forum mutation author composition");
 need(commands, "load_mutation_author_profile(", "Forum quoted-content command author composition");
 need(types, "use rustok_profiles_ports::GqlProfileSummary;", "Forum schema contract");

@@ -14,8 +14,7 @@ use crate::model::{ForumReplyPage, ForumTopicPage};
 
 #[cfg(feature = "ssr")]
 use super::native_server_adapter::{
-    map_reply, map_topic_list_item, map_unread_topic, normalize_locale, parse_optional_uuid,
-    server_error,
+    map_reply, map_topic_list_item, map_unread_topic, parse_optional_uuid, server_error,
 };
 
 /// One more page of the topic list the surface already holds.
@@ -82,12 +81,17 @@ async fn storefront_forum_topic_page_native(
                     "forum/storefront-topic-page requires TransactionalEventBus in host runtime context",
                 )
             })?;
-        let effective_locale = normalize_locale(
-            locale
-                .as_deref()
-                .or(Some(request.locale.as_str()))
-                .or(Some(tenant.default_locale.as_str())),
-        );
+        let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+            .await
+            .ok();
+        let publication = rustok_forum::ForumPublicationLocale::admit(
+            storage,
+            Some(&request),
+            admission.as_ref(),
+            locale.as_deref(),
+        )
+        .ok_or_else(|| ServerFnError::new("Forum publication language is unavailable"))?;
+        let effective_locale = publication.requested().to_owned();
         let category_id = parse_optional_uuid(category_id.as_deref(), "category_id")?;
         let db = runtime_ctx.db_clone();
         let audience_facts = runtime_ctx.shared_get::<SharedForumAudienceFactsPort>();
@@ -140,14 +144,18 @@ async fn storefront_forum_topic_page_native(
                 None => ForumStorefrontReadStateService::new(db.clone(), event_bus.clone()),
             }
             .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
-            .with_settings_providers(settings_providers.clone());
+            .with_taxonomy_port(super::native_server_adapter::forum_taxonomy_port(
+                &runtime_ctx,
+            ))
+            .with_settings_providers(settings_providers.clone())
+            .with_list_publication(publication.policy());
             let page = service
                 .list_topics_with_unread_audience_visible(
                     storage,
                     security,
                     audience_context,
                     filter,
-                    Some(tenant.default_locale.as_str()),
+                    Some(publication.default_locale()),
                     selection.unread_only,
                 )
                 .await
@@ -187,12 +195,16 @@ async fn storefront_forum_topic_page_native(
             None => ForumTopicAudienceListService::new(db.clone(), event_bus.clone()),
         }
         .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
-        .with_settings_providers(settings_providers);
+        .with_taxonomy_port(super::native_server_adapter::forum_taxonomy_port(
+            &runtime_ctx,
+        ))
+        .with_settings_providers(settings_providers)
+        .with_list_publication(publication.policy());
         let page = service
             .list_public_storefront_visible_with_locale_fallback(
                 storage,
                 filter,
-                Some(tenant.default_locale.as_str()),
+                Some(publication.default_locale()),
                 request.channel_slug.as_deref(),
             )
             .await

@@ -1,4 +1,4 @@
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::{Action, PortContext, Resource, StorageScope};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::DatabaseConnection;
@@ -48,9 +48,18 @@ pub struct ForumWidgetPreviewService {
     audience_facts: Option<SharedForumAudienceFactsPort>,
     taxonomy_port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
     settings: ForumSettingsProviders,
+    publication: Option<rustok_api::SiteLocaleAdmission>,
 }
 
 impl ForumWidgetPreviewService {
+    pub fn with_publication_locales(
+        mut self,
+        policy: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        self.publication = policy.cloned();
+        self
+    }
+
     pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
         self.flex_runtime = runtime;
         self
@@ -70,6 +79,7 @@ impl ForumWidgetPreviewService {
             audience_facts,
             taxonomy_port: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
             settings: ForumSettingsProviders::default(),
+            publication: None,
         }
     }
 
@@ -93,14 +103,28 @@ impl ForumWidgetPreviewService {
     /// overrides it for that widget only.
     pub async fn preview(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         audience: PortContext,
         fallback_locale: Option<&str>,
         input: PreviewForumWidgetInput,
     ) -> ForumResult<ForumWidgetPreviewResponse> {
         // Rejects public or non-user security and any actor/tenant mismatch before any data read.
-        ForumTopicAudienceViewer::authenticated(security.clone(), audience.clone())?;
+        let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), audience.clone())?;
+        self.visibility_service()
+            .validate_viewer_context(storage, &viewer)?;
+        let publication_matches = match (audience.channel.as_deref(), self.publication.as_ref()) {
+            (None, None) => true,
+            (Some(slug), Some(policy)) => {
+                policy.matches_publication(storage.for_adapter(), slug, &audience.locale)
+            }
+            _ => false,
+        };
+        if !publication_matches {
+            return Err(ForumError::Validation(
+                "Forum widget publication language scope mismatch".into(),
+            ));
+        }
 
         let validation =
             ForumWidgetContractService::validate_props(ValidateForumWidgetPropsInput {
@@ -120,10 +144,21 @@ impl ForumWidgetPreviewService {
         }
 
         let normalized_props = validation.normalized_props.clone();
+        if let Some(policy) = self.publication.as_ref() {
+            if normalized_props
+                .get("locale")
+                .and_then(Value::as_str)
+                .is_some_and(|locale| !policy.admits(locale))
+            {
+                return Err(ForumError::Validation(
+                    "Forum widget publication locale is unavailable".into(),
+                ));
+            }
+        }
         let payload = match widget_type.as_str() {
             FORUM_WIDGET_TYPE_TOPIC_LIST => ForumWidgetPreviewPayload::TopicList(
                 self.preview_topic_list(
-                    tenant_id,
+                    storage,
                     security,
                     &audience,
                     fallback_locale,
@@ -133,7 +168,7 @@ impl ForumWidgetPreviewService {
             ),
             FORUM_WIDGET_TYPE_TOPIC_DETAIL => ForumWidgetPreviewPayload::TopicDetail(
                 self.preview_topic_detail(
-                    tenant_id,
+                    storage,
                     security,
                     &audience,
                     fallback_locale,
@@ -143,7 +178,7 @@ impl ForumWidgetPreviewService {
             ),
             FORUM_WIDGET_TYPE_REPLY_STREAM => ForumWidgetPreviewPayload::ReplyStream(
                 self.preview_reply_stream(
-                    tenant_id,
+                    storage,
                     security,
                     &audience,
                     fallback_locale,
@@ -186,6 +221,7 @@ impl ForumWidgetPreviewService {
         .with_flex_runtime(self.flex_runtime.clone())
         .with_taxonomy_port(self.taxonomy_port.clone())
         .with_settings_providers(self.settings.clone())
+        .with_publication_locales(self.publication.as_ref())
     }
 
     fn reply_audience_read_service(&self) -> ForumReplyAudienceReadService {
@@ -199,11 +235,12 @@ impl ForumWidgetPreviewService {
         }
         .with_taxonomy_port(self.taxonomy_port.clone())
         .with_settings_providers(self.settings.clone())
+        .with_publication_locales(self.publication.as_ref())
     }
 
     async fn preview_topic_list(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         audience: &PortContext,
         fallback_locale: Option<&str>,
@@ -219,8 +256,9 @@ impl ForumWidgetPreviewService {
             .with_flex_runtime(self.flex_runtime.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
             .with_settings_providers(self.settings.clone())
+            .with_list_publication(self.publication.as_ref())
             .list_widget_preview_owner_visible(
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security,
                 audience.clone(),
                 &visibility,
@@ -247,7 +285,7 @@ impl ForumWidgetPreviewService {
 
     async fn preview_topic_detail(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         audience: &PortContext,
         fallback_locale: Option<&str>,
@@ -267,7 +305,7 @@ impl ForumWidgetPreviewService {
         let topic = self
             .topic_audience_read_service()
             .get_authenticated_storefront_visible_with_audience_context(
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security.clone(),
                 context.clone(),
                 topic_id,
@@ -280,7 +318,7 @@ impl ForumWidgetPreviewService {
             let page = self
                 .reply_audience_read_service()
                 .list_authenticated_storefront_visible_with_audience_context(
-                    crate::services::storage_scope(tenant_id)?,
+                    storage,
                     security,
                     context,
                     topic_id,
@@ -308,7 +346,7 @@ impl ForumWidgetPreviewService {
 
     async fn preview_reply_stream(
         &self,
-        tenant_id: Uuid,
+        storage: StorageScope,
         security: SecurityContext,
         audience: &PortContext,
         fallback_locale: Option<&str>,
@@ -327,7 +365,7 @@ impl ForumWidgetPreviewService {
         let page = self
             .reply_audience_read_service()
             .list_authenticated_storefront_visible_with_audience_context(
-                crate::services::storage_scope(tenant_id)?,
+                storage,
                 security,
                 audience.clone(),
                 topic_id,

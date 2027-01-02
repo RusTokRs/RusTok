@@ -306,10 +306,11 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
-        let tenant_id = request.tenant_id;
+        request.validate_runtime(runtime)?;
+        let tenant_id = request.tenant_id();
         let storage =
             crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
-        let default_locale = request.default_locale;
+        let default_locale = request.default_locale();
         let discovery = public_discovery(runtime);
         if !discovery
             .anonymous_reading_allowed(storage)
@@ -317,6 +318,9 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
             .map_err(SeoTargetError::provider)?
         {
             return Ok(Vec::new());
+        }
+        if request.publication().is_some() {
+            return selected_forum_sitemap(self, runtime, request, false).await;
         }
         let candidates = category_provider()
             .sitemap_candidates(runtime, request)
@@ -617,10 +621,11 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
-        let tenant_id = request.tenant_id;
+        request.validate_runtime(runtime)?;
+        let tenant_id = request.tenant_id();
         let storage =
             crate::services::storage_scope(tenant_id).map_err(SeoTargetError::provider)?;
-        let default_locale = request.default_locale;
+        let default_locale = request.default_locale();
         let discovery = public_discovery(runtime);
         if !discovery
             .anonymous_reading_allowed(storage)
@@ -628,6 +633,9 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
             .map_err(SeoTargetError::provider)?
         {
             return Ok(Vec::new());
+        }
+        if request.publication().is_some() {
+            return selected_forum_sitemap(self, runtime, request, true).await;
         }
         let candidates = topic_provider()
             .sitemap_candidates(runtime, request)
@@ -659,6 +667,59 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         }
         Ok(visible)
     }
+}
+
+async fn selected_forum_sitemap(
+    provider: &(impl SeoTargetProvider + ?Sized),
+    runtime: &SeoTargetRuntimeContext,
+    request: SeoTargetSitemapRequest<'_>,
+    topics: bool,
+) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
+    use crate::entities::{forum_category, forum_topic};
+    use sea_orm::{ColumnTrait, QueryFilter, QueryOrder, QuerySelect};
+    let storage = request.storage();
+    let mut after = None;
+    let mut candidates = Vec::new();
+    loop {
+        let ids = if topics {
+            let mut rows = storage
+                .rows::<forum_topic::Entity>()
+                .select_only()
+                .column(forum_topic::Column::Id)
+                .filter(forum_topic::Column::Status.eq(crate::TopicStatus::Open));
+            if let Some(cursor) = after {
+                rows = rows.filter(forum_topic::Column::Id.gt(cursor));
+            }
+            rows.order_by_asc(forum_topic::Column::Id)
+                .limit(MAX_FORUM_READ_LIMIT)
+                .into_tuple::<Uuid>()
+                .all(&runtime.db)
+                .await?
+        } else {
+            let mut rows = storage
+                .rows::<forum_category::Entity>()
+                .select_only()
+                .column(forum_category::Column::Id);
+            if let Some(cursor) = after {
+                rows = rows.filter(forum_category::Column::Id.gt(cursor));
+            }
+            rows.order_by_asc(forum_category::Column::Id)
+                .limit(MAX_FORUM_READ_LIMIT)
+                .into_tuple::<Uuid>()
+                .all(&runtime.db)
+                .await?
+        };
+        if ids.is_empty() {
+            break;
+        }
+        candidates.extend(
+            request
+                .materialize_selected(provider, runtime, &ids)
+                .await?,
+        );
+        after = ids.last().copied();
+    }
+    Ok(candidates)
 }
 
 async fn rewrite_category_target(
@@ -916,20 +977,18 @@ mod tests {
             ForumCategorySeoTargetProvider
                 .sitemap_candidates(
                     &runtime,
-                    SeoTargetSitemapRequest {
-                        tenant_id: tenant,
-                        default_locale: "en",
-                    },
+                    SeoTargetSitemapRequest::independent(
+                        rustok_api::StorageScope::try_from(tenant).unwrap(),
+                    ),
                 )
                 .await
                 .unwrap(),
             ForumTopicSeoTargetProvider
                 .sitemap_candidates(
                     &runtime,
-                    SeoTargetSitemapRequest {
-                        tenant_id: tenant,
-                        default_locale: "en",
-                    },
+                    SeoTargetSitemapRequest::independent(
+                        rustok_api::StorageScope::try_from(tenant).unwrap(),
+                    ),
                 )
                 .await
                 .unwrap(),

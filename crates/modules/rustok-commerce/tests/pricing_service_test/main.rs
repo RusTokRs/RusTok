@@ -108,7 +108,7 @@ fn pricing_fixture(
         db.clone(),
         events.clone(),
     );
-    let taxonomy = rustok_distribution::in_process_product_taxonomy_port(db.clone());
+    let taxonomy = rustok_test_host::in_process_product_taxonomy_port(db.clone());
     let product = rustok_product::ProductCatalogReadRuntime::in_process_with_collaborators(
         db.clone(),
         events.clone(),

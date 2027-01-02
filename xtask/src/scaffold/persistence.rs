@@ -182,6 +182,7 @@ pub(super) fn render(
             } else {
                 ""
             })
+            .replace("__OWNER_TEST_POSTGRES_URL__", &format!("RUSTOK_{}_TEST_POSTGRES_URL", options.slug.to_ascii_uppercase().replace('-', "_")))
             .replace("__SLUG__", &options.slug)
             .replace("__ENTITY_SLUG__", entity)
             .replace("__PAGE_SIZE_KEY__", PAGE_SIZE_KEY)
@@ -429,6 +430,29 @@ pub(super) fn documentation(
             "\n\n## GraphQL\n\nThe server's module feature selects the `graphql` contribution. Its admin list, detail, draft, title edit and publication operations use `Resource::{resource}` with the required action. Tenant and actor come from authenticated request context. Edit revisions are decimal strings.\n\nThe public records operation uses the host-resolved tenant, verified Channel language projection and exact admitted locale. It checks Channel availability, reads currently published rows through Index, and resolves detail only through the Channel policy's exact fallback chain. The module's discovery setting must be enabled for the tenant. The operation accepts a bounded page size and an opaque continuation cursor. [Operation documents](./contracts/graphql/)"
         )
     });
+    let mut checks = String::new();
+    if options.has_graphql() {
+        checks.push_str(&format!("\n## Scoped API checks\n\nResolve the new package once with `cargo tree -p {package} --depth 0`. Preview the public contract with `cargo xtask module test {slug} --operation public_record --dry-run`. Remove `--dry-run` to execute it.\n"));
+        if options.admin_resource.is_some() {
+            checks.push_str(&format!("Run the admin contract with `cargo xtask module test {slug} --operation draft --contract graphql`.\n"));
+        }
+        if options.with_rest {
+            checks.push_str(&format!(
+                r#"
+The authenticated REST adapter uses the same tenant, permission resource and owner service.
+`POST /api/{slug}/admin/records` accepts JSON with `title` and `locale` and returns 201.
+`GET /api/{slug}/admin/records/{{id}}?locale=fr` returns 200 or 404 for hidden or missing records.
+Draft creation has no shared retry identity. No refresh event is expected for a draft.
+
+```sh
+cargo xtask module test {slug} --operation draft --parity --dry-run
+cargo xtask module test {slug} --operation draft --cross-transport rest-to-graphql
+cargo xtask module test {slug} --operation draft --json
+```
+"#
+            ));
+        }
+    }
     let readme = format!(
         r#"# {package}
 
@@ -440,7 +464,7 @@ Own localized {entity} titles and record revisions.
 ## Entry points
 - `{module}` registers the owner and its migrations.
 - `{name}Service` exposes embedded draft creation, localized reads, paged admin listing, title edits, publication and withdrawal.
-
+{checks}
 ## Documentation
 - [Owner contract](./CRATE_API.md)
 - [Architecture](./docs/README.md)
@@ -770,6 +794,62 @@ pub(super) fn flex_documentation(
     (readme, docs, plan, api)
 }
 
+fn draft_directional_evidence(with_rest: bool) -> String {
+    let mut cases: Vec<(&str, &[&str])> = vec![(
+        "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands",
+        &["graphql"],
+    )];
+    if with_rest {
+        cases.extend([
+            ("graphql::rest::rest_contract", &["rest"][..]),
+            (
+                "graphql::rest::draft_parity",
+                &["rest", "graphql", "wire-comparison"],
+            ),
+            ("graphql::rest::rest_to_graphql", &["rest-to-graphql"]),
+            ("graphql::rest::graphql_to_rest", &["graphql-to-rest"]),
+            (
+                "graphql::rest::postgres_draft_parity",
+                &[
+                    "rest",
+                    "graphql",
+                    "wire-comparison",
+                    "rest-to-graphql",
+                    "graphql-to-rest",
+                    "cross-comparison",
+                ],
+            ),
+        ]);
+    }
+    let mut table =
+        String::from("\n[package.metadata.rustok.api-tests.draft.directional-evidence]\n");
+    for (case, directions) in cases {
+        table.push_str(&format!("{case:?} = [\n"));
+        let mut fact = |direction: &str, phase: &str, measure: &str, expected: u64| {
+            table.push_str(&format!("    {{ direction = {direction:?}, phase = {phase:?}, measure = {measure:?}, expected = {expected} }},\n"));
+        };
+        for direction in directions {
+            if direction.ends_with("-comparison") {
+                fact(direction, "compare", "projection-match", 1);
+            } else {
+                for (phase, count) in [("before-create", 0), ("after-create", 1), ("read-back", 1)]
+                {
+                    for (measure, expected) in
+                        [("rows", count), ("translations", count), ("events", 0)]
+                    {
+                        fact(direction, phase, measure, expected);
+                    }
+                    if phase != "before-create" {
+                        fact(direction, phase, "projection-match", 1);
+                    }
+                }
+            }
+        }
+        table.push_str("]\n");
+    }
+    table
+}
+
 pub(super) fn api_tests(options: &ScaffoldOptions) -> String {
     if !options.has_graphql() {
         return String::new();
@@ -795,7 +875,8 @@ pub(super) fn api_tests(options: &ScaffoldOptions) -> String {
 [package.metadata.rustok.api-tests.public_record]
 target = "{target}"
 features = ["graphql"]
-migration-owners = ["{slug}", "identity", "outbox"{module_schema}]
+migration-owners = ["{slug}"{module_schema}]
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::SysEventsMigration"]
 providers = ["{providers}", "fixture-channel", "fixture-effective-policy"]
 audience = "storefront"
 authority = "tenant, active channel and admitted locale"
@@ -813,7 +894,8 @@ cases = {{ graphql = "{case}" }}
 [package.metadata.rustok.api-tests.draft]
 target = "fba_graphql"
 features = ["graphql"]
-migration-owners = ["{slug}", "identity", "outbox"]
+migration-owners = ["{slug}"]
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::SysEventsMigration"]
 providers = ["embedded-record-port", "transactional-outbox"]
 audience = "admin"
 authority = "authenticated tenant and permission snapshot"
@@ -840,20 +922,53 @@ graphql-to-rest = "graphql::rest::graphql_to_rest""#,
             "",
         )
     };
+    let directional_evidence = draft_directional_evidence(options.with_rest);
+    let database_binding = if options.with_rest {
+        "database = \"graphql::rest::postgres_draft_parity\"\ndatabase-check = \"parity\"\n"
+    } else {
+        ""
+    };
+    let database_fixture = if options.with_rest {
+        let env_slug = slug.to_ascii_uppercase().replace('-', "_");
+        format!(
+            r#"
+[package.metadata.rustok.database-cases."graphql::rest::postgres_draft_parity"]
+test-target = "record"
+owner-url-env = "RUSTOK_{env_slug}_TEST_POSTGRES_URL"
+features = ["graphql", "rest"]
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::SysEventsMigration"]
+fixture-providers = ["database-settings", "transactional-outbox", "tenant-module-policy"]
+supervisor = "rustok-test-utils::postgres_fixture"
+
+[package.metadata.rustok.database-cases."graphql::rest::postgres_draft_parity".migration-selections]
+"{slug}" = ["all"]
+modules = [
+    "m20250101_000060_create_tenant_modules",
+    "m20261127_000105_static_intent_authority_generation",
+    "m20261225_000354_native_module_grants",
+]
+"#
+        )
+    } else {
+        String::new()
+    };
     format!(
         r#"{public}
 [package.metadata.rustok.api-tests.draft]
 target = "record"
 features = [{features}]
-migration-owners = ["{slug}", "modules", "identity", "outbox"]
+migration-owners = ["{slug}", "modules"]
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::SysEventsMigration"]
 providers = ["database-settings", "transactional-outbox", "tenant-module-policy"]
 audience = "admin"
 authority = "authenticated tenant and permission snapshot"
-exclusions = ["{exclusions}", "no login, UI host, external services or PostgreSQL"]
+exclusions = ["{exclusions}", "no login, UI host, broker or remote process"]
 write = true
-
+{database_binding}
 [package.metadata.rustok.api-tests.draft.cases]
 graphql = "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands"{cases}
+{directional_evidence}
+{database_fixture}
 "#
     )
 }

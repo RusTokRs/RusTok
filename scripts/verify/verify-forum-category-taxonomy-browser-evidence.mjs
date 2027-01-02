@@ -29,6 +29,7 @@ const adminRoot = read("crates/modules/rustok-forum/admin/src/ui/root.rs");
 const adminUi = read("crates/modules/rustok-forum/admin/src/ui/category_dnd.rs");
 const storefrontUi = read("crates/modules/rustok-forum/storefront/src/ui/leptos.rs");
 const treeOwner = read("crates/modules/rustok-forum/src/services/category_taxonomy_tree_read.rs");
+const projectionOwner = read("crates/modules/rustok-forum/src/services/category_taxonomy_read.rs");
 const forumTaxonomyPort = read("crates/modules/rustok-forum/src/ports/taxonomy.rs");
 const nativeTaxonomyPort = read("crates/modules/rustok-distribution/src/forum_taxonomy_port.rs");
 const routeMount = read("apps/storefront/src/forum_category_route.rs");
@@ -410,9 +411,10 @@ for (const marker of [
 
 for (const marker of [
   "ForumTaxonomyPort",
-  ".load_scoped_categories(",
-  "Taxonomy Category projection is missing",
-  "projection contains duplicate or foreign identities",
+  "taxonomy_read::load_category_projections(",
+  "self.publication.as_ref()",
+  ".load_category_parents(",
+  "parents.get(&id).copied() != Some(category.parent_id)",
   "validate_category_parent_projection",
   "requested_locale",
   "effective_locale",
@@ -422,20 +424,38 @@ for (const marker of [
 ]) {
   need(treeOwner, marker, "Taxonomy-backed Forum Category tree owner");
 }
+// The tree now delegates both selected and independent copy to the shared
+// projection owner. Protect the delegated call and the owner's strict checks.
+for (const marker of [
+  "async fn load_category_projections(",
+  "port.load_scoped_categories(",
+  "port.load_scoped_categories_for_publication(",
+  "Taxonomy Category projection is missing",
+  "projection returned duplicate or foreign identity",
+  "projection returned an unadmitted language",
+  "publication.is_none() && result.len() != requested.len()",
+]) {
+  need(projectionOwner, marker, "Forum shared Category projection owner");
+}
 // The Category tree read consumes the Forum-owned port. Its selected native
 // implementation binds that port to the real scoped Taxonomy projection;
 // requiring a direct Taxonomy reader in Forum would resurrect owner leakage.
 need(forumTaxonomyPort, "pub trait ForumTaxonomyPort", "Forum-owned Taxonomy port");
 need(forumTaxonomyPort, "async fn load_scoped_categories(", "Forum scoped Category read port");
+need(forumTaxonomyPort, "async fn load_scoped_categories_for_publication(", "Forum selected Category read port");
+need(forumTaxonomyPort, "async fn load_category_parents(", "Forum strict Category parent port");
 for (const marker of [
   "impl ForumTaxonomyPort for NativeForumTaxonomyPort",
   "TaxonomyOwnerCategoryReader::load_scoped_categories_in_strict",
+  "TaxonomyOwnerCategoryReader::load_scoped_categories_for_publication_in",
+  "TaxonomyOwnerCategoryReader::load_module_category_parents_in_strict",
   "TaxonomyScopeType::Module, Some(FORUM_MODULE_SLUG)",
   "on_connection!(conn, db => TaxonomyOwnerCategoryReader",
 ]) {
   need(nativeTaxonomyPort, marker, "native Taxonomy-backed Forum Category tree projection");
 }
 forbid(treeOwner, "rustok_taxonomy::", "Forum Category tree owner port boundary");
+forbid(projectionOwner, "rustok_taxonomy::", "Forum shared Category projection owner port boundary");
 forbid(nativeTaxonomyPort, "rustok_taxonomy::entities", "native Taxonomy owner access boundary");
 
 for (const marker of [
@@ -453,6 +473,7 @@ for (const legacy of [
   "ForumCategoryTranslationTargetProvider",
 ]) {
   forbid(treeOwner, legacy, "Taxonomy-backed Forum Category tree owner");
+  forbid(projectionOwner, legacy, "Forum shared Category projection owner");
   forbid(routeMount, legacy, "mounted Forum Category canonical route");
 }
 

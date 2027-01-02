@@ -603,7 +603,8 @@ async fn category_global_topic_counter_is_not_the_viewers_page_size_or_cursor() 
         .list_authenticated_storefront_visible_with_audience_context(
             storage,
             SecurityContext::new(UserRole::Customer, Some(fixture.trusted_user_id)),
-            read_context(fixture.tenant_id, fixture.trusted_user_id, "mixed-counts"),
+            read_context(fixture.tenant_id, fixture.trusted_user_id, "mixed-counts")
+                .with_channel("web"),
             filter,
             None,
         )
@@ -720,16 +721,69 @@ async fn top_ranks_the_entire_authorized_selection_then_uses_latest_ties() {
         .expect("visible topics")
         .items;
     let leader = visible[1].id;
+    let runner_up = visible[0].id;
+    // Public reply counts are maintained by owner triggers; synthetic SQL
+    // counts are rejected/reconciled. Build the actual approved replies.
+    use rustok_forum::entities::forum_topic;
+    use sea_orm::{ColumnTrait, QueryFilter};
+    let storage = rustok_api::StorageScope::try_from(fixture.tenant_id).unwrap();
+    let hidden = storage
+        .rows::<forum_topic::Entity>()
+        .filter(forum_topic::Column::CategoryId.eq(fixture.restricted_category))
+        .all(&fixture.db)
+        .await
+        .unwrap();
+    let writer = rustok_forum::ReplyService::with_audience_facts(
+        fixture.db.clone(),
+        fixture.event_bus.clone(),
+        Arc::new(TrustFactsPort {
+            low_trust_user_id: fixture.low_trust_user_id,
+        }),
+    )
+    .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let admin = SecurityContext::new(UserRole::Admin, Some(fixture.trusted_user_id));
+    for (topic, count) in hidden
+        .into_iter()
+        .map(|topic| (topic.id, 3))
+        .chain([(runner_up, 1), (leader, 2)])
+    {
+        for n in 0..count {
+            let reply = writer
+                .create(
+                    storage,
+                    admin.clone(),
+                    topic,
+                    rustok_forum::CreateReplyInput {
+                        locale: "en".into(),
+                        content: rustok_api::RichTextDocument::single_paragraph(format!(
+                            "Rank reply {n}"
+                        )),
+                        parent_reply_id: None,
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(reply.status, "approved");
+        }
+    }
     selection_sql(
         &fixture,
-        "UPDATE forum_topics SET reply_count = 1000 WHERE category_id = ?1 AND tenant_id = ?2",
-        vec![fixture.restricted_category.into(), fixture.tenant_id.into()],
+        "UPDATE forum_topics SET is_pinned = 1 WHERE id = ?1 AND tenant_id = ?2",
+        vec![runner_up.into(), fixture.tenant_id.into()],
     )
     .await;
-    selection_sql(&fixture, "UPDATE forum_topics SET reply_count = 1, is_pinned = 1 WHERE category_id = ?1 AND tenant_id = ?2",
-        vec![fixture.public_category.into(), fixture.tenant_id.into()]).await;
-    selection_sql(&fixture, "UPDATE forum_topics SET reply_count = 50, is_pinned = 0, updated_at = ?3 WHERE id = ?1 AND tenant_id = ?2",
-        vec![leader.into(), fixture.tenant_id.into(), chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z").unwrap().into()]).await;
+    selection_sql(
+        &fixture,
+        "UPDATE forum_topics SET is_pinned = 0, updated_at = ?3 WHERE id = ?1 AND tenant_id = ?2",
+        vec![
+            leader.into(),
+            fixture.tenant_id.into(),
+            chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
+                .unwrap()
+                .into(),
+        ],
+    )
+    .await;
     let filter = ListTopicsFilter {
         order: rustok_forum::ForumTopicListOrder::Top,
         ..list_filter(1, None)
@@ -754,10 +808,61 @@ async fn top_ranks_the_entire_authorized_selection_then_uses_latest_ties() {
     assert_ne!(second.items[0].id, leader);
     assert!(second.next_cursor.is_none());
 
-    selection_sql(&fixture, "UPDATE forum_topics SET reply_count = 50, is_pinned = 0, last_reply_at = NULL, updated_at = ?2 WHERE tenant_id = ?1",
-        vec![fixture.tenant_id.into(), chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z").unwrap().into()]).await;
-    let mut expected: Vec<_> = visible.iter().map(|topic| topic.id).collect();
+    // Equal real counts use the remaining stable key order. The newer
+    // approved reply puts runner_up ahead when neither topic is pinned.
+    writer
+        .create(
+            storage,
+            admin.clone(),
+            runner_up,
+            rustok_forum::CreateReplyInput {
+                locale: "en".into(),
+                content: rustok_api::RichTextDocument::single_paragraph("Rank tie reply"),
+                parent_reply_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    selection_sql(
+        &fixture,
+        "UPDATE forum_topics SET is_pinned = 0 WHERE category_id = ?1 AND tenant_id = ?2",
+        vec![fixture.public_category.into(), fixture.tenant_id.into()],
+    )
+    .await;
+    let recent = selected_owner_page(&fixture, filter.clone()).await.unwrap();
+    assert_eq!(recent.items[0].id, runner_up);
+    // Two genuinely empty topics have equal counter and NULL last-reply
+    // positions; identical update times exercise the UUID tiebreaker.
+    let mut expected = Vec::new();
+    for slug in ["rank-empty-tie-a", "rank-empty-tie-b"] {
+        let id = create_topic(
+            &fixture.db,
+            &fixture.event_bus,
+            fixture.tenant_id,
+            admin.clone(),
+            fixture.public_category,
+            slug,
+        )
+        .await;
+        selection_sql(
+            &fixture,
+            "UPDATE forum_topics SET updated_at = ?3 WHERE id = ?1 AND tenant_id = ?2",
+            vec![
+                id.into(),
+                fixture.tenant_id.into(),
+                chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
+                    .unwrap()
+                    .into(),
+            ],
+        )
+        .await;
+        expected.push(id);
+    }
     expected.sort_by(|a, b| b.cmp(a));
+    let filter = ListTopicsFilter {
+        search: Some("rank empty tie".into()),
+        ..filter
+    };
     let tied = selected_owner_page(&fixture, filter.clone())
         .await
         .expect("tie first");

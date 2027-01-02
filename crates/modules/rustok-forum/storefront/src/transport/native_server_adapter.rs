@@ -591,13 +591,11 @@ async fn storefront_forum_native(
             Vec::new()
         } else {
             ForumMemberCardService::from_host(&runtime_ctx)
-                .with_avatar_channel(channel_slug)
                 .read_for_audience(
-                    tenant.id,
+                    storage,
                     storefront_member_card_audience(auth.as_ref()),
                     &member_card_user_ids,
-                    Some(effective_locale.as_str()),
-                    Some(default_locale),
+                    &publication,
                 )
                 .await
                 .map_err(server_error)?
@@ -936,15 +934,15 @@ async fn load_audience_visible_topic(
 #[cfg(feature = "ssr")]
 fn storefront_member_card_audience(
     auth: Option<&rustok_api::AuthContext>,
-) -> rustok_forum::services::user_stats::ForumMemberCardAudience {
-    use rustok_forum::services::user_stats::ForumMemberCardAudience;
+) -> rustok_forum::services::user_stats::ProfileSummaryAudience {
+    use rustok_forum::services::user_stats::ProfileSummaryAudience;
 
     match auth {
-        None => ForumMemberCardAudience::Anonymous,
+        None => ProfileSummaryAudience::Anonymous,
         Some(auth) if auth.is_service_principal() => {
-            ForumMemberCardAudience::TrustedService { actor_id: None }
+            ProfileSummaryAudience::TrustedService { actor_id: None }
         }
-        Some(auth) => ForumMemberCardAudience::Authenticated {
+        Some(auth) => ProfileSummaryAudience::Authenticated {
             actor_id: auth.user_id,
         },
     }
@@ -1484,12 +1482,14 @@ async fn storefront_category_route_native(
         let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
             .await
             .ok();
-        let Some(publication) = rustok_forum::ForumPublicationLocale::admit(
+        let Some(publication) = rustok_forum::ForumPublicationLocale::admit_route(
             storage,
             Some(&request),
             admission.as_ref(),
-            Some(&locale),
-        ) else {
+            &locale,
+        )
+        .map_err(server_error)?
+        else {
             return Ok(None);
         };
         let locale = publication.requested().to_owned();
@@ -1683,12 +1683,14 @@ async fn storefront_topic_route_native(
         let admission = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
             .await
             .ok();
-        let Some(publication) = rustok_forum::ForumPublicationLocale::admit(
+        let Some(publication) = rustok_forum::ForumPublicationLocale::admit_route(
             storage,
             Some(&request),
             admission.as_ref(),
-            Some(&locale),
-        ) else {
+            &locale,
+        )
+        .map_err(server_error)?
+        else {
             return Ok(None);
         };
         let locale = publication.requested().to_owned();

@@ -504,48 +504,17 @@ fn validate_database_fixture(fixture: &ModuleDatabaseFixture, slug: &str) -> Res
     Ok(())
 }
 
-/// The reviewed database case owns exclusive creation, fixture execution and
-/// shutdown through rustok-test-utils. This planner never creates a database
-/// itself, or accepts the platform runtime DATABASE_URL as fixture input.
-pub(crate) fn build_module_database_test_plan(
+/// Check every module that supplies a migration, without building its host.
+pub(crate) fn exact_fixture_scope<'a>(
     manifest_path: &Path,
     manifest: &Manifest,
-    slug: &str,
-    spec: &ModuleSpec,
     workspace: &TomlValue,
-    case: &str,
-) -> Result<ModuleTestPlanPreview> {
-    anyhow::ensure!(
-        exact_test_identifier(case),
-        "Database case must name one exact test"
-    );
-    let (package_path, package) = load_exact_profile_owner(manifest_path, slug, spec, workspace)?;
-    let cargo_path = package_path.with_file_name("Cargo.toml");
-    let cargo = load_toml_value(&cargo_path)?;
-    let recipe = cargo
-        .get("package")
-        .and_then(|package| package.get("metadata"))
-        .and_then(|metadata| metadata.get("rustok"))
-        .and_then(|rustok| rustok.get("database-cases"))
-        .and_then(|cases| cases.get(case))
-        .with_context(|| format!("Database case '{case}' is not reviewed for owner '{slug}'"))?;
-    let fixture: ModuleDatabaseFixture = recipe
-        .clone()
-        .try_into()
-        .context("Invalid database fixture metadata")?;
-    validate_database_fixture(&fixture, slug)?;
-    let test_path = package_path
-        .parent()
-        .context("Database owner has no package directory")?
-        .join("tests")
-        .join(format!("{}.rs", fixture.test_target));
-    anyhow::ensure!(
-        test_path.is_file(),
-        "Reviewed database test target is unavailable"
-    );
-
+    package: &str,
+    cargo_path: &Path,
+    migration_owners: impl IntoIterator<Item = &'a String>,
+) -> Result<ModuleTestScopePreview> {
     let mut owners = Vec::new();
-    for owner_slug in fixture.migration_selections.keys() {
+    for owner_slug in migration_owners {
         let owner_spec = manifest.modules.get(owner_slug).with_context(|| {
             format!("Required migration owner '{owner_slug}' is absent from the project")
         })?;
@@ -568,8 +537,8 @@ pub(crate) fn build_module_database_test_plan(
         });
     }
     owners.sort_by(|left, right| left.slug.cmp(&right.slug));
-    let target = module_test_cargo_target("module crate", &package.name, &cargo_path)?;
-    let scope = ModuleTestScopePreview {
+    let target = module_test_cargo_target("module crate", package, cargo_path)?;
+    Ok(ModuleTestScopePreview {
         selected_owners: owners,
         required_edges: Vec::new(),
         cargo_targets: vec![target],
@@ -577,22 +546,97 @@ pub(crate) fn build_module_database_test_plan(
         starts_services: false,
         explicit_wasm_target: false,
         unresolved: vec!["resolved_transitive_cargo_packages_and_features"],
-    };
+    })
+}
+
+/// The reviewed database case owns exclusive creation, fixture execution and
+/// shutdown through rustok-test-utils. This planner never creates a database
+/// itself, or accepts the platform runtime DATABASE_URL as fixture input.
+pub(crate) fn build_module_database_test_plan(
+    manifest_path: &Path,
+    manifest: &Manifest,
+    slug: &str,
+    spec: &ModuleSpec,
+    workspace: &TomlValue,
+    case: &str,
+) -> Result<ModuleTestPlanPreview> {
+    anyhow::ensure!(
+        case.split("::").all(exact_test_identifier),
+        "Database case must name one exact test"
+    );
+    let (package_path, package) = load_exact_profile_owner(manifest_path, slug, spec, workspace)?;
+    let cargo_path = package_path.with_file_name("Cargo.toml");
+    let cargo = load_toml_value(&cargo_path)?;
+    let recipe = cargo
+        .get("package")
+        .and_then(|package| package.get("metadata"))
+        .and_then(|metadata| metadata.get("rustok"))
+        .and_then(|rustok| rustok.get("database-cases"))
+        .and_then(|cases| cases.get(case))
+        .with_context(|| format!("Database case '{case}' is not reviewed for owner '{slug}'"))?;
+    let fixture: ModuleDatabaseFixture = recipe
+        .clone()
+        .try_into()
+        .context("Invalid database fixture metadata")?;
+    validate_database_fixture(&fixture, slug)?;
+    let test_path = package_path
+        .parent()
+        .context("Database owner has no package directory")?
+        .join("tests")
+        .join(&fixture.test_target);
+    anyhow::ensure!(
+        test_path.with_extension("rs").is_file() ^ test_path.join("main.rs").is_file(),
+        "Reviewed database test target is unavailable or ambiguous"
+    );
+    let mut unique_features = BTreeSet::new();
+    anyhow::ensure!(
+        fixture.features.iter().all(|feature| {
+            !feature.is_empty()
+                && !feature.starts_with('-')
+                && feature
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                && unique_features.insert(feature)
+                && cargo
+                    .get("features")
+                    .is_some_and(|table| table.get(feature).is_some())
+        }),
+        "Database fixture selects duplicate or undeclared Cargo features"
+    );
+
+    let scope = exact_fixture_scope(
+        manifest_path,
+        manifest,
+        workspace,
+        &package.name,
+        &cargo_path,
+        fixture.migration_selections.keys(),
+    )?;
+    let mut argv = vec![
+        "cargo".into(),
+        "test".into(),
+        "--locked".into(),
+        "-p".into(),
+        package.name,
+    ];
+    if !fixture.features.is_empty() {
+        argv.extend([
+            "--no-default-features".into(),
+            "--features".into(),
+            fixture.features.join(","),
+        ]);
+    }
+    argv.extend([
+        "--test".into(),
+        fixture.test_target.clone(),
+        case.to_owned(),
+        "--".into(),
+        "--ignored".into(),
+        "--exact".into(),
+    ]);
     let commands = vec![ModuleCommandPreview {
         label: "reviewed exact disposable PostgreSQL case".to_owned(),
-        argv: vec![
-            "cargo".into(),
-            "test".into(),
-            "--locked".into(),
-            "-p".into(),
-            package.name,
-            "--test".into(),
-            fixture.test_target.clone(),
-            case.to_owned(),
-            "--".into(),
-            "--ignored".into(),
-            "--exact".into(),
-        ],
+        argv,
     }];
     Ok(ModuleTestPlanPreview {
         slug: slug.to_owned(),

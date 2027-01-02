@@ -8,10 +8,10 @@ use crate::{ForumError, error::ForumResult};
 
 pub(super) async fn load_author_profiles_map(
     ctx: &Context<'_>,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     author_ids: impl IntoIterator<Item = Option<Uuid>>,
     requested_locale: &str,
-    tenant_default_locale: Option<&str>,
+    default_locale: Option<&str>,
 ) -> ForumResult<HashMap<Uuid, GqlProfileSummary>> {
     let runtime = super::forum_graphql_runtime(ctx);
     let Some(reader) = runtime.profile_summary_reader() else {
@@ -35,11 +35,10 @@ pub(super) async fn load_author_profiles_map(
         .unwrap_or(ProfileSummaryAudience::Anonymous);
     let mut summaries = reader
         .find_profile_summaries(
-            rustok_api::StorageScope::try_from(tenant_id)
-                .map_err(|_| ForumError::Validation("Invalid author binding".into()))?,
+            storage,
             &user_ids,
             Some(requested_locale),
-            tenant_default_locale,
+            default_locale,
             audience,
         )
         .await
@@ -69,16 +68,16 @@ pub(super) async fn load_author_profiles_map(
 /// write cannot undo the write; don't tell the caller the command failed.
 pub(super) async fn load_mutation_author_profile(
     ctx: &Context<'_>,
-    tenant_id: Uuid,
+    storage: rustok_api::StorageScope,
     author_id: Option<Uuid>,
     locale: &str,
 ) -> Option<GqlProfileSummary> {
     let author_id = author_id?;
-    match load_author_profiles_map(ctx, tenant_id, [Some(author_id)], locale, None).await {
+    match load_author_profiles_map(ctx, storage, [Some(author_id)], locale, None).await {
         Ok(mut profiles) => profiles.remove(&author_id),
         Err(error) => {
             tracing::warn!(
-                %tenant_id,
+                tenant_id = %storage.for_adapter(),
                 error = ?error,
                 "Forum mutation author presentation unavailable; returning the command result"
             );
@@ -115,7 +114,7 @@ mod tests {
         ) -> async_graphql::Result<Vec<GqlProfileSummary>> {
             let mut profiles = load_author_profiles_map(
                 ctx,
-                TENANT,
+                rustok_api::StorageScope::try_from(TENANT).unwrap(),
                 [Some(PRIVATE), None, Some(PUBLIC), Some(PUBLIC)],
                 "ru",
                 Some("en"),
@@ -128,11 +127,15 @@ mod tests {
         }
 
         async fn no_authors(&self, ctx: &Context<'_>) -> async_graphql::Result<bool> {
-            Ok(
-                load_author_profiles_map(ctx, TENANT, [None], "ru", Some("en"))
-                    .await?
-                    .is_empty(),
+            Ok(load_author_profiles_map(
+                ctx,
+                rustok_api::StorageScope::try_from(TENANT).unwrap(),
+                [None],
+                "ru",
+                Some("en"),
             )
+            .await?
+            .is_empty())
         }
     }
 
@@ -141,7 +144,13 @@ mod tests {
     #[Object]
     impl ReceiptMutation {
         async fn saved_author(&self, ctx: &Context<'_>) -> Option<GqlProfileSummary> {
-            load_mutation_author_profile(ctx, TENANT, Some(PUBLIC), "ru").await
+            load_mutation_author_profile(
+                ctx,
+                rustok_api::StorageScope::try_from(TENANT).unwrap(),
+                Some(PUBLIC),
+                "ru",
+            )
+            .await
         }
     }
 
@@ -174,12 +183,12 @@ mod tests {
             scope: rustok_api::StorageScope,
             user_ids: &[Uuid],
             requested_locale: Option<&str>,
-            tenant_default_locale: Option<&str>,
+            default_locale: Option<&str>,
             audience: ProfileSummaryAudience,
         ) -> Result<HashMap<Uuid, ProfileSummary>, ProfileSummaryReadError> {
             assert!(scope.matches(TENANT));
             assert_eq!(requested_locale, Some("ru"));
-            match tenant_default_locale {
+            match default_locale {
                 Some("en") => assert_eq!(user_ids, &[PUBLIC, PRIVATE]),
                 None => assert_eq!(user_ids, &[PUBLIC]),
                 other => panic!("unexpected tenant default locale {other:?}"),

@@ -1,16 +1,14 @@
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::{
-    AuthContext, Permission, RequestContext, TenantContext,
-    graphql::{GraphQLError, require_module_enabled, resolve_graphql_locale},
+    AuthContext, Permission, RequestContext, StorageScope,
+    graphql::{GraphQLError, require_module_enabled},
     has_any_effective_permission,
 };
 use rustok_profiles_ports::{GqlProfileSummary, ProfileSummaryAudience};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::services::user_stats::{
-    ForumMemberCard, ForumMemberCardAudience, ForumMemberCardService, ForumMemberStats,
-};
+use crate::services::user_stats::{ForumMemberCard, ForumMemberCardService, ForumMemberStats};
 
 pub use crate::services::user_stats::MAX_FORUM_MEMBER_CARD_USER_IDS;
 
@@ -46,13 +44,23 @@ impl ForumMemberCardQuery {
         require_member_card_permission(ctx)?;
 
         let db = ctx.data::<DatabaseConnection>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let requested_locale = resolve_graphql_locale(ctx, locale.as_deref());
+        let (storage, _) = StorageScope::graphql(ctx, None)?;
+        let request = ctx.data_opt::<RequestContext>();
+        crate::topic_read_transport::validate_forum_read_context(
+            storage.for_adapter(),
+            ctx.data_opt::<AuthContext>(),
+            request,
+        )?;
+        let Some(publication) = crate::ForumPublicationLocale::admit(
+            storage,
+            request,
+            ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
+            locale.as_deref(),
+        ) else {
+            return Ok(Vec::new());
+        };
+        super::require_public_forum_channel_enabled(ctx).await?;
         let service = super::forum_graphql_runtime(ctx).member_card_service(db.clone());
-        let service = service.with_avatar_channel(
-            ctx.data_opt::<RequestContext>()
-                .and_then(|request| request.channel_slug.as_deref()),
-        );
         let requested_user_ids = ForumMemberCardService::normalize_user_ids(&user_ids)?;
         if requested_user_ids.is_empty() {
             return Ok(Vec::new());
@@ -63,16 +71,17 @@ impl ForumMemberCardQuery {
         let audience = ctx
             .data_opt::<ProfileSummaryAudience>()
             .copied()
-            .map(ForumMemberCardAudience::from)
-            .unwrap_or(ForumMemberCardAudience::Anonymous);
+            .unwrap_or(ProfileSummaryAudience::Anonymous);
+        if audience.actor_id().is_some_and(|actor| {
+            ctx.data_opt::<AuthContext>()
+                .is_none_or(|auth| auth.user_id != actor)
+        }) {
+            return Err(
+                crate::ForumError::forbidden("Forum member-card audience actor mismatch").into(),
+            );
+        }
         let cards = service
-            .read_for_audience(
-                tenant.id,
-                audience,
-                &requested_user_ids,
-                Some(requested_locale.as_str()),
-                Some(tenant.default_locale.as_str()),
-            )
+            .read_for_audience(storage, audience, &requested_user_ids, &publication)
             .await?;
 
         Ok(cards.into_iter().map(map_member_card).collect())

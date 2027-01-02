@@ -10,6 +10,18 @@ on:
       - 'xtask/src/module_operation_previews.rs'
       - 'xtask/src/validation_plans.rs'
       - 'xtask/src/main.rs'
+      - 'crates/modules/rustok-blog/docs/README.md'
+      - 'crates/modules/rustok-blog/docs/implementation-plan.md'
+  pull_request:
+    paths:
+      - '.github/workflows/xtask-cargo-graph.yml'
+      - 'xtask/src/module_cargo_graph.rs'
+      - 'xtask/src/module_commands.rs'
+      - 'xtask/src/module_operation_previews.rs'
+      - 'xtask/src/validation_plans.rs'
+      - 'xtask/src/main.rs'
+      - 'crates/modules/rustok-blog/docs/README.md'
+      - 'crates/modules/rustok-blog/docs/implementation-plan.md'
   workflow_dispatch:
 
 permissions:

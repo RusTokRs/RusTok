@@ -42,6 +42,8 @@ mod support;
 mod checkout_compensation_host;
 #[path = "fulfillment_read_port_failure_contract/fulfillment_buyer_migration.rs"]
 mod fulfillment_buyer_migration;
+#[path = "fulfillment_read_port_failure_contract/shipping.rs"]
+mod shipping;
 
 type CommerceSchema = Schema<CommerceQuery, CommerceMutation, EmptySubscription>;
 

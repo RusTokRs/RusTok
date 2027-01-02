@@ -1,4 +1,4 @@
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{Extension, Json, extract::State, http::StatusCode};
 use rustok_api::Permission;
 use rustok_api::{AuthContext, RequestContext, TenantContext, has_any_effective_permission};
 use rustok_web::{HttpError, HttpResult};
@@ -91,6 +91,7 @@ pub async fn preview_widget(
     tenant: TenantContext,
     auth: AuthContext,
     request_context: RequestContext,
+    admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     Json(input): Json<PreviewForumWidgetInput>,
 ) -> HttpResult<(StatusCode, Json<ForumWidgetPreviewResponse>)> {
     tracing::debug!(
@@ -111,25 +112,52 @@ pub async fn preview_widget(
         "Permission denied: forum_topics:read required",
     )?;
 
+    let storage = super::engagement_storage(&tenant, &auth)?;
+    let publication = crate::ForumPublicationLocale::admit(
+        storage,
+        Some(&request_context),
+        admission.as_ref().map(|proof| &proof.0),
+        None,
+    )
+    .ok_or_else(|| {
+        HttpError::forbidden(
+            "forum_publication_locale_unavailable",
+            "Forum publication language is unavailable",
+        )
+    })?;
+    if !runtime
+        .channel_availability
+        .for_request(tenant.id, &request_context)
+        .await
+        .map_err(|_| {
+            HttpError::forbidden("forum_channel_unavailable", "Forum channel is unavailable")
+        })?
+    {
+        return Err(HttpError::forbidden(
+            "forum_channel_unavailable",
+            "Forum channel is unavailable",
+        ));
+    }
     let audience = topic_read_audience_port_context(
         ForumTopicReadTransport::Rest,
         ForumTopicReadOperation::WidgetPreview,
         tenant.id,
         &auth,
         Some(&request_context),
-        request_context.locale.as_str(),
+        publication.requested(),
     )
     .map_err(crate::controllers::map_forum_error)?;
     let response = runtime
         .widget_preview_service()
+        .with_publication_locales(publication.policy())
         .preview(
-            tenant.id,
+            storage,
             rustok_core::SecurityContext::from_permission_snapshot(
                 Some(auth.user_id),
                 &auth.permissions,
             ),
             audience,
-            Some(tenant.default_locale.as_str()),
+            Some(publication.default_locale()),
             input,
         )
         .await

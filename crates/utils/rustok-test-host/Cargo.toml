@@ -8,11 +8,13 @@ publish = false
 description = "Embedded platform fixtures for module integration tests"
 
 [features]
+product-taxonomy = ["dep:rustok-distribution"]
 server = ["rustok-api/server"]
 graphql = ["dep:async-graphql", "server"]
 module-settings = ["dep:rustok-modules", "dep:sea-orm-migration", "rustok-api/runtime"]
 
 [dependencies]
+rustok-distribution = { workspace = true, optional = true, features = ["mod-product"] }
 async-graphql = { workspace = true, optional = true }
 rustok-modules = { workspace = true, optional = true }
 rustok-api.workspace = true
