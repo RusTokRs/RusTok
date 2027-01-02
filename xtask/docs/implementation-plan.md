@@ -483,7 +483,7 @@ Implementation order for the scaffold maintainer:
    services, client/host requirements and reasons for omissions before
    running. Reject unknown, conflicting or unsupported choices before
    starting a process. Never silently widen to a module suite or platform.
-6. [ ] Emit a readable summary and JSON from the same case results.
+6. [x] Emit a readable summary and JSON from the same case results.
    Include [revision and scope](../../docs/backend/module-backend-verification.md#evidence-and-scope),
    per-operation results for each direction, expected and observed safe
    values, exclusions and totals. Keep a failed comparison distinct from
@@ -695,6 +695,61 @@ disposable loopback PostgreSQL dependency. Step 5 is closed. Step 6
 (report completeness and per-direction evidence) and separately authorized
 affected-case CI (step 7) remain open. No general workspace/matrix or new
 CI workflow was run.
+
+**Executed per-direction API evidence and incomplete-report controls,
+2027-01-02.** PR [#4988](https://github.com/RusTokRs/RusTok/pull/4988)
+tested code head `2de7722fa22f4729c549f5f8c96135b3971cbeec` (tree
+`962657d701ececea6791f97e5996491ed6d437f8`) with Rust 1.100.1.
+Seven exact xtask unit cases passed, covering directional result validation,
+zero/duplicate exact case results, existing Blog recipe validation,
+reviewed case/report completeness, preview, emitted profiles and golden
+preview/application. The generated draft metadata declares each required
+direction, phase, safe measure and expected value per exact case. The
+owner assertions emit only fixed labels and integer counts or projection
+match (0/1), never response values, IDs or fixture URLs. The readable
+summary and JSON use the same direction/check results. Missing, duplicate,
+malformed and unreviewed directional observations cannot satisfy a nominal
+libtest pass; the required selection exits incomplete. Existing handwritten
+unscoped counts are identified as such, not claimed as directional results.
+
+Both selected profiles
+`cargo xtask module verify-scaffold --generated-api-tests-only` and
+`cargo xtask module verify-scaffold --generated-api-postgres-parity-only --postgres`
+passed from snapshot SHA-256
+`c1c126409521443b0e6c3453a4d08cf5ebc0f6e1dd2813a972c88ccd194052b0`,
+owner revision
+`d5403195d2a43fedd438eb3274b41ed6ffb4c4365f7de886da361f7ec6737e44`.
+SQLite selected five exact cases (5/5): standalone REST and GraphQL
+11 observations each; parity 23 (two 11-observation directions and a
+separate comparison); shared-state REST-to-GraphQL and GraphQL-to-REST
+11 each. All observations matched their reviewed expected values: initial
+rows/translations/events 0/0/0; after creation and read-back 1/1/0;
+creation/read-back projection match 1/1. Selection SHA-256
+`8e6290b64c3650c971a4f82954ed7164045d95410a2e3cf252bee9c3bdf9506a`.
+The independent response mutation reported GraphQL failed, REST passed and
+comparison unverified; restored parity passed. A second mutation changed
+only the comparison's expected normalized projection: both REST and
+GraphQL directions passed their 11 checks, while `wire-comparison` was
+failed with expected 1, observed 0 (selection
+`ffc49d3a8a56adfc3ce8d072ab24f470a7f8c5090f69d49a57275005242f7f49`).
+Removing or duplicating exactly one read-back observation left the
+selected REST-to-GraphQL owner test passing but the required result
+unverified, with zero passed and one unverified; restoring the observation
+yielded 1/1 and all 11 checks. Stale digest, owner edit/refusal,
+identity/GraphQL-only and public contract controls remained green.
+
+Private PostgreSQL 17.12 parity passed 1/1 with 46 reviewed observations:
+four separate 11-observation directions and distinct wire and cross
+comparisons. All six direction/comparison results passed, selection
+`565a43a666cb9383610821f9780a96d24da244457080a0ecc72111e96e19424d`.
+The disposable title mutation reported the observed directional mismatch
+and did not mark unexecuted directions as passing; the restored exact
+case returned 1/1 and all 46 observations at the original selection.
+All four test databases were removed (catalog postgres/template0/template1)
+and the private server stopped. No general workspace, platform matrix
+or new CI workflow was run. Step 6 is closed for the generated operation
+contract; step 7's affected-case CI selection and any separately
+authorized workflow wiring remain.
 
 #### Existing generated API evidence
 
