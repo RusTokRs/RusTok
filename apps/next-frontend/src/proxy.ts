@@ -41,7 +41,8 @@ import {
   buildStrictCsp,
   createCspNonce,
   shouldBypassCspForNonDocumentResource,
-} from "./shared/security/csp";
+  stripCspRequestHeaders,
+} from "@rustok/next-security";
 
 type StorefrontLocaleRouting = {
   i18n: ReturnType<typeof createI18nMiddleware>;
@@ -178,8 +179,7 @@ export async function proxy(request: NextRequest): Promise<Response> {
   requestHeaders.delete(STOREFRONT_LOCALE_MODE_HEADER);
   // CSP request headers are host capabilities too. Strip incoming values in
   // every branch, including API/resource bypasses and non-strict development.
-  requestHeaders.delete(CSP_NONCE_HEADER);
-  requestHeaders.delete(CSP_POLICY_HEADER);
+  stripCspRequestHeaders(requestHeaders);
   requestHeaders.delete(LANDING_STYLESHEET_PATH_HEADER);
   const path = request.nextUrl.pathname;
   let web: StorefrontWebBinding | null;

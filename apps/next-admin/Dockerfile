@@ -9,6 +9,8 @@ RUN apk add --no-cache git \
 # Local file dependencies must retain their repository-relative locations.
 COPY packages/richtext/ packages/richtext/
 COPY packages/rustok-ui-grid/ packages/rustok-ui-grid/
+COPY packages/rustok-ui-controls/ packages/rustok-ui-controls/
+COPY packages/rustok-next-security/ packages/rustok-next-security/
 RUN npm ci --prefix packages/richtext \
     && npm run build --prefix packages/richtext
 COPY apps/next-admin/ apps/next-admin/

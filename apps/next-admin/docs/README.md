@@ -44,7 +44,13 @@ Local documentation for `apps/next-admin`.
   browser theme-color meta follows the class after hydration. The App Router
   owns pending route content through a native, localized progress control.
   No root NProgress runtime or custom inline meta bootstrap is shipped.
-  Full document nonce integration and authenticated strict CSP evidence remain open;
+  the Next proxy now issues one request-local nonce, strips caller policy
+  headers, and forwards the strict target policy to the renderer. Theme
+  initialization uses the actual document nonce across RSC navigation.
+  Production uses report-only delivery pending authenticated interaction
+  acceptance; `RUSTOK_STRICT_CSP=1` enforces the identical production target.
+  The isolated richtext frame and reserved Auth.js API retain their owner
+  boundaries. Default enforcement and deployed evidence remain open;
 
 - the host notification store (`@/shared/ui/toast/store`) owns transient
   success, error, warning and upload promise notifications for all mounted
@@ -63,7 +69,8 @@ Local documentation for `apps/next-admin`.
   load the same language on each request;
 - user language selection in Next Admin is stored in the host-owned cookie `rustok-admin-locale`;
   middleware normalizes the effective locale in order `?locale` → cookie → `x-rustok-effective-locale`
-  → `Accept-Language` → `en`, and the UI uses dropdown in header and auth screens;
+  → `Accept-Language` → `en`, and the header and auth screens use the shared native select control, with static classes
+  instead of Radix popup runtime style attributes;
 - global admin search uses `rustok-search` as a host-level capability;
 - shared SEO operator/headless contract must also go through the backend surface:
   registry-backed target descriptors are read from GraphQL `seoTargets`, not from host-local slug mapping;

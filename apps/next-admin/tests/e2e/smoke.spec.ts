@@ -23,8 +23,9 @@ test('sign-in uses the host locale for both the catalog and the language selecto
     page.getByRole('heading', { name: 'Вход в админ-панель' })
   ).toBeVisible();
 
-  await page.getByRole('combobox').click();
-  await page.getByRole('option', { name: 'English' }).click();
+  const selector = page.getByRole('combobox', { name: 'Язык' });
+  await expect(selector).toHaveValue('ru');
+  await selector.selectOption('en');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(
     page.getByRole('heading', { name: 'Sign in to admin' })

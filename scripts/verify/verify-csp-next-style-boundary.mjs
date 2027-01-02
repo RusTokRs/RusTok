@@ -437,7 +437,7 @@ forbidMarkers("apps/next-admin/src/shared/ui/shadcn/chart.tsx", [
 ]);
 // Request-local strict CSP boundary for the Next storefront. The proxy issues
 // one nonce per request; host-owned inline elements opt into it explicitly.
-requireMarkers("apps/next-frontend/src/shared/security/csp.ts", [
+requireMarkers("packages/rustok-next-security/src/csp.ts", [
   "CSP_NONCE_HEADER = \"x-nonce\"",
   "CSP_POLICY_HEADER = \"Content-Security-Policy\"",
   "export function createCspNonce()",
@@ -445,6 +445,31 @@ requireMarkers("apps/next-frontend/src/shared/security/csp.ts", [
   "export function buildStrictCsp(",
   "style-src-attr 'none'",
 ]);
+requireMarkers("apps/next-admin/src/shared/security/admin-csp.ts", [
+  "stripCspRequestHeaders(headers)",
+  "createCspNonce()",
+  "headers.set(CSP_POLICY_HEADER, value)",
+  "CSP_REPORT_ONLY_HEADER",
+  "host: 'admin'",
+]);
+requireMarkers("apps/next-admin/src/proxy.ts", [
+  "adminDocumentCsp(",
+  "RUSTOK_STRICT_CSP",
+  "response.headers.set(policy.name, policy.value)",
+  "private, no-store",
+  "withoutAuthJsSessionCookieWrites",
+]);
+requireMarkers("apps/next-admin/src/app/layout.tsx", [
+  "isValidCspNonce(headerNonce)",
+  "nonce={nonce}",
+]);
+requireMarkers("apps/next-admin/src/shared/lib/themes/theme-provider.tsx", [
+  "useState(nonce)",
+  "nonce={documentNonce}",
+]);
+if (exists("apps/next-frontend/src/shared/security/csp.ts")) {
+  failures.push("CSP policy still has a storefront-local duplicate");
+}
 requireMarkers("apps/next-frontend/src/shared/security/nonce.ts", [
   "headers()",
   "isValidCspNonce",

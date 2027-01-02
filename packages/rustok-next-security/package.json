@@ -1,0 +1,12 @@
+{
+  "name": "@rustok/next-security",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared request-local document CSP primitives for RusTok Next hosts",
+  "main": "./src/csp.ts",
+  "types": "./src/csp.ts",
+  "exports": { ".": "./src/csp.ts" },
+  "files": ["src", "README.md"],
+  "license": "BUSL-1.1"
+}

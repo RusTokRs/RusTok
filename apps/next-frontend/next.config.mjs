@@ -10,6 +10,7 @@ const nextConfig = {
   reactStrictMode: true,
 
   transpilePackages: [
+    "@rustok/next-security",
     "@rustok/blog-frontend",
     "@rustok/cart-frontend",
     "@rustok/comments-frontend",

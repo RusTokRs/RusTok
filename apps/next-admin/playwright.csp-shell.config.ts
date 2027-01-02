@@ -24,6 +24,8 @@ export default defineConfig({
       'npm run build',
       `cp -R .next/static ${standalone}/.next/`,
       `cp -R public ${standalone}/`,
+      'mkdir -p .next/standalone/packages/richtext',
+      'cp -R ../../packages/richtext/dist .next/standalone/packages/richtext/',
       `node ${standalone}/server.js`
     ].join(' && '),
     url: origin + '/auth/sign-in',
@@ -39,7 +41,8 @@ export default defineConfig({
       RUSTOK_API_URL: fixtureOrigin,
       NEXT_PUBLIC_API_URL: fixtureOrigin,
       NEXT_PUBLIC_SENTRY_DISABLED: 'true',
-      NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_TELEMETRY_DISABLED: '1',
+      RUSTOK_STRICT_CSP: '1'
     }
   }
 });

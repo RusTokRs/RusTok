@@ -108,6 +108,7 @@
     "@rustok/iggy-connector-admin": "file:./packages/iggy-connector",
     "@rustok/mcp-admin": "file:./packages/rustok-mcp",
     "@rustok/media-admin": "file:./packages/media",
+    "@rustok/next-security": "file:../../packages/rustok-next-security",
     "@rustok/next-fluent": "github:RusTokRs/next-fluent#87ec3d224203dbae5e911938c43763df1b05fcb4",
     "@rustok/pages-admin": "file:./packages/pages",
     "@rustok/pricing-admin": "file:./packages/pricing",

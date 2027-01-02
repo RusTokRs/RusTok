@@ -6,13 +6,7 @@ import {
   locales,
   type Locale
 } from '@/i18n/config';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/shared/ui/shadcn/select';
+import { NativeSelect } from '@rustok/ui-controls';
 import { IconLanguage } from '@tabler/icons-react';
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -51,18 +45,23 @@ export function LanguageSelect() {
   };
 
   return (
-    <Select value={value} onValueChange={handleLocaleChange}>
-      <SelectTrigger size='sm' aria-label={t('language')} className='min-w-32'>
-        <IconLanguage className='size-4' />
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent align='end'>
+    <div className='relative'>
+      <IconLanguage
+        aria-hidden='true'
+        className='text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2'
+      />
+      <NativeSelect
+        value={value}
+        onChange={(event) => handleLocaleChange(event.currentTarget.value)}
+        aria-label={t('language')}
+        className='h-8 min-w-32 ps-9 pe-3'
+      >
         {locales.map((locale) => (
-          <SelectItem key={locale} value={locale}>
+          <option key={locale} value={locale}>
             {localeLabels[locale]}
-          </SelectItem>
+          </option>
         ))}
-      </SelectContent>
-    </Select>
+      </NativeSelect>
+    </div>
   );
 }
