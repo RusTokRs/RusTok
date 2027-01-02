@@ -326,7 +326,18 @@ async fn contract(fixture: PostgresDatabase) {
             )
             .await
             .unwrap_err();
-        assert!(matches!(err, OrderError::Validation(_)), "{err}");
+        match (locale, slug, err) {
+            ("sr-Latn-RS", "primary", OrderError::Validation(message)) => {
+                assert_eq!(message, "Locale is not enabled for this Channel");
+            }
+            ("und", "primary", OrderError::Validation(_)) => {}
+            // A supposedly trusted scope with a mismatched exact slug is
+            // an invariant violation, not a user locale syntax error.
+            ("en", "alternate", OrderError::Database(DbErr::Custom(code))) => {
+                assert_eq!(code, "channel.locale_scope_mismatch");
+            }
+            (_, _, error) => panic!("unexpected authoring refusal: {error}"),
+        }
         assert_eq!(counts(&db).await, (1, 1, 1, 1));
     }
 
