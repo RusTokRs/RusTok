@@ -128,6 +128,22 @@ Configuration/evidence checkpoint, 2026-12-24:
   dependency findings, not proof of runtime exploitability. No automatic
   repair or suppression; compare upstream fixed versions and
   reachability with the owning frontend before remediation.
+  The Next Admin [audit on 53296627087](https://github.com/RusTokRs/RusTok/actions/runs/53296627087)
+  reported 7 advisories (1 high, 6 moderate): the high js-yaml issue
+  (GHSA-2xrw-5p2q-h55j) is in the development-only ESLint configuration
+  dependency chain. Refresh only the installed compatible resolutions:
+  js-yaml 4.3.2 to 4.4.1, minimatch 11.0.22 to 11.0.33,
+  @isaacs/nonrecursive-glob-match 1.1.10 to 1.1.15 and glob 14.0.7 to
+  14.0.9. The manifest and the advisory gate are unchanged. The remaining
+  glob advisories in the Sentry bundler chain require a compatible upstream
+  release: even Sentry 11.30.0 declares glob ^14.0.6, while the remaining
+  advisory range includes 14.0.9 and is fixed in 15.0.14. Do not force an
+  unsupported major transitive override or downgrade the Sentry major to
+  make the report empty. Recheck upstream compatibility separately.
+  The local unchanged high-severity audit command now exits 0 with four
+  remaining moderate package-chain findings (zero high/critical); a locked
+  install and benign YAML/glob/minimatch entry-point smoke pass. Host CSP/build
+  CI remains pending. This is not a blanket runtime exploitability claim.
 - [x] Run the pinned cargo-audit 0.22.2 against the lockfile: zero
   vulnerabilities, warnings in unmaintained/unsound/yanked categories
   (7/10/3). The existing exception register validator passes. Do not
