@@ -298,7 +298,9 @@ fn verify_draft_report(
                 .zip(expected)
                 .all(|(result, (kind, case))| result["check"] == *kind
                     && result["case"] == *case
-                    && result["status"] == "passed"),
+                    && result["status"] == "passed"
+                    && (preview["directional_expectations"][*case].is_null()
+                        || result["directional_status"] == "complete")),
         "Generated draft selection drift: {run}"
     );
     Ok(())
@@ -336,6 +338,7 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         Vec::new()
     };
     let parity_command = [DRAFT_CHECK, &["--parity"]].concat();
+    let direction_command = [DRAFT_CHECK, &["--cross-transport", "rest-to-graphql"]].concat();
     let refused = [
         &["--contract", "rest", "--dry-run"][..],
         &["--parity", "--dry-run"],
@@ -355,6 +358,11 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         "comparison_negative": { "command": parity_command,
             "expected_failure": "response field mismatch" },
         "comparison_restored": parity_command,
+        "directional_report_controls": {
+            "comparison_only_mismatch": {"command": parity_command, "wire_contracts": "passed", "comparison": "failed"},
+            "missing_or_duplicate": {"command": direction_command, "result": "unverified"},
+            "restored_direction": direction_command
+        },
         "owner_edit_controls": {
             "fixture": GENERATED_API_FIXTURE,
             "reruns_refused": owner_rerun_commands(),
@@ -1445,6 +1453,81 @@ impl Matrix {
             "Disposable mutation did not restore owner source revision"
         );
         println!("{restored}");
+        self.verify_directional_report_controls()?;
+        Ok(())
+    }
+
+    fn verify_directional_report_controls(&self) -> Result<()> {
+        let path = self
+            .source
+            .join("crates/modules")
+            .join(GENERATED_API_OWNER)
+            .join("tests/record/graphql/rest.rs");
+        let original = fs::read_to_string(&path)?;
+        let wire_marker = "let expected = Record { id: rest.id, ..graphql };";
+        ensure!(
+            original.matches(wire_marker).count() == 2,
+            "Expected one SQLite and one PostgreSQL wire comparison"
+        );
+        // Keep both wire scenarios intact, mutate only the independently
+        // compared expected projection. Two passing wires cannot hide failure.
+        fs::write(&path, original.replacen(wire_marker, "let expected = Record { id: rest.id, title: String::from(\"wrong comparison only\"), ..graphql };", 1))?;
+        let bad = (|| -> Result<serde_json::Value> {
+            let preview = self.draft_report(DRAFT_CHECK, &["--parity", "--dry-run"], true)?;
+            self.execute_reviewed_draft(DRAFT_CHECK, &["--parity"], &preview, false)
+        })();
+        fs::write(&path, &original)?;
+        let bad = bad?;
+        let directions = bad["results"][0]["directional_evidence"]
+            .as_array()
+            .context("Missing directional report")?;
+        ensure!(
+            bad["totals"]["failed"] == 1
+                && bad["results"][0]["directional_status"] == "mismatch"
+                && ["rest", "graphql"].into_iter().all(|wire| directions
+                    .iter()
+                    .any(|d| d["direction"] == wire && d["status"] == "passed"))
+                && directions
+                    .iter()
+                    .any(|d| d["direction"] == "wire-comparison" && d["status"] == "failed"),
+            "Two passing wire checks must not satisfy a failed comparison"
+        );
+        println!("{bad}");
+
+        // Removing or duplicating only an evidence marker must fail the
+        // parent selection even if the owner assertions and libtest pass.
+        let marker = "projection_evidence(direction, \"read-back\", read == expected_read);";
+        ensure!(
+            original.matches(marker).count() == 1,
+            "Expected exactly one read-back marker"
+        );
+        for mutation in [String::new(), format!("{marker}\n    {marker}")] {
+            fs::write(&path, original.replace(marker, &mutation))?;
+            let flags = ["--cross-transport", "rest-to-graphql"];
+            let incomplete = (|| -> Result<serde_json::Value> {
+                let preview =
+                    self.draft_report(DRAFT_CHECK, &[&flags[..], &["--dry-run"]].concat(), true)?;
+                self.execute_reviewed_draft(DRAFT_CHECK, &flags, &preview, false)
+            })();
+            fs::write(&path, &original)?;
+            let incomplete = incomplete?;
+            ensure!(
+                incomplete["totals"]["unverified"] == 1
+                    && incomplete["results"][0]["case"] == "graphql::rest::rest_to_graphql"
+                    && incomplete["results"][0]["directional_status"] == "incomplete",
+                "Missing or duplicate evidence cannot satisfy selected parity direction"
+            );
+            println!("{incomplete}");
+        }
+        let flags = ["--cross-transport", "rest-to-graphql"];
+        let preview =
+            self.draft_report(DRAFT_CHECK, &[&flags[..], &["--dry-run"]].concat(), true)?;
+        let restored = self.execute_reviewed_draft(DRAFT_CHECK, &flags, &preview, true)?;
+        verify_draft_report(&preview, &restored, &[GENERATED_DRAFT_CASES[4]])?;
+        println!("{restored}");
+        println!(
+            "Directional reports rejected comparison-only mismatch, missing and duplicate evidence; restored exact direction passed."
+        );
         Ok(())
     }
 

@@ -30,6 +30,39 @@ struct Operation {
     database: Option<String>,
     #[serde(default)]
     database_check: Option<String>,
+    #[serde(default)]
+    directional_evidence: BTreeMap<String, Vec<EvidenceExpectation>>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct EvidenceExpectation {
+    direction: String,
+    phase: String,
+    measure: String,
+    expected: u64,
+}
+
+fn allowed_evidence_key(direction: &str, phase: &str, measure: &str) -> bool {
+    match direction {
+        "rest" | "graphql" | "rest-to-graphql" | "graphql-to-rest" => match phase {
+            "before-create" | "after-create" | "read-back" => {
+                matches!(measure, "rows" | "translations" | "events" | "receipts")
+                    || (phase != "before-create" && measure == "projection-match")
+            }
+            _ => false,
+        },
+        "wire-comparison" | "cross-comparison" => {
+            phase == "compare" && measure == "projection-match"
+        }
+        _ => false,
+    }
+}
+
+impl EvidenceExpectation {
+    fn key(&self) -> (&str, &str, &str) {
+        (&self.direction, &self.phase, &self.measure)
+    }
 }
 
 fn unique(values: &[String]) -> bool {
@@ -110,6 +143,49 @@ impl Operation {
                     .is_none_or(|kind| self.database.is_some() && self.cases.contains_key(kind)),
             "Unreviewed PostgreSQL operation comparison"
         );
+        if !self.directional_evidence.is_empty() {
+            let reviewed: BTreeSet<_> = self
+                .cases
+                .values()
+                .chain(self.database.iter())
+                .map(String::as_str)
+                .collect();
+            ensure!(
+                self.directional_evidence
+                    .keys()
+                    .map(String::as_str)
+                    .eq(reviewed)
+                    && self.directional_evidence.values().all(|facts| {
+                        let mut seen = BTreeSet::new();
+                        !facts.is_empty()
+                            && facts.iter().all(|fact| {
+                                let (direction, phase, measure) = fact.key();
+                                allowed_evidence_key(direction, phase, measure)
+                                    && (measure != "projection-match" || fact.expected == 1)
+                                    && seen.insert(fact.key())
+                            })
+                    }),
+                "Missing, duplicate or invalid reviewed directional evidence"
+            );
+            for (kind, case) in &self.cases {
+                let facts = &self.directional_evidence[case];
+                let required: &[&str] = match kind.as_str() {
+                    "parity" => &["rest", "graphql", "wire-comparison"],
+                    "rest" => &["rest"],
+                    "graphql" => &["graphql"],
+                    "rest-to-graphql" => &["rest-to-graphql"],
+                    "graphql-to-rest" => &["graphql-to-rest"],
+                    _ => unreachable!("validated operation checks"),
+                };
+                ensure!(
+                    required.iter().all(|direction| facts
+                        .iter()
+                        .any(|fact| fact.direction == *direction
+                            && fact.measure == "projection-match")),
+                    "Reviewed comparison lacks required direction evidence"
+                );
+            }
+        }
         Ok(())
     }
 }
@@ -365,6 +441,15 @@ impl Selection<'_> {
                 "exclusions":recipe.exclusions,"external_services":[],
                 "profile_exclusions":["PostgreSQL not selected"]})
         };
+        let expected_evidence: BTreeMap<_, _> = labels
+            .iter()
+            .filter_map(|(_, case)| {
+                recipe
+                    .directional_evidence
+                    .get(*case)
+                    .map(|facts| (*case, facts))
+            })
+            .collect();
         let mut report = json!({
             "owner_revision_sha256": owner_revision(root)?,
             "workspace_lock_sha256": digest(&fs::read(workspace_root().join("Cargo.lock"))?),
@@ -375,6 +460,7 @@ impl Selection<'_> {
             "audience":recipe.audience, "authority":recipe.authority,
             "binding":"embedded owner", "client_host_required":false,
             "selected":labels, "omitted_checks":omitted, "fixture":fixture,
+            "directional_expectations":expected_evidence,
             "plan":stable_plan(&plan)?,
         });
         let selection_sha = selection_digest(&report)?;
@@ -402,18 +488,32 @@ impl Selection<'_> {
             } else {
                 exact_output(command, None)
             };
-            let effects = output
+            let stdout = output
                 .as_ref()
-                .map(|out| safe_counts(&String::from_utf8_lossy(&out.stdout)))
+                .map(|out| String::from_utf8_lossy(&out.stdout))
                 .unwrap_or_default();
-            let (status, observed) = match output {
-                Ok(out) => observation(
-                    out.status.success(),
-                    &String::from_utf8_lossy(&out.stdout),
-                    case,
-                ),
+            let effects = safe_counts(&stdout);
+            let reviewed = recipe
+                .directional_evidence
+                .get(*case)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let (directional, directional_status) = directional_results(&stdout, reviewed);
+            let (mut status, mut observed) = match &output {
+                Ok(out) => observation(out.status.success(), &stdout, case),
                 Err(_) => ("unverified", "fixture or process unavailable"),
             };
+            if status == "passed" {
+                if directional_status == "mismatch"
+                    || effects.iter().any(|count| count.expected != count.observed)
+                {
+                    status = "failed";
+                    observed = "reported expected/observed mismatch";
+                } else if directional_status == "incomplete" {
+                    status = "unverified";
+                    observed = "missing, duplicate or invalid directional evidence";
+                }
+            }
             passed += usize::from(status == "passed");
             failed += usize::from(status == "failed");
             missing += usize::from(status == "missing");
@@ -425,12 +525,25 @@ impl Selection<'_> {
             if !self.json {
                 for count in &effects {
                     println!(
-                        "  {} expected {}, observed {}",
+                        "  (unscoped) {} expected {}, observed {}",
                         count.measure, count.expected, count.observed
                     );
                 }
+                for direction in &directional {
+                    println!("  {}: {}", direction.direction, direction.status);
+                    for fact in &direction.checks {
+                        let value = fact
+                            .observed
+                            .map(|n| n.to_string())
+                            .unwrap_or_else(|| "missing".into());
+                        println!(
+                            "    {} {} expected {}, observed {} ({})",
+                            fact.phase, fact.measure, fact.expected, value, fact.status
+                        );
+                    }
+                }
             }
-            results.push(json!({"effects":effects,"check":kind,"case":case,"status":status,"expected":"one exact passing case","observed":observed}));
+            results.push(json!({"effects":effects,"directional_evidence":directional,"directional_status":directional_status,"check":kind,"case":case,"status":status,"expected":"one exact passing case","observed":observed}));
         }
         let total = labels.len();
         let unverified = total - passed - failed - missing;
@@ -486,6 +599,125 @@ fn safe_counts(stdout: &str) -> Vec<Count> {
         }
     }
     counts
+}
+
+#[derive(Debug, Serialize)]
+struct EvidenceCheck<'a> {
+    phase: &'a str,
+    measure: &'a str,
+    expected: u64,
+    observed: Option<u64>,
+    status: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+struct DirectionResult<'a> {
+    direction: &'a str,
+    status: &'static str,
+    checks: Vec<EvidenceCheck<'a>>,
+}
+
+// Only reviewed fixed keys and bounded integer observations cross the report
+// boundary. Missing, duplicate, unreviewed and malformed lines cannot satisfy
+// a passing exact test. Do not forward arbitrary test output or panic data.
+fn directional_results<'a>(
+    stdout: &str,
+    reviewed: &'a [EvidenceExpectation],
+) -> (Vec<DirectionResult<'a>>, &'static str) {
+    let mut facts = BTreeMap::new();
+    let mut invalid = false;
+    for line in stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("rustok-api-evidence "))
+    {
+        let parts: Vec<_> = line.split_ascii_whitespace().collect();
+        let [direction, phase, measure, expected, observed] = parts.as_slice() else {
+            invalid = true;
+            continue;
+        };
+        let key = (*direction, *phase, *measure);
+        let (Ok(expected), Ok(observed)) = (expected.parse::<u64>(), observed.parse::<u64>())
+        else {
+            invalid = true;
+            continue;
+        };
+        if !allowed_evidence_key(direction, phase, measure)
+            || (*measure == "projection-match" && (expected > 1 || observed > 1))
+            || !reviewed
+                .iter()
+                .any(|fact| fact.key() == key && fact.expected == expected)
+        {
+            invalid = true;
+            continue;
+        }
+        if facts.insert(key, Some(observed)).is_some() {
+            // The reported observation is ambiguous, even when duplicated
+            // values happen to match. Retain no chosen observation.
+            facts.insert(key, None);
+            invalid = true;
+        }
+    }
+    if reviewed.is_empty() {
+        return (
+            Vec::new(),
+            if invalid {
+                "incomplete"
+            } else {
+                "not-declared"
+            },
+        );
+    }
+    let mut grouped: BTreeMap<&str, Vec<EvidenceCheck>> = BTreeMap::new();
+    for fact in reviewed {
+        let observed = facts.get(&fact.key()).copied().flatten();
+        let status = match observed {
+            Some(value) if value == fact.expected => "passed",
+            Some(_) => "failed",
+            None => "unverified",
+        };
+        grouped
+            .entry(&fact.direction)
+            .or_default()
+            .push(EvidenceCheck {
+                phase: &fact.phase,
+                measure: &fact.measure,
+                expected: fact.expected,
+                observed,
+                status,
+            });
+    }
+    let directions: Vec<_> = grouped
+        .into_iter()
+        .map(|(direction, checks)| {
+            let status = if checks.iter().any(|check| check.status == "failed") {
+                "failed"
+            } else if checks.iter().any(|check| check.status == "unverified") {
+                "unverified"
+            } else {
+                "passed"
+            };
+            DirectionResult {
+                direction,
+                status,
+                checks,
+            }
+        })
+        .collect();
+    let status = if directions
+        .iter()
+        .any(|direction| direction.status == "failed")
+    {
+        "mismatch"
+    } else if invalid
+        || directions
+            .iter()
+            .any(|direction| direction.status == "unverified")
+    {
+        "incomplete"
+    } else {
+        "complete"
+    };
+    (directions, status)
 }
 
 // Never copy a child diagnostic, body, fixture URL or panic value into a report.
@@ -581,6 +813,51 @@ mod tests {
         }
         assert!(validate_expected_selection(Some("bogus")).is_err());
         assert!(validate_expected_selection(Some(&"G".repeat(64))).is_err());
+    }
+
+    #[test]
+    fn directional_evidence_requires_reviewed_unique_safe_observations() {
+        let reviewed = vec![
+            EvidenceExpectation {
+                direction: "rest".into(),
+                phase: "after-create".into(),
+                measure: "rows".into(),
+                expected: 1,
+            },
+            EvidenceExpectation {
+                direction: "wire-comparison".into(),
+                phase: "compare".into(),
+                measure: "projection-match".into(),
+                expected: 1,
+            },
+        ];
+        let rest = "rustok-api-evidence rest after-create rows 1 1";
+        let comparison = "rustok-api-evidence wire-comparison compare projection-match 1 1";
+        let complete = format!("{rest}\n{comparison}");
+        let (directions, status) = directional_results(&complete, &reviewed);
+        assert_eq!(status, "complete");
+        assert_eq!(directions.len(), 2);
+        assert!(directions.iter().all(|d| d.status == "passed"));
+        for malformed in [
+            rest.to_owned(),
+            format!("{complete}\n{rest}"),
+            format!("{complete}\nrustok-api-evidence secret-server after-create rows 1 1"),
+            format!("{complete}\nrustok-api-evidence rest after-create rows 2 2"),
+            format!("{complete}\nrustok-api-evidence rest after-create rows 1 secret-token"),
+        ] {
+            let (report, status) = directional_results(&malformed, &reviewed);
+            assert_eq!(status, "incomplete");
+            let safe = serde_json::to_string(&report).unwrap();
+            assert!(!safe.contains("secret"));
+        }
+        let (directions, status) = directional_results(
+            &format!("{rest}\nrustok-api-evidence wire-comparison compare projection-match 1 0"),
+            &reviewed,
+        );
+        assert_eq!(status, "mismatch");
+        assert_eq!(directions[0].status, "passed");
+        assert_eq!(directions[1].status, "failed");
+        assert_eq!(directions[1].checks[0].observed, Some(0));
     }
 
     #[test]

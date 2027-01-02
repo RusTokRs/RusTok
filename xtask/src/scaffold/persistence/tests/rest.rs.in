@@ -147,26 +147,6 @@ impl Fixture {
         success(self.schema.execute(query).await, path)
     }
 
-    async fn effects(&self, expected: i64) {
-        for (table, measure) in [("__TABLE__", "rows"), ("__TRANSLATIONS__", "translations")] {
-            let row = self
-                .db
-                .query_one_raw(sea_orm::Statement::from_string(
-                    self.db.get_database_backend(),
-                    format!("SELECT count(*) AS n FROM {table}"),
-                ))
-                .await
-                .unwrap()
-                .unwrap();
-            let actual = row.try_get::<i64>("", "n").unwrap();
-            println!("rustok-api-count {measure} {expected} {actual}");
-            assert_eq!(actual, expected, "rustok-api:row-count");
-        }
-        let events = SysEvents::find().count(&self.db).await.unwrap();
-        println!("rustok-api-count events 0 {events}");
-        assert_eq!(events, 0, "rustok-api:event-count");
-    }
-
     async fn refusals(&self, rest: bool) {
         let mut unscoped = self.actor.clone();
         unscoped.grant_type = "authorization_code".into();
@@ -232,7 +212,7 @@ impl Fixture {
                 ));
                 error_code(self.schema.execute(q).await, CREATED, code);
             }
-            self.effects(0).await;
+            draft_effects(&self.db, 0, None).await;
         }
     }
 }
@@ -242,8 +222,15 @@ async fn scenario(writer_rest: bool, reader_rest: bool) -> Record {
 }
 
 async fn scenario_on(db: DatabaseConnection, writer_rest: bool, reader_rest: bool) -> Record {
+    let direction = match (writer_rest, reader_rest) {
+        (true, true) => "rest",
+        (false, false) => "graphql",
+        (true, false) => "rest-to-graphql",
+        (false, true) => "graphql-to-rest",
+    };
     let f = Fixture::new(db).await;
     f.refusals(writer_rest).await;
+    draft_effects(&f.db, 0, Some((direction, "before-create"))).await;
     let created = f.record(writer_rest, None).await;
     let id = created.id;
     assert!(!id.is_nil());
@@ -256,18 +243,14 @@ async fn scenario_on(db: DatabaseConnection, writer_rest: bool, reader_rest: boo
         effective_locale: "en".into(),
         available_locales: vec!["en".into()],
     };
+    projection_evidence(direction, "after-create", created == expected);
     assert_eq!(created.title, expected.title, "rustok-api:response-field");
     assert_eq!(created, expected, "draft creation projection");
-    f.effects(1).await;
+    draft_effects(&f.db, 1, Some((direction, "after-create"))).await;
     let read = f.record(reader_rest, Some(id)).await;
-    assert_eq!(
-        read,
-        Record {
-            requested_locale: "fr".into(),
-            ..expected
-        },
-        "draft detail projection"
-    );
+    let expected_read = Record { requested_locale: "fr".into(), ..expected };
+    projection_evidence(direction, "read-back", read == expected_read);
+    assert_eq!(read, expected_read, "draft detail projection");
     enable_module(&f.db, f.foreign).await;
     for (tenant, key) in [(f.foreign, id), (f.tenant, Uuid::new_v4())] {
         let actor = Some(auth(tenant, Action::Manage));
@@ -284,7 +267,7 @@ async fn scenario_on(db: DatabaseConnection, writer_rest: bool, reader_rest: boo
             error_code(f.schema.execute(q).await, DETAIL, "NOT_FOUND");
         }
     }
-    f.effects(1).await;
+    draft_effects(&f.db, 1, Some((direction, "read-back"))).await;
     read
 }
 
@@ -298,14 +281,9 @@ async fn draft_parity() {
     let rest = scenario(true, true).await;
     let graphql = scenario(false, false).await;
     // Each independent identity was verified against its own read-back.
-    assert_eq!(
-        rest,
-        Record {
-            id: rest.id,
-            ..graphql
-        },
-        "draft parity"
-    );
+    let expected = Record { id: rest.id, ..graphql };
+    projection_evidence("wire-comparison", "compare", rest == expected);
+    assert_eq!(rest, expected, "rustok-api:response-field");
 }
 
 #[tokio::test]
@@ -336,10 +314,14 @@ async fn postgres_draft_parity() {
             }
             let rest = scenario_on(rest.connection(), true, true).await;
             let graphql = scenario_on(graphql.connection(), false, false).await;
-            assert_eq!(rest, Record { id: rest.id, ..graphql }, "rustok-api:response-field");
+            let expected = Record { id: rest.id, ..graphql };
+            projection_evidence("wire-comparison", "compare", rest == expected);
+            assert_eq!(rest, expected, "rustok-api:response-field");
             let r2g = scenario_on(r2g.connection(), true, false).await;
             let g2r = scenario_on(g2r.connection(), false, true).await;
-            assert_eq!(r2g, Record { id: r2g.id, ..g2r }, "rustok-api:response-field");
+            let expected = Record { id: r2g.id, ..g2r };
+            projection_evidence("cross-comparison", "compare", r2g == expected);
+            assert_eq!(r2g, expected, "rustok-api:response-field");
             Ok::<_, sea_orm::DbErr>(())
         },
     ).await.unwrap();
