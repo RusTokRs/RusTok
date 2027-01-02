@@ -369,6 +369,12 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
       const dialog = page.getByRole('dialog', { name: 'Command palette' });
       const input = dialog.getByRole('combobox');
       const options = dialog.getByRole('option');
+      // The host root already owns a fixed, overflow-hidden document.
+      // The native dialog must leave that policy and the original styles intact.
+      const body = page.locator('body');
+      const originalOverflow = await body.evaluate(node => getComputedStyle(node).overflow);
+      expect(originalOverflow).toBe('hidden');
+      await expect(body).not.toHaveAttribute('style', /.+/);
       await trigger.click();
       await expect(dialog).toBeVisible();
       await expect(input).toBeFocused();
@@ -377,8 +383,12 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
       await expect(dialog.getByRole('option').filter({ hasText: 'MCP administration' })).toHaveCount(0);
       await expect(dialog.locator('[style]')).toHaveCount(0);
       await expect(dialog).not.toHaveAttribute('style', /.+/);
-      await expect(page.locator('body')).not.toHaveAttribute('style', /.+/);
-      await expect(page.locator('body')).toHaveCSS('overflow', 'hidden');
+      await expect(body).not.toHaveAttribute('style', /.+/);
+      await expect(body).toHaveCSS('overflow', originalOverflow);
+      // The modal top layer makes the background inert, even if code attempts
+      // to focus the still-mounted trigger.
+      await trigger.evaluate(node => (node as HTMLElement).focus());
+      await expect(input).toBeFocused();
       await input.press('ArrowDown');
       const active = await input.getAttribute('aria-activedescendant');
       expect(active).toBeTruthy();
@@ -388,7 +398,8 @@ async function runWithFixture(page: Page, scenario: 'login' | 'navigation' | 'sh
       await expect(dialog).toHaveCount(0);
       await expect(trigger).toBeFocused();
       await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-      await expect(page.locator('body')).not.toHaveCSS('overflow', 'hidden');
+      await expect(body).toHaveCSS('overflow', originalOverflow);
+      await expect(body).not.toHaveAttribute('style', /.+/);
       await trigger.click();
       await input.press('Tab');
       const dismiss = dialog.getByRole('button', { name: 'Close command palette' });

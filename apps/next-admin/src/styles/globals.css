@@ -100,9 +100,3 @@
     background-position: 50% 0;
   }
 }
-
-/* Native modal top layer owns focus and inert background; class-free
- * document scroll locking requires no runtime style mutation. */
-body:has(dialog[data-slot='command-palette'][open]) {
-  overflow: hidden;
-}

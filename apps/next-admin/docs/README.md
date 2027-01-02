@@ -61,7 +61,8 @@ Local documentation for `apps/next-admin`.
   menu instead of the Radix popup: keyboard navigation, outside dismissal,
   focus return, profile navigation and the existing confirmed logout
   boundary are preserved. The native command dialog owns keyboard focus,
-  static scroll locking and modal dismissal. Local navigation commands are derived
+  background inertness and modal dismissal; the existing root shell owns
+  the static document scroll lock. Local navigation commands are derived
   from the current filtered registry, retain the locked Fuse matcher and refuse
   ambiguous shortcut sequences; remote search uses the existing session-bound
   GraphQL gateway and query/generation-fenced responses and click tracking.
