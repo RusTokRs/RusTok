@@ -60,7 +60,12 @@ Local documentation for `apps/next-admin`.
   relaxing validation. Header and sidebar share a class-positioned account
   menu instead of the Radix popup: keyboard navigation, outside dismissal,
   focus return, profile navigation and the existing confirmed logout
-  boundary are preserved.
+  boundary are preserved. The native command dialog owns keyboard focus,
+  static scroll locking and modal dismissal. Local navigation commands are derived
+  from the current filtered registry, retain the locked Fuse matcher and refuse
+  ambiguous shortcut sequences; remote search uses the existing session-bound
+  GraphQL gateway and query/generation-fenced responses and click tracking.
+  KBar and its runtime-positioned virtual rows are removed.
   Default enforcement, remaining overlay interactions and deployed evidence
   remain open;
 

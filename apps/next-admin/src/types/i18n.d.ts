@@ -40,10 +40,36 @@ export type AppMessageKey =
   | 'acceptInvite.verifyEmail'
   | 'app-brand-title'
   | 'app.brand.title'
+  | 'app-command-close'
+  | 'app.command.close'
   | 'app-command-goTo'
   | 'app.command.goTo'
   | 'app-command-navigation'
   | 'app.command.navigation'
+  | 'app-command-noResults'
+  | 'app.command.noResults'
+  | 'app-command-openSearch'
+  | 'app.command.openSearch'
+  | 'app-command-openSearchDescription'
+  | 'app.command.openSearchDescription'
+  | 'app-command-placeholder'
+  | 'app.command.placeholder'
+  | 'app-command-results'
+  | 'app.command.results'
+  | 'app-command-search'
+  | 'app.command.search'
+  | 'app-command-setDarkTheme'
+  | 'app.command.setDarkTheme'
+  | 'app-command-setLightTheme'
+  | 'app.command.setLightTheme'
+  | 'app-command-theme'
+  | 'app.command.theme'
+  | 'app-command-title'
+  | 'app.command.title'
+  | 'app-command-toggleTheme'
+  | 'app.command.toggleTheme'
+  | 'app-command-trigger'
+  | 'app.command.trigger'
   | 'app-dashboard-activity-content'
   | 'app.dashboard.activity.content'
   | 'app-dashboard-activity-contentDetail'
@@ -238,6 +264,8 @@ export type AppMessageKey =
   | 'app.nav.users'
   | 'app-nav-workflows'
   | 'app.nav.workflows'
+  | 'app-routeLoading'
+  | 'app.routeLoading'
   | 'app-time-daysAgo'
   | 'app.time.daysAgo'
   | 'app-time-hoursAgo'
@@ -246,6 +274,10 @@ export type AppMessageKey =
   | 'app.time.justNow'
   | 'app-time-minutesAgo'
   | 'app.time.minutesAgo'
+  | 'app-toast-close'
+  | 'app.toast.close'
+  | 'app-toast-notifications'
+  | 'app.toast.notifications'
   | 'auth-badge'
   | 'auth.badge'
   | 'auth-credentialRateLimited'
@@ -4378,10 +4410,36 @@ export interface AppMessageArgs {
   'acceptInvite.verifyEmail'?: Record<string, never>;
   'app-brand-title'?: Record<string, never>;
   'app.brand.title'?: Record<string, never>;
+  'app-command-close'?: Record<string, never>;
+  'app.command.close'?: Record<string, never>;
   'app-command-goTo'?: Record<string, never>;
   'app.command.goTo'?: Record<string, never>;
   'app-command-navigation'?: Record<string, never>;
   'app.command.navigation'?: Record<string, never>;
+  'app-command-noResults'?: Record<string, never>;
+  'app.command.noResults'?: Record<string, never>;
+  'app-command-openSearch': { 'query': string | number | Date };
+  'app.command.openSearch': { 'query': string | number | Date };
+  'app-command-openSearchDescription'?: Record<string, never>;
+  'app.command.openSearchDescription'?: Record<string, never>;
+  'app-command-placeholder'?: Record<string, never>;
+  'app.command.placeholder'?: Record<string, never>;
+  'app-command-results'?: Record<string, never>;
+  'app.command.results'?: Record<string, never>;
+  'app-command-search'?: Record<string, never>;
+  'app.command.search'?: Record<string, never>;
+  'app-command-setDarkTheme'?: Record<string, never>;
+  'app.command.setDarkTheme'?: Record<string, never>;
+  'app-command-setLightTheme'?: Record<string, never>;
+  'app.command.setLightTheme'?: Record<string, never>;
+  'app-command-theme'?: Record<string, never>;
+  'app.command.theme'?: Record<string, never>;
+  'app-command-title'?: Record<string, never>;
+  'app.command.title'?: Record<string, never>;
+  'app-command-toggleTheme'?: Record<string, never>;
+  'app.command.toggleTheme'?: Record<string, never>;
+  'app-command-trigger'?: Record<string, never>;
+  'app.command.trigger'?: Record<string, never>;
   'app-dashboard-activity-content'?: Record<string, never>;
   'app.dashboard.activity.content'?: Record<string, never>;
   'app-dashboard-activity-contentDetail'?: Record<string, never>;
@@ -4576,6 +4634,8 @@ export interface AppMessageArgs {
   'app.nav.users'?: Record<string, never>;
   'app-nav-workflows'?: Record<string, never>;
   'app.nav.workflows'?: Record<string, never>;
+  'app-routeLoading'?: Record<string, never>;
+  'app.routeLoading'?: Record<string, never>;
   'app-time-daysAgo'?: Record<string, never>;
   'app.time.daysAgo'?: Record<string, never>;
   'app-time-hoursAgo'?: Record<string, never>;
@@ -4584,6 +4644,10 @@ export interface AppMessageArgs {
   'app.time.justNow'?: Record<string, never>;
   'app-time-minutesAgo'?: Record<string, never>;
   'app.time.minutesAgo'?: Record<string, never>;
+  'app-toast-close'?: Record<string, never>;
+  'app.toast.close'?: Record<string, never>;
+  'app-toast-notifications'?: Record<string, never>;
+  'app.toast.notifications'?: Record<string, never>;
   'auth-badge'?: Record<string, never>;
   'auth.badge'?: Record<string, never>;
   'auth-credentialRateLimited'?: Record<string, never>;
@@ -8717,10 +8781,36 @@ export interface AppMessages {
   'acceptInvite.verifyEmail': Record<string, never>;
   'app-brand-title': Record<string, never>;
   'app.brand.title': Record<string, never>;
+  'app-command-close': Record<string, never>;
+  'app.command.close': Record<string, never>;
   'app-command-goTo': Record<string, never>;
   'app.command.goTo': Record<string, never>;
   'app-command-navigation': Record<string, never>;
   'app.command.navigation': Record<string, never>;
+  'app-command-noResults': Record<string, never>;
+  'app.command.noResults': Record<string, never>;
+  'app-command-openSearch': { 'query': string | number | Date };
+  'app.command.openSearch': { 'query': string | number | Date };
+  'app-command-openSearchDescription': Record<string, never>;
+  'app.command.openSearchDescription': Record<string, never>;
+  'app-command-placeholder': Record<string, never>;
+  'app.command.placeholder': Record<string, never>;
+  'app-command-results': Record<string, never>;
+  'app.command.results': Record<string, never>;
+  'app-command-search': Record<string, never>;
+  'app.command.search': Record<string, never>;
+  'app-command-setDarkTheme': Record<string, never>;
+  'app.command.setDarkTheme': Record<string, never>;
+  'app-command-setLightTheme': Record<string, never>;
+  'app.command.setLightTheme': Record<string, never>;
+  'app-command-theme': Record<string, never>;
+  'app.command.theme': Record<string, never>;
+  'app-command-title': Record<string, never>;
+  'app.command.title': Record<string, never>;
+  'app-command-toggleTheme': Record<string, never>;
+  'app.command.toggleTheme': Record<string, never>;
+  'app-command-trigger': Record<string, never>;
+  'app.command.trigger': Record<string, never>;
   'app-dashboard-activity-content': Record<string, never>;
   'app.dashboard.activity.content': Record<string, never>;
   'app-dashboard-activity-contentDetail': Record<string, never>;
@@ -8915,6 +9005,8 @@ export interface AppMessages {
   'app.nav.users': Record<string, never>;
   'app-nav-workflows': Record<string, never>;
   'app.nav.workflows': Record<string, never>;
+  'app-routeLoading': Record<string, never>;
+  'app.routeLoading': Record<string, never>;
   'app-time-daysAgo': Record<string, never>;
   'app.time.daysAgo': Record<string, never>;
   'app-time-hoursAgo': Record<string, never>;
@@ -8923,6 +9015,10 @@ export interface AppMessages {
   'app.time.justNow': Record<string, never>;
   'app-time-minutesAgo': Record<string, never>;
   'app.time.minutesAgo': Record<string, never>;
+  'app-toast-close': Record<string, never>;
+  'app.toast.close': Record<string, never>;
+  'app-toast-notifications': Record<string, never>;
+  'app.toast.notifications': Record<string, never>;
   'auth-badge': Record<string, never>;
   'auth.badge': Record<string, never>;
   'auth-credentialRateLimited': Record<string, never>;

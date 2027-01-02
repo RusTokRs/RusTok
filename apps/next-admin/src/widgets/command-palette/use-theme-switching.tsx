@@ -1,48 +1,34 @@
-import { useRegisterActions } from 'kbar';
 import { useTheme } from 'next-themes';
-import { useEffectEvent, useMemo } from 'react';
+import { useTranslations } from '@rustok/next-fluent/client';
+import { useMemo } from 'react';
+import type { PaletteAction } from './model';
 
-const useThemeSwitching = () => {
-  const { theme, setTheme } = useTheme();
+export default function useThemeSwitching(): PaletteAction[] {
+  const { resolvedTheme, setTheme } = useTheme();
+  const t = useTranslations('app.command');
 
-  const toggleTheme = useEffectEvent(() => {
-    setTheme(theme === 'light' ? 'dark' : 'light');
-  });
-
-  const setLightTheme = useEffectEvent(() => {
-    setTheme('light');
-  });
-
-  const setDarkTheme = useEffectEvent(() => {
-    setTheme('dark');
-  });
-
-  const themeAction = useMemo(
+  return useMemo(
     () => [
       {
         id: 'toggleTheme',
-        name: 'Toggle Theme',
+        name: t('toggleTheme'),
         shortcut: ['t', 't'],
-        section: 'Theme',
-        perform: toggleTheme
+        section: t('theme'),
+        perform: () => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')
       },
       {
         id: 'setLightTheme',
-        name: 'Set Light Theme',
-        section: 'Theme',
-        perform: setLightTheme
+        name: t('setLightTheme'),
+        section: t('theme'),
+        perform: () => setTheme('light')
       },
       {
         id: 'setDarkTheme',
-        name: 'Set Dark Theme',
-        section: 'Theme',
-        perform: setDarkTheme
+        name: t('setDarkTheme'),
+        section: t('theme'),
+        perform: () => setTheme('dark')
       }
     ],
-    [setDarkTheme, setLightTheme, toggleTheme]
+    [resolvedTheme, setTheme, t]
   );
-
-  useRegisterActions(themeAction, [themeAction]);
-};
-
-export default useThemeSwitching;
+}

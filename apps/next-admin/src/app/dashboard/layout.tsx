@@ -1,7 +1,7 @@
 import { EnabledModulesProvider } from '@/app/providers/enabled-modules-provider';
 import { RbacReadAccessProvider } from '@/shared/lib/rbac-read-access';
 import { AppSidebar, Header, InfoSidebar } from '@/widgets/app-shell';
-import { KBar } from '@/widgets/command-palette';
+import { CommandPalette } from '@/widgets/command-palette';
 import { InfobarProvider } from '@/shared/ui/shadcn/infobar';
 import { SidebarInset, SidebarProvider } from '@/shared/ui/shadcn/sidebar';
 import type { Metadata } from 'next';
@@ -38,7 +38,7 @@ export default async function DashboardLayout({
             <RootTenantAccessProvider
               eligible={session?.user.role === 'super_admin'}
             >
-              <KBar>
+              <CommandPalette>
                 <SidebarProvider defaultOpen={defaultOpen}>
                   <InfobarProvider defaultOpen={false}>
                     <AppSidebar />
@@ -49,7 +49,7 @@ export default async function DashboardLayout({
                     <InfoSidebar side='right' />
                   </InfobarProvider>
                 </SidebarProvider>
-              </KBar>
+              </CommandPalette>
             </RootTenantAccessProvider>
           </McpAdminAccessProvider>
         </UsersAccessProvider>

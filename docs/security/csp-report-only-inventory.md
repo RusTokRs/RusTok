@@ -173,7 +173,8 @@ passed 98/98. Header and sidebar now share a static-positioned account
 menu: native buttons, hidden state and ARIA association, keyboard navigation,
 outside dismissal, and the original confirmed logout action. New Chromium
 evidence checks both menus, profile navigation, an unconfirmed owner
-logout and confirmed retry. Scoped rerun pending. Other
+logout and confirmed retry. [Admin CI 53283393526](https://github.com/RusTokRs/RusTok/actions/runs/53283393526) passed 47/47 and [Storefront CI 53283393472](https://github.com/RusTokRs/RusTok/actions/runs/53283393472) passed 98/98 before #4971 merged.
+KBar 1.0.0 owns body style locking and runtime positioner, animator and virtual row style props. The native command dialog removes these sources, preserving filtered navigation, localized fuzzy matching, keyboard shortcuts, theme actions and session-scoped owner search/click tracking. Source-gate and targeted authenticated interaction evidence are extended; CI pending. Other
 authenticated overlays, default enforcement and real-service/deployed
 acceptance remain open; the fixture is not deployed evidence.
 

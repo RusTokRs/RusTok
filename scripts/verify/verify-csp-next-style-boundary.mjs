@@ -391,6 +391,15 @@ for (const file of [
 if (exists("apps/next-admin/src/widgets/app-shell/header-user-menu.tsx")) {
   failures.push("Legacy independent header account menu still exists");
 }
+requireMarkers("apps/next-admin/src/widgets/command-palette/index.tsx", [
+  "<dialog", ".showModal()", "aria-activedescendant", "role='listbox'",
+  "role='option'", "advanceShortcut", "useFilteredNavItems",
+]);
+forbidMarkers("apps/next-admin/package.json", ['"kbar"']);
+forbidMarkers("apps/next-admin/package-lock.json", ['"node_modules/kbar"']);
+for (const file of nextFiles.filter(file => file.startsWith("apps/next-admin/"))) {
+  forbidMarkers(file, ["from 'kbar'", 'from "kbar"', "KBarPositioner", "KBarAnimator", "KBarResults"]);
+}
 requireMarkers("apps/next-admin/src/shared/ui/shadcn/progress.tsx", [
   "const progressValue = Math.min(100, Math.max(0, numericValue))",
   "viewBox='0 0 100 2'",

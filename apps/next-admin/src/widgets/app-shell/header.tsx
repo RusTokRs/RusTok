@@ -2,7 +2,7 @@ import React from 'react';
 import { SidebarTrigger } from '@/shared/ui/shadcn/sidebar';
 import { Separator } from '@/shared/ui/shadcn/separator';
 import { Breadcrumbs } from '@/shared/ui/breadcrumbs';
-import SearchInput from '@/shared/ui/search-input';
+import { SearchInput } from '@/widgets/command-palette';
 import { ThemeModeToggle } from '@/shared/lib/themes/theme-mode-toggle';
 import { LanguageSelect } from './language-select';
 import { AccountMenu } from './account-menu';
