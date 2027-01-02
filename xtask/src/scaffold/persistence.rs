@@ -879,7 +879,7 @@ migration-owners = ["{slug}", "modules", "identity", "outbox"]
 providers = ["database-settings", "transactional-outbox", "tenant-module-policy"]
 audience = "admin"
 authority = "authenticated tenant and permission snapshot"
-exclusions = ["{exclusions}", "no login, UI host, external services or PostgreSQL"]
+exclusions = ["{exclusions}", "no login, UI host, broker or remote process"]
 write = true
 {database_binding}
 [package.metadata.rustok.api-tests.draft.cases]

@@ -11,6 +11,7 @@ pub(crate) struct Selection<'a> {
     pub case: Option<&'a str>,
     pub database: bool,
     pub json: bool,
+    pub expected_selection: Option<&'a str>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -136,8 +137,95 @@ fn owner_revision(root: &Path) -> Result<String> {
     Ok(hex::encode(hash.finalize()))
 }
 
+fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
+}
+
+// No graph timing participates in the reviewed selection. This preserves
+// package/feature observations and exact commands while keeping preview and
+// execution byte-identical for an unchanged workspace.
+fn stable_plan(plan: &ModuleTestPlanPreview) -> Result<serde_json::Value> {
+    let mut value = serde_json::to_value(plan)?;
+    if let Some(graphs) = value["cargo_graphs"].as_array_mut() {
+        for graph in graphs {
+            graph
+                .as_object_mut()
+                .context("Malformed Cargo graph")?
+                .remove("elapsed_ms");
+        }
+    }
+    Ok(value)
+}
+
+fn selection_digest(report: &serde_json::Value) -> Result<String> {
+    Ok(digest(&serde_json::to_vec(report)?))
+}
+
+fn validate_expected_selection(expected: Option<&str>) -> Result<()> {
+    ensure!(
+        expected.is_none_or(|value| value.len() == 64
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))),
+        "Invalid selection SHA-256"
+    );
+    Ok(())
+}
+
+fn require_selection(expected: Option<&str>, actual: &str) -> Result<()> {
+    ensure!(
+        expected.is_none_or(|value| value == actual),
+        "Reviewed API selection changed; preview again"
+    );
+    Ok(())
+}
+
+fn integration_migration_scope(
+    path: &Path,
+    manifest: &Manifest,
+    workspace: &TomlValue,
+    recipe: &Operation,
+) -> Result<(Vec<ModuleTestOwnerPreview>, Vec<&'static str>)> {
+    let mut owners = Vec::new();
+    let mut foundations = Vec::new();
+    for slug in &recipe.migration_owners {
+        // These fixture names mean foundation migrations, not the complete
+        // platform or the Outbox runtime owner.
+        match slug.as_str() {
+            "identity" => foundations.push("rustok-migrations::identity"),
+            "outbox" => foundations.push("rustok-outbox-storage::SysEventsMigration"),
+            _ => {
+                let spec = manifest
+                    .modules
+                    .get(slug)
+                    .with_context(|| format!("Required API migration owner '{slug}' is absent"))?;
+                let (owner_path, package) = load_exact_profile_owner(path, slug, spec, workspace)?;
+                let sources = module_test_migration_sources(
+                    owner_path
+                        .parent()
+                        .context("Missing migration owner root")?,
+                )?;
+                ensure!(
+                    !sources.is_empty(),
+                    "Required API migration owner '{slug}' has no migration sources"
+                );
+                owners.push(ModuleTestOwnerPreview {
+                    slug: slug.clone(),
+                    crate_name: package.name,
+                    version: package.version,
+                    migration_sources: sources,
+                });
+            }
+        }
+    }
+    owners.sort_by(|a, b| a.slug.cmp(&b.slug));
+    Ok((owners, foundations))
+}
+
 impl Selection<'_> {
-    pub fn run(self, slug: &str, dry_run: bool, resolve: bool) -> Result<()> {
+    pub fn run(self, slug: &str, dry_run: bool) -> Result<()> {
+        validate_expected_selection(self.expected_selection)?;
         let operation = self.operation.context("Missing --operation")?;
         ensure!(exact_test_identifier(operation), "Invalid operation");
         let path = manifest_path();
@@ -170,6 +258,7 @@ impl Selection<'_> {
                 .is_some_and(|g| g.query.is_some() && (!recipe.write || g.mutation.is_some())),
         )?;
         let mut labels = Vec::new();
+        let mut foundations = Vec::new();
         let mut plan = if self.database {
             let case = recipe
                 .database
@@ -230,18 +319,14 @@ impl Selection<'_> {
                 recipe.exclusions.join(", ")
             );
             let target = module_test_cargo_target("module crate", &package.name, &cargo_path)?;
-            let migration_sources = module_test_migration_sources(root)?;
-            ensure!(!migration_sources.is_empty(), "Missing owner migrations");
+            let (selected_owners, foundation_migrations) =
+                integration_migration_scope(&path, &manifest, &workspace, &recipe)?;
+            foundations = foundation_migrations;
             ModuleTestPlanPreview {
                 slug: slug.to_owned(),
                 version: package.version.clone(),
                 scope: Some(ModuleTestScopePreview {
-                    selected_owners: vec![ModuleTestOwnerPreview {
-                        slug: slug.into(),
-                        crate_name: package.name,
-                        version: package.version,
-                        migration_sources,
-                    }],
+                    selected_owners,
                     required_edges: Vec::new(),
                     cargo_targets: vec![target],
                     starts_host: false,
@@ -256,26 +341,54 @@ impl Selection<'_> {
                 commands,
             }
         };
-        if resolve {
-            crate::module_cargo_graph::resolve_module_test_graphs(&mut plan, &manifest)?;
-        }
+        // Validate all operation choices above before starting any Cargo
+        // process. Both paths resolve precisely the reviewed command graph.
+        crate::module_cargo_graph::resolve_module_test_graphs(&mut plan, &manifest)?;
+        let selected_kinds: BTreeSet<_> = labels.iter().map(|(kind, _)| *kind).collect();
+        let omitted: Vec<_> = recipe.cases.keys().filter(|kind| !selected_kinds.contains(kind.as_str())).map(|kind| {
+            json!({"check":kind,"reason":if self.database {"no separately selected reviewed database case"} else {"not selected by operation filter"}})
+        }).collect();
+        let fixture = if let Some(database) = &plan.database_case {
+            json!({"providers":database.fixture.fixture_providers,
+                "migration_owners":database.fixture.migration_selections.keys().collect::<Vec<_>>(),
+                "migration_selections":database.fixture.migration_selections,
+                "foundation_migrations":database.fixture.foundation_migrations,
+                "features":database.fixture.features,
+                "feature_mode":if database.fixture.features.is_empty() {"cargo-default"} else {"explicit-no-default-features"},
+                "exclusions":recipe.exclusions,
+                "external_services":["disposable loopback PostgreSQL"],
+                "profile_exclusions":["SQLite not selected"]})
+        } else {
+            json!({"providers":recipe.providers,"migration_owners":recipe.migration_owners,
+                "foundation_migrations":foundations,
+                "features":recipe.features,"feature_mode":"explicit-no-default-features",
+                "exclusions":recipe.exclusions,"external_services":[],
+                "profile_exclusions":["PostgreSQL not selected"]})
+        };
         let mut report = json!({
-            "owner_revision_sha256": owner_revision(root)?, "operation": operation,
+            "owner_revision_sha256": owner_revision(root)?,
+            "workspace_lock_sha256": digest(&fs::read(workspace_root().join("Cargo.lock"))?),
+            "project_manifest_sha256": digest(&fs::read(&path)?),
+            "operation": operation,
             "profile": if self.database {"database"} else {"integration"},
             "database": if self.database {"disposable-postgres"} else {"sqlite-memory"},
             "audience":recipe.audience, "authority":recipe.authority,
             "binding":"embedded owner", "client_host_required":false,
-            "selected":labels, "plan":plan,
+            "selected":labels, "omitted_checks":omitted, "fixture":fixture,
+            "plan":stable_plan(&plan)?,
         });
-        if !self.database {
-            report["fixture"] = json!({"providers":recipe.providers,"migration_owners":recipe.migration_owners,
-                "features":recipe.features,"exclusions":recipe.exclusions,"external_services":[]});
-        }
+        let selection_sha = selection_digest(&report)?;
+        require_selection(self.expected_selection, &selection_sha)?;
+        report["selection_sha256"] = selection_sha.into();
         if dry_run {
             println!("{}", serde_json::to_string_pretty(&report)?);
             return Ok(());
         }
-        if !self.json {
+        // Keep stdout machine-readable with --json; the *same* plan is
+        // available on stderr before test execution, not only afterward.
+        if self.json {
+            eprintln!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
         let mut results = Vec::new();
@@ -438,6 +551,8 @@ mod tests {
             "--operation create_post --case unreviewed",
             "--operation create_post --profile database --parity",
             "--operation missing",
+            "--operation create_post --expect-selection not-a-digest",
+            "--expect-selection not-a-digest",
         ] {
             let args = format!("blog {flags} --dry-run")
                 .split_whitespace()
@@ -445,6 +560,27 @@ mod tests {
                 .collect::<Vec<_>>();
             assert!(module_test_command(&args).is_err(), "{flags}");
         }
+    }
+
+    #[test]
+    fn reviewed_selection_digest_refuses_drift_and_malformed_tokens() {
+        let report = json!({"operation":"draft","profile":"integration","selected":[["parity","case"]],"owner_revision_sha256":"original","fixture":{"features":["graphql","rest"]}});
+        let reviewed = selection_digest(&report).unwrap();
+        validate_expected_selection(Some(&reviewed)).unwrap();
+        require_selection(Some(&reviewed), &selection_digest(&report).unwrap()).unwrap();
+        for (key, value) in [
+            ("profile", json!("database")),
+            ("owner_revision_sha256", json!("edited")),
+            ("selected", json!([["rest", "case"]])),
+        ] {
+            let mut drift = report.clone();
+            drift[key] = value;
+            assert!(
+                require_selection(Some(&reviewed), &selection_digest(&drift).unwrap()).is_err()
+            );
+        }
+        assert!(validate_expected_selection(Some("bogus")).is_err());
+        assert!(validate_expected_selection(Some(&"G".repeat(64))).is_err());
     }
 
     #[test]

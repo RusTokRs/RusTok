@@ -1,7 +1,7 @@
 use super::*;
 use crate::manifest_validation::module_validate_command;
 
-const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> --operation <name> [--profile integration|database] [--contract rest|graphql | --parity | --cross-transport rest-to-graphql|graphql-to-rest | --case <name>] [--dry-run [--resolve-cargo-graph]] [--json] | cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database|browser> --case <exact-case> [--client <leptos-admin|next-admin>]] [--dry-run [--resolve-cargo-graph]] | cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run";
+const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> --operation <name> [--profile integration|database] [--contract rest|graphql | --parity | --cross-transport rest-to-graphql|graphql-to-rest | --case <name>] [--dry-run] [--resolve-cargo-graph] [--expect-selection <sha256>] [--json] | cargo xtask module test <slug> [--test <target> | --profile <unit|integration|database|browser> --case <exact-case> [--client <leptos-admin|next-admin>]] [--dry-run [--resolve-cargo-graph]] | cargo xtask module test <slug> --profile platform --composition <core|content|digital-case> --dry-run";
 
 pub(crate) fn module_command(args: &[String]) -> Result<()> {
     if args.is_empty() {
@@ -165,6 +165,9 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
                 });
             }
             "--json" if !api.json => api.json = true,
+            "--expect-selection" if api.expected_selection.is_none() => {
+                api.expected_selection = Some(options.next().context("Missing selection SHA-256")?);
+            }
             "--profile" if profile.is_none() => {
                 profile = Some(match options.next() {
                     Some("unit") => ModuleTestProfile::Exact(ExactModuleTestProfile::Unit),
@@ -213,13 +216,16 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
             _ => anyhow::bail!("Usage: {MODULE_TEST_USAGE}"),
         }
     }
-    if api.operation.is_some() || api.check.is_some() || api.json {
+    if api.operation.is_some()
+        || api.check.is_some()
+        || api.json
+        || api.expected_selection.is_some()
+    {
         anyhow::ensure!(
             api.operation.is_some()
                 && integration_test.is_none()
                 && client.is_none()
                 && composition.is_none()
-                && (!resolve_cargo_graph || dry_run)
                 && !(api.check.is_some() && exact_case.is_some()),
             "Usage: {MODULE_TEST_USAGE}"
         );
@@ -229,7 +235,9 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
             _ => anyhow::bail!("API checks require integration or database profile"),
         };
         api.case = exact_case;
-        return api.run(slug, dry_run, resolve_cargo_graph);
+        // API operations always resolve their narrow Cargo graph for both
+        // preview and execution; the explicit graph flag remains accepted.
+        return api.run(slug, dry_run);
     }
     if matches!(profile, Some(ModuleTestProfile::Platform)) {
         anyhow::ensure!(
