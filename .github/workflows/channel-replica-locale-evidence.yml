@@ -1,0 +1,94 @@
+name: Channel locale replica Redis evidence
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/channel-replica-locale-evidence.yml"
+      - "apps/server/src/services/channel_cache_invalidation_resolved_value_tests.rs"
+      - "apps/server/src/services/channel_cache_invalidation.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selected-replica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      RUSTOK_CACHE_REAL_REDIS_URL: redis://127.0.0.1:6379/
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "4"
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: channel-host-locale-evidence
+          cache-on-failure: true
+      - name: Run only the two-runtime selected locale contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="${{ github.event.pull_request.head.sha || github.sha }}"
+          test "$(git rev-parse HEAD)" = "$expected"
+          case='services::channel_cache_invalidation_resolved_value_tests::redis_channel_locale_cas_refreshes_two_warm_hosts_and_recovers_missed_publication'
+          cargo test --locked -p rustok-server --no-default-features --lib "$case" -- --exact --ignored 2>&1 | tee "$RUNNER_TEMP/replica-locale.log"
+          grep -F "test $case ... ok" "$RUNNER_TEMP/replica-locale.log"
+          grep -F "1 passed; 0 failed" "$RUNNER_TEMP/replica-locale.log"
+      - name: Prove the warm remote locale cannot converge without Redis delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=apps/server/src/services/channel_cache_invalidation.rs
+          trap 'git restore -- "$source"' EXIT
+          python3 - <<'PY2'
+          from pathlib import Path
+          path = Path("apps/server/src/services/channel_cache_invalidation.rs")
+          text = path.read_text()
+          old = """                    if let Err(error) = handler_listener.handle_message(message).await {
+                                  tracing::error!(
+                                      %error,
+                                      "Redis channel cache invalidation apply failed"
+                                  );
+                              }"""
+          assert text.count(old) == 1
+          path.write_text(text.replace(old, "                    let _ = (handler_listener, message); // disposable lost Redis delivery"))
+          PY2
+          case='services::channel_cache_invalidation_resolved_value_tests::redis_channel_locale_cas_refreshes_two_warm_hosts_and_recovers_missed_publication'
+          args=(--locked -p rustok-server --no-default-features --lib)
+          if cargo test "${args[@]}" "$case" -- --exact --ignored 2>&1 | tee "$RUNNER_TEMP/replica-locale-negative.log"; then
+            echo "Expected stale remote Channel locale" >&2
+            exit 1
+          fi
+          grep -F "test $case ... FAILED" "$RUNNER_TEMP/replica-locale-negative.log"
+          grep -F "Redis publication left stale remote Channel locale" "$RUNNER_TEMP/replica-locale-negative.log"
+          grep -F '"fr-FR"' "$RUNNER_TEMP/replica-locale-negative.log"
+          git restore -- "$source"
+          cargo test "${args[@]}" "$case" -- --exact --ignored 2>&1 | tee "$RUNNER_TEMP/replica-locale-restored.log"
+          grep -F "test $case ... ok" "$RUNNER_TEMP/replica-locale-restored.log"
+          grep -F "1 passed; 0 failed" "$RUNNER_TEMP/replica-locale-restored.log"
+          git diff --exit-code
