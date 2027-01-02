@@ -848,6 +848,28 @@ that must fail at the named Next client assertion. The fixture does not
 claim production Next middleware or browser verification. Record actual
 execution evidence separately.
 
+**Generated Next Storefront Channel locale evidence, 2027-01-02.** PR
+[#4972](https://github.com/RusTokRs/RusTok/pull/4972), base `3045f9f5`,
+code head `4a26a1f7cff8ad244e18fe1b88b1fc1602b795b3`, source snapshot
+`839ca0d6262164b8026ffff89d871c4a3fe0d0bf42d37ead6036a2f9f45eebed`.
+`--generated-selected-next-storefront-api-tests-only --postgres` exited 0:
+exact `postgres_selected_next_storefront_graphql_client` passed (1/1)
+with PostgreSQL 17.12, actual gRPC owner and Node 24.24.0/npm 11.21.3.
+The two disposable title and raw-locale-selector mutations were rejected
+at their specified actual client assertions (2/2). English-only browse,
+ranked Search and exact detail, rejection of the same Channel's prior
+French cursor, independent alternate Channel and mounted Leptos parity
+passed. Re-admitting French restored the same view with unchanged
+projection rows and owner Outbox count. Existing pagination, foreign
+isolation, withdrawal, stale and allowance checks passed. The exact
+xtask manifest/preview test, CLI dry-run, JavaScript syntax, formatting,
+selected graph, architecture and publish metadata passed. Only the locked
+mandatory Apollo closure was installed. The post-run database catalog
+contained only `postgres`, `template0`, `template1`; server stopped.
+Latest main remained `3045f9f5`. Do not infer production Next middleware,
+full browser, host admission or general workspace coverage. This evidence
+record is documentation only.
+
 **Generated Next FBA retained-write increment.** The generated Next record
 editor now stores the exact create/title/publication intent, operation UUID,
 expected revision and desired publication state in same-tab session storage
