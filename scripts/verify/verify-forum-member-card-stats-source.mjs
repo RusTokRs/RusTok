@@ -33,7 +33,7 @@ for (const marker of [
   "forum_graphql_runtime(ctx).member_card_service(db.clone())",
   "ForumMemberCardService::normalize_user_ids(&user_ids)",
   ".data_opt::<ProfileSummaryAudience>()",
-  ".unwrap_or(ForumMemberCardAudience::Anonymous)",
+  ".unwrap_or(ProfileSummaryAudience::Anonymous)",
   ".read_for_audience(",
 ]) need(query, marker, "FORUM-15B member-card resolver");
 
@@ -46,14 +46,14 @@ for (const marker of [
   "pub async fn read_for_audience(",
   "async fn compose_admitted_profiles(",
   "profile.user_id == *user_id",
-  "forum_user_stat::Entity::find()",
-  "forum_user_stat::Column::TenantId.eq(tenant_id)",
+  "rows::<forum_user_stat::Entity>()",
+  "storage: StorageScope",
   "forum_user_stat::Column::UserId.is_in(visible_user_ids.clone())",
 ]) need(owner, marker, "FORUM-15B member-card owner");
 
 // Only identities admitted by the Profiles owner may reach the Forum statistics read.
 const visibleFilterIndex = owner.indexOf("profile.user_id == *user_id");
-const statsIndex = owner.indexOf("forum_user_stat::Entity::find()");
+const statsIndex = owner.indexOf("rows::<forum_user_stat::Entity>()");
 if (!(visibleFilterIndex >= 0 && statsIndex > visibleFilterIndex)) {
   failures.push("FORUM-15B privacy admission must precede Forum stats loading");
 }

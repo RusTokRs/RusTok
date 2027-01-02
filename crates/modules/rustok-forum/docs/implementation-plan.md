@@ -2753,6 +2753,80 @@ No live PostgreSQL or deployed evidence claimed. Remaining REST widget
 preview, member-card presentation, persisted scoped sitemap and portable
 Forum ports remain open.
 
+### Selected Channel Widget Preview (2027-01-02)
+
+The existing widget preview owner now receives admitted StorageScope. The
+REST and native Admin transports validate the request-bound Channel language
+proof and active Channel before accessing content; the host selects the same
+Taxonomy capability and neutral default for a genuinely unscoped preview.
+Owner verifies storage/actor and selected channel/locale before provider work.
+A detail widget cannot request a disabled language. Topic detail and Reply
+stream share the selected audience owners rather than duplicate hydration.
+
+The bounded Topic-list widget uses the same exact saved translation SQL
+predicate as the storefront keyset; it hydrates only bounded admitted
+candidates and rechecks the exact parent audience on the selected response
+before offset and total are counted. Selected reply stream uses the one
+ReplyCursor envelope: props check syntax, owner checks the exact expected
+Channel revision/scope. No unscoped cursor can authorize a selected page.
+Independent mode retains its normal inventory; no storage or package edge.
+
+382 distinct scoped Rust tests passed (363 library, one expanded selected
+SQLite owner scenario, 14 Topic owner-audience tests, four widget-audience
+tests), seven source guards, eight negative source mutation checks; native
+Admin and Storefront SSR and selected server profile compile. The real
+fixture checks mixed translations, exact total and page two, disabled detail,
+selected Reply snapshot/cursor, old revision and foreign Channel. Stale
+audience fixtures now admit the intended Channel and list permissions; the
+ranking fixture creates actual approved replies instead of forcing counters
+which database triggers reconcile. Denied reply stream proves an empty page
+and trusted access proves actual protected content. Two pre-existing broader
+Page Builder deployment/property-evidence guards remain blocked by stale
+property authorization marker and undefined packetPath respectively; no
+deployed runtime evidence is claimed. Locked FBA 71/48/104/4. Member card
+presentation, persisted scoped sitemap and portable Forum ports remain open.
+
+### Selected member-card presentation and native Topic continuation (2027-01-02)
+
+The member-card owner receives admitted StorageScope and the exact request-bound
+ForumPublicationLocale. Forum no longer maintains a duplicate Profiles audience
+enum; the defining Profiles public type and selected reader are used directly.
+Only privacy-admitted exact user identities reach the storage-bound Forum
+statistics read. The avatar request uses the same selected Channel identity
+and presentation locale, preserving Media ownership validation and the bounded
+budget. Independent unscoped presentation uses the neutral platform fallback.
+Profiles owns preferred-language identity presentation, not Forum content
+publication; no Forum-side reconstruction or filtering of private profile
+metadata is introduced. GraphQL author projection and mutation enrichment also
+receive the original admitted storage binding.
+
+Both native Topic-page continuation variants now use the initial page's
+selected Channel proof, selected Taxonomy binding and canonical Topic/
+read-state owner. The previous independent fallback could reject its own
+selected cursor or deliver disabled translations. Required route locale syntax
+has a single shared admit_route entry: malformed (including blank) URI
+locale is typed validation; valid but disabled/foreign scope is absence,
+not a substituted URI or Gone. GraphQL/native category and topic route
+transports share that proof.
+
+380 distinct scoped Rust cases passed across the grouped run and corrected
+typed-route/member-card retest (363 library, eight GraphQL settings/identity
+tests, six category-route transport tests, two Channel scope tests, one real
+SQLite selected owner scenario). Eleven source checks and 25 source
+regression/mutation cases passed. Native Storefront SSR and selected server profile compiled successfully. The unrelated pre-existing member-card UI source
+assertions about badge markup remain open; UI was not changed.
+
+Sitemap next boundary is the defining SEO owner: SeoTargetSitemapRequest
+currently carries only tenant_id/default_locale, and both foreground
+collect_sitemap_urls and background collect_background_sitemap_urls derive
+their content from this tenant-wide request. Implement the shared admitted
+Channel scope for provider candidate enumeration and persist job/file identity
+by project, exact Channel and publication revision. Background selection
+must refresh owner policy before publication; a stale or foreign persisted
+file cannot be used for another Channel. Do not add a Forum-local parallel
+sitemap or change independent authoring inventory. Portable Forum ports and
+remaining channel-scoped write/engagement facts remain open.
+
 ### Selected Search owner and storage scope (2027-01-02)
 
 Search's embedded projection and host request DTOs retain their physical wire

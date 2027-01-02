@@ -12,6 +12,7 @@ const owner = `${forum}/src/services/reply.rs`;
 const nativePage = `${forum}/storefront/src/transport/native_server_adapter_pages.rs`;
 const files = [
   owner,
+  `${forum}/src/dto/reply.rs`,
   nativePage,
   `${forum}/src/services/topic_audience_visibility.rs`,
   `${forum}/src/services/reply_audience_read.rs`,

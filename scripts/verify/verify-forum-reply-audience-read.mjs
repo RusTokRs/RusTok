@@ -194,11 +194,14 @@ for (const marker of [
   'channel.channel_id',
   'channel.revision',
   'policy.enabled_locales()',
-  'Forum reply list cursor scope mismatch',
+  'ReplyCursor::decode_scoped(raw, scope.as_deref())',
 ]) requireText(fetch, marker, 'reply selection before keyset paging');
 if (fetch.indexOf('in_subquery(translated)') > fetch.indexOf('.limit(per_page + 1)')) {
   throw new Error('reply language must be selected before lookahead');
 }
+const cursorOwner = read('crates/modules/rustok-forum/src/dto/reply.rs');
+requireText(cursorOwner, 'if scope != expected', 'exact scoped cursor comparison');
+requireText(cursorOwner, 'Forum reply list cursor scope mismatch', 'typed cursor rejection');
 requireText(bodyOwner, '.select_exact(locale, &bodies,', 'exact saved body selection');
 requireText(bodyOwner, 'quote_revision_ids.get(&(reply.id, body.locale.clone()))', 'selected relation revision');
 for (const key of [

@@ -176,6 +176,7 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
+        request.validate_runtime(runtime)?;
         let service = seo_post_service(runtime);
         let mut after = None;
         let mut candidates = Vec::new();
@@ -184,15 +185,33 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
         loop {
             let page = service
                 .scan_published_posts(
-                    rustok_api::StorageScope::try_from(request.tenant_id)
+                    rustok_api::StorageScope::try_from(request.tenant_id())
                         .map_err(SeoTargetError::provider)?,
-                    request.default_locale,
-                    Some(request.default_locale),
+                    request.default_locale(),
+                    Some(request.default_locale()),
                     after,
                     BULK_FETCH_SIZE,
                 )
                 .await
                 .map_err(SeoTargetError::provider)?;
+
+            if request.publication().is_some() {
+                let ids = page.items.iter().map(|item| item.id).collect::<Vec<_>>();
+                let selected = request.materialize_selected(self, runtime, &ids).await?;
+                if candidates.len().saturating_add(selected.len()) > MAX_SITEMAP_CANDIDATES {
+                    return Err(SeoTargetError::provider(
+                        "Blog selected sitemap exceeds the candidate bound",
+                    ));
+                }
+                candidates.extend(selected);
+                match page.next_after {
+                    Some(next) => {
+                        after = Some(next);
+                        continue;
+                    }
+                    None => break,
+                }
+            }
 
             for item in page.items {
                 if candidates.len() >= MAX_SITEMAP_CANDIDATES {
@@ -214,7 +233,7 @@ impl SeoTargetProvider for BlogSeoTargetProvider {
 
         if truncated {
             tracing::warn!(
-                tenant_id = %request.tenant_id,
+                tenant_id = %request.tenant_id(),
                 limit = MAX_SITEMAP_CANDIDATES,
                 "Blog sitemap candidate scan reached its bound; the sitemap is incomplete and needs the paged SEO port"
             );

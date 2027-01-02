@@ -504,6 +504,51 @@ fn validate_database_fixture(fixture: &ModuleDatabaseFixture, slug: &str) -> Res
     Ok(())
 }
 
+/// Check every module that supplies a migration, without building its host.
+pub(crate) fn exact_fixture_scope<'a>(
+    manifest_path: &Path,
+    manifest: &Manifest,
+    workspace: &TomlValue,
+    package: &str,
+    cargo_path: &Path,
+    migration_owners: impl IntoIterator<Item = &'a String>,
+) -> Result<ModuleTestScopePreview> {
+    let mut owners = Vec::new();
+    for owner_slug in migration_owners {
+        let owner_spec = manifest.modules.get(owner_slug).with_context(|| {
+            format!("Required migration owner '{owner_slug}' is absent from the project")
+        })?;
+        let (owner_path, owner_package) =
+            load_exact_profile_owner(manifest_path, owner_slug, owner_spec, workspace)?;
+        let migration_sources = module_test_migration_sources(
+            owner_path
+                .parent()
+                .context("Migration owner has no package directory")?,
+        )?;
+        anyhow::ensure!(
+            !migration_sources.is_empty(),
+            "Required migration owner '{owner_slug}' has no migration sources"
+        );
+        owners.push(ModuleTestOwnerPreview {
+            slug: owner_slug.clone(),
+            crate_name: owner_package.name,
+            version: owner_package.version,
+            migration_sources,
+        });
+    }
+    owners.sort_by(|left, right| left.slug.cmp(&right.slug));
+    let target = module_test_cargo_target("module crate", package, cargo_path)?;
+    Ok(ModuleTestScopePreview {
+        selected_owners: owners,
+        required_edges: Vec::new(),
+        cargo_targets: vec![target],
+        starts_host: false,
+        starts_services: false,
+        explicit_wasm_target: false,
+        unresolved: vec!["resolved_transitive_cargo_packages_and_features"],
+    })
+}
+
 /// The reviewed database case owns exclusive creation, fixture execution and
 /// shutdown through rustok-test-utils. This planner never creates a database
 /// itself, or accepts the platform runtime DATABASE_URL as fixture input.
@@ -544,40 +589,14 @@ pub(crate) fn build_module_database_test_plan(
         "Reviewed database test target is unavailable"
     );
 
-    let mut owners = Vec::new();
-    for owner_slug in fixture.migration_selections.keys() {
-        let owner_spec = manifest.modules.get(owner_slug).with_context(|| {
-            format!("Required migration owner '{owner_slug}' is absent from the project")
-        })?;
-        let (owner_path, owner_package) =
-            load_exact_profile_owner(manifest_path, owner_slug, owner_spec, workspace)?;
-        let migration_sources = module_test_migration_sources(
-            owner_path
-                .parent()
-                .context("Migration owner has no package directory")?,
-        )?;
-        anyhow::ensure!(
-            !migration_sources.is_empty(),
-            "Required migration owner '{owner_slug}' has no migration sources"
-        );
-        owners.push(ModuleTestOwnerPreview {
-            slug: owner_slug.clone(),
-            crate_name: owner_package.name,
-            version: owner_package.version,
-            migration_sources,
-        });
-    }
-    owners.sort_by(|left, right| left.slug.cmp(&right.slug));
-    let target = module_test_cargo_target("module crate", &package.name, &cargo_path)?;
-    let scope = ModuleTestScopePreview {
-        selected_owners: owners,
-        required_edges: Vec::new(),
-        cargo_targets: vec![target],
-        starts_host: false,
-        starts_services: false,
-        explicit_wasm_target: false,
-        unresolved: vec!["resolved_transitive_cargo_packages_and_features"],
-    };
+    let scope = exact_fixture_scope(
+        manifest_path,
+        manifest,
+        workspace,
+        &package.name,
+        &cargo_path,
+        fixture.migration_selections.keys(),
+    )?;
     let commands = vec![ModuleCommandPreview {
         label: "reviewed exact disposable PostgreSQL case".to_owned(),
         argv: vec![

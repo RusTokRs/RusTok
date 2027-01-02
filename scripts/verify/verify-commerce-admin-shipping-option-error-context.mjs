@@ -171,7 +171,7 @@ for (const [value, label] of [
   ['let context = AdminShippingOptionDiagnosticContext::from(&context);', 'port route context shadow'],
   ['let port_context = AdminShippingOptionPortDiagnosticContext::from(port_context);', 'port metadata shadow'],
 
-  ['retryable: error.retryable', 'retryability capture'],
+  ['.with_retryable(error.retryable)', 'owner retryability in HTTP response'],
   ['correlation_id = %port_context.correlation_id', 'bounded correlation event'],
   ['actor = ?port_context.actor', 'bounded actor event'],
   ['channel = ?port_context.channel', 'bounded channel event'],

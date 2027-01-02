@@ -125,7 +125,7 @@ impl ForumContentCommandMutation {
             )
             .await?;
         let author_profile =
-            load_mutation_author_profile(ctx, tenant_id, topic.author_id, &topic.effective_locale)
+            load_mutation_author_profile(ctx, storage, topic.author_id, &topic.effective_locale)
                 .await;
         Ok(map_topic(topic, author_profile))
     }
@@ -180,7 +180,7 @@ impl ForumContentCommandMutation {
             )
             .await?;
         let author_profile =
-            load_mutation_author_profile(ctx, tenant_id, topic.author_id, &topic.effective_locale)
+            load_mutation_author_profile(ctx, storage, topic.author_id, &topic.effective_locale)
                 .await;
         Ok(map_topic(topic, author_profile))
     }
@@ -229,7 +229,7 @@ impl ForumContentCommandMutation {
             )
             .await?;
         let author_profile =
-            load_mutation_author_profile(ctx, tenant_id, reply.author_id, &reply.effective_locale)
+            load_mutation_author_profile(ctx, storage, reply.author_id, &reply.effective_locale)
                 .await;
         Ok(map_reply(reply, author_profile))
     }
@@ -278,7 +278,7 @@ impl ForumContentCommandMutation {
             )
             .await?;
         let author_profile =
-            load_mutation_author_profile(ctx, tenant_id, reply.author_id, &reply.effective_locale)
+            load_mutation_author_profile(ctx, storage, reply.author_id, &reply.effective_locale)
                 .await;
         Ok(map_reply(reply, author_profile))
     }

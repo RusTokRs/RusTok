@@ -443,32 +443,52 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
+        request.validate_runtime(runtime)?;
         let service = CatalogService::new(runtime.db.clone(), runtime.event_bus.clone());
         let mut after: Option<Uuid> = None;
         let mut candidates = Vec::new();
 
         loop {
-            // Sitemap scope is the channel-less public scope, the same base filters
-            // as the storefront list, walked by id instead of offset.
+            // Same storefront base filters, including the exact selected Channel,
+            // walked by id instead of offset.
             let (product_ids, next_after) = service
-                .scan_published_product_ids(request.tenant_id, None, after, BULK_FETCH_SIZE)
+                .scan_published_product_ids(
+                    request.tenant_id(),
+                    request.channel_slug(),
+                    after,
+                    BULK_FETCH_SIZE,
+                )
                 .await
                 .map_err(SeoTargetError::provider)?;
+            if request.publication().is_some() {
+                candidates.extend(
+                    request
+                        .materialize_selected(self, runtime, &product_ids)
+                        .await?,
+                );
+                match next_after {
+                    Some(cursor) => {
+                        after = Some(cursor);
+                        continue;
+                    }
+                    None => break,
+                }
+            }
             let projections = service
                 .get_product_seo_projections(
-                    request.tenant_id,
+                    request.tenant_id(),
                     &product_ids,
-                    request.default_locale,
-                    request.default_locale,
+                    request.default_locale(),
+                    request.default_locale(),
                 )
                 .await
                 .map_err(SeoTargetError::provider)?;
             let mut covers = load_public_covers(
                 runtime,
                 &projections,
-                request.tenant_id,
-                request.default_locale,
-                request.default_locale,
+                request.tenant_id(),
+                request.default_locale(),
+                request.default_locale(),
                 None,
                 None,
             )
@@ -481,7 +501,7 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
                 if let Some(projection) = by_id.remove(&product_id) {
                     candidates.push(product_sitemap_candidate_from_projection(
                         &projection,
-                        request.default_locale,
+                        request.default_locale(),
                         covers.remove(&product_id),
                     ));
                 }

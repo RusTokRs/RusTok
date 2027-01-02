@@ -255,6 +255,12 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
+        request.validate_runtime(runtime)?;
+        if request.publication().is_some() {
+            return Err(SeoTargetError::provider(
+                "Selected Forum sitemap requires its audience-qualified owner",
+            ));
+        }
         let service =
             CategoryService::new(runtime.db.clone()).with_taxonomy_port(seo_taxonomy_port(runtime));
         let mut page_number = 1_u64;
@@ -263,13 +269,13 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
         loop {
             let (items, total) = service
                 .list_paginated_with_locale_fallback(
-                    crate::services::storage_scope(request.tenant_id)
+                    crate::services::storage_scope(request.tenant_id())
                         .map_err(SeoTargetError::provider)?,
                     SecurityContext::system(),
-                    request.default_locale,
+                    request.default_locale(),
                     page_number,
                     BULK_FETCH_SIZE,
-                    Some(request.default_locale),
+                    Some(request.default_locale()),
                 )
                 .await
                 .map_err(SeoTargetError::provider)?;
@@ -281,13 +287,13 @@ impl SeoTargetProvider for ForumCategorySeoTargetProvider {
                 // Same public gate as the bulk keyset: the offset scan runs
                 // with the system context, so categories the anonymous
                 // storefront audience cannot see must never reach the sitemap.
-                if !seo_category_is_publicly_visible(runtime, request.tenant_id, item.id).await? {
+                if !seo_category_is_publicly_visible(runtime, request.tenant_id(), item.id).await? {
                     continue;
                 }
                 if let Some(candidate) = load_category_sitemap_candidate(
                     &service,
-                    request.tenant_id,
-                    request.default_locale,
+                    request.tenant_id(),
+                    request.default_locale(),
                     item,
                 )
                 .await?
@@ -470,8 +476,14 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
-        let storage =
-            crate::services::storage_scope(request.tenant_id).map_err(SeoTargetError::provider)?;
+        request.validate_runtime(runtime)?;
+        if request.publication().is_some() {
+            return Err(SeoTargetError::provider(
+                "Selected Forum sitemap requires its audience-qualified owner",
+            ));
+        }
+        let storage = crate::services::storage_scope(request.tenant_id())
+            .map_err(SeoTargetError::provider)?;
         let service = TopicService::new(runtime.db.clone(), runtime.event_bus.clone())
             .with_flex_runtime(crate::seo_targets::seo_flex_runtime(runtime))
             .with_taxonomy_port(seo_taxonomy_port(runtime));
@@ -496,11 +508,11 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
                         tag_id: None,
                         category_id: None,
                         status: Some(TopicStatus::Open),
-                        locale: Some(request.default_locale.to_string()),
+                        locale: Some(request.default_locale().to_string()),
                         after: after.clone(),
                         per_page: BULK_FETCH_SIZE,
                     },
-                    Some(request.default_locale),
+                    Some(request.default_locale()),
                     None,
                 )
                 .await
@@ -508,7 +520,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
 
             for item in page.items {
                 if let Some(candidate) =
-                    load_topic_sitemap_candidate(&service, storage, request.default_locale, item)
+                    load_topic_sitemap_candidate(&service, storage, request.default_locale(), item)
                         .await?
                 {
                     candidates.push(candidate);

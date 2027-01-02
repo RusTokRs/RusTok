@@ -237,26 +237,50 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
+        request.validate_runtime(runtime)?;
         let service = PageService::new(runtime.db.clone(), runtime.event_bus.clone());
         let mut after: Option<String> = None;
         let mut candidates = Vec::new();
 
         loop {
-            let (items, next_cursor) = service
-                .scan_public_published_pages(
-                    request.tenant_id,
-                    request.default_locale,
-                    after.as_deref(),
-                    BULK_FETCH_SIZE,
-                )
-                .await
-                .map_err(SeoTargetError::provider)?;
+            let (items, next_cursor) = if request.publication().is_some() {
+                service
+                    .scan_published_pages(
+                        request.tenant_id(),
+                        request.default_locale(),
+                        request.default_locale(),
+                        after.as_deref(),
+                        BULK_FETCH_SIZE,
+                    )
+                    .await
+            } else {
+                service
+                    .scan_public_published_pages(
+                        request.tenant_id(),
+                        request.default_locale(),
+                        after.as_deref(),
+                        BULK_FETCH_SIZE,
+                    )
+                    .await
+            }
+            .map_err(SeoTargetError::provider)?;
+            if request.publication().is_some() {
+                let ids = items.iter().map(|item| item.id).collect::<Vec<_>>();
+                candidates.extend(request.materialize_selected(self, runtime, &ids).await?);
+                match next_cursor {
+                    Some(cursor) => {
+                        after = Some(cursor);
+                        continue;
+                    }
+                    None => break,
+                }
+            }
 
             for item in items {
                 if let Some(candidate) = load_page_sitemap_candidate(
                     runtime,
-                    request.tenant_id,
-                    request.default_locale,
+                    request.tenant_id(),
+                    request.default_locale(),
                     &item,
                 )
                 .await?

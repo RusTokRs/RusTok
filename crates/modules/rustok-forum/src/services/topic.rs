@@ -2743,15 +2743,10 @@ impl TopicService {
             .rows::<forum_topic::Entity>()
             .filter(forum_topic::Column::Status.eq(TopicStatus::Open));
         if let Some(policy) = publication {
-            let translations = Query::select()
-                .column(forum_topic_translation::Column::TopicId)
-                .from(forum_topic_translation::Entity)
-                .and_where(storage.predicate::<forum_topic_translation::Entity>())
-                .and_where(
-                    forum_topic_translation::Column::Locale.is_in(policy.exact_candidates(&locale)),
-                )
-                .to_owned();
-            select = select.filter(forum_topic::Column::Id.in_subquery(translations));
+            select = select.filter(
+                forum_topic::Column::Id
+                    .in_subquery(topic_publication_translations(storage, policy, &locale)),
+            );
         }
         if let Some(category_id) = filter.category_id {
             select = select.filter(forum_topic::Column::CategoryId.eq(category_id));
@@ -3019,6 +3014,19 @@ pub(crate) fn topic_list_after_condition(after: &TopicListCursor) -> Condition {
     )
 }
 
+fn topic_publication_translations(
+    storage: StorageScope,
+    policy: &rustok_api::SiteLocaleAdmission,
+    locale: &str,
+) -> SelectStatement {
+    Query::select()
+        .column(forum_topic_translation::Column::TopicId)
+        .from(forum_topic_translation::Entity)
+        .and_where(storage.predicate::<forum_topic_translation::Entity>())
+        .and_where(forum_topic_translation::Column::Locale.is_in(policy.exact_candidates(locale)))
+        .to_owned()
+}
+
 fn topic_tag_subquery(storage: StorageScope, tag_id: Uuid) -> SelectStatement {
     Query::select()
         .column(forum_topic_tag::Column::TopicId)
@@ -3127,9 +3135,23 @@ impl TopicService {
     ) -> ForumResult<(Vec<TopicListItem>, u64)> {
         enforce_scope(&security, Resource::ForumTopics, Action::List)?;
         let locale = normalize_locale(&context.locale)?;
-        let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        let publication = self.list_publication.as_ref();
+        let fallback_locale = publication
+            .map(rustok_api::SiteLocaleAdmission::default_locale)
+            .or(fallback_locale)
+            .map(normalize_locale)
+            .transpose()?;
         let per_page = query.per_page.clamp(1, 100);
         let channel_slug = context.channel.clone();
+        if publication.is_some_and(|policy| {
+            !channel_slug.as_deref().is_some_and(|slug| {
+                policy.matches_publication(storage.for_adapter(), slug, &locale)
+            })
+        }) {
+            return Err(ForumError::Validation(
+                "Forum widget publication language scope mismatch".into(),
+            ));
+        }
         let viewer =
             crate::services::ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         let show_locked_topics_in_lists = self
@@ -3138,12 +3160,18 @@ impl TopicService {
             .await?
             .show_locked_topics_in_lists;
 
-        let candidates = Self::widget_topic_candidates(
+        let mut candidates = Self::widget_topic_candidates(
             storage,
             query.category_id,
             query.include_pinned,
             query.sort,
         )?;
+        if let Some(policy) = publication {
+            candidates = candidates.filter(
+                forum_topic::Column::Id
+                    .in_subquery(topic_publication_translations(storage, policy, &locale)),
+            );
+        }
         let paginator = candidates.paginate(&self.db, FORUM_WIDGET_TOPIC_LIST_SCAN_BATCH);
         let candidate_count = paginator.num_items().await?;
         if candidate_count > FORUM_WIDGET_TOPIC_LIST_MAX_CANDIDATES {
@@ -3156,9 +3184,31 @@ impl TopicService {
         let skip = query.page.saturating_sub(1).saturating_mul(per_page);
         let mut visible_total: u64 = 0;
         let mut selected = Vec::new();
+        let mut selected_exact = Vec::new();
+        let selected_scope =
+            super::topic_visibility::ForumTopicVisibilityScope::storefront_for_viewer(
+                channel_slug.as_deref(),
+                true,
+            )?;
         for page_index in 0..paginator.num_pages().await? {
+            let mut admitted = Vec::new();
+            let mut proofs = std::collections::HashMap::new();
             for topic in paginator.fetch_page(page_index).await? {
                 if !show_locked_topics_in_lists && topic.is_locked {
+                    continue;
+                }
+                if publication.is_some() {
+                    let Some(admission) = visibility
+                        .admit_exact_read(storage, topic.id, Some(&selected_scope), &viewer)
+                        .await?
+                    else {
+                        continue;
+                    };
+                    if !admission.matches_model(&topic) {
+                        continue;
+                    }
+                    proofs.insert(topic.id, admission);
+                    admitted.push(topic);
                     continue;
                 }
                 if !visibility
@@ -3172,6 +3222,46 @@ impl TopicService {
                 }
                 visible_total = visible_total.saturating_add(1);
             }
+            if publication.is_some() {
+                // Exact translations and their metadata must be hydrated before
+                // offset/count; a vanished translation cannot leave a page gap.
+                let hydrated = self
+                    .hydrate_topic_list_items(
+                        storage,
+                        security.user_id,
+                        admitted,
+                        &locale,
+                        fallback_locale.as_deref(),
+                        publication,
+                    )
+                    .await?;
+                for item in hydrated {
+                    let Some(admission) = proofs.remove(&item.id) else {
+                        return Err(ForumError::Validation(
+                            "Forum widget localized topic admission is unavailable".into(),
+                        ));
+                    };
+                    if !admission.matches_list_item(&item)
+                        || !visibility
+                            .exact_read_still_current(
+                                storage,
+                                &admission,
+                                Some(&selected_scope),
+                                &viewer,
+                            )
+                            .await?
+                    {
+                        continue;
+                    }
+                    if visible_total >= skip && (selected_exact.len() as u64) < per_page {
+                        selected_exact.push(item);
+                    }
+                    visible_total = visible_total.saturating_add(1);
+                }
+            }
+        }
+        if publication.is_some() {
+            return Ok((selected_exact, visible_total));
         }
 
         let items = self

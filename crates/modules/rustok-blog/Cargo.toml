@@ -59,7 +59,8 @@ taxonomy = ["all"]
 [package.metadata.rustok.api-tests.create_post]
 target = "post_creation"
 features = ["server"]
-migration-owners = ["identity", "outbox", "auth", "content", "taxonomy", "channel", "blog", "modules"]
+migration-owners = ["auth", "content", "taxonomy", "channel", "blog", "modules"]
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::SysEventsMigration"]
 providers = ["transactional-outbox", "fixture-module-policy", "explicit-actor"]
 audience = "admin"
 authority = "authenticated tenant and permission snapshot"
@@ -77,7 +78,8 @@ graphql-to-rest = "create_post_graphql_to_rest"
 [package.metadata.rustok.api-tests.edit_post]
 target = "post_edit_transport"
 features = ["server"]
-migration-owners = ["identity", "outbox", "auth", "content", "taxonomy", "channel", "blog", "modules"]
+migration-owners = ["auth", "content", "taxonomy", "channel", "blog", "modules"]
+foundation-migrations = ["rustok-migrations::identity", "rustok-outbox-storage::SysEventsMigration"]
 providers = ["transactional-outbox", "fixture-module-policy", "explicit-actor"]
 audience = "admin"
 authority = "authenticated tenant and permission snapshot"

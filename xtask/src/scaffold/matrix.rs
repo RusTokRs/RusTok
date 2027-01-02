@@ -119,61 +119,56 @@ fn owner_unreviewed_commands() -> Vec<Vec<&'static str>> {
         .collect()
 }
 
-const GENERATED_API_TREE_ARGS: &[&str] = &[
-    "-p",
-    GENERATED_API_OWNER,
-    "--no-default-features",
-    "--features",
-    "graphql,rest",
-    "--edges",
-    "normal,build,dev",
-    "--prefix",
-    "none",
-    "--format",
-    "{p}",
-];
-const GENERATED_API_TEST_ARGS: &[&str] = &[
-    "--locked",
-    "-p",
-    GENERATED_API_OWNER,
-    "--no-default-features",
-    "--features",
-    "graphql,rest",
-    "--test",
-    "record",
-    GENERATED_API_TEST,
-    "--",
-    "--exact",
-];
+fn api_tree_args(owner: &'static str, features: &'static str) -> [&'static str; 11] {
+    [
+        "-p",
+        owner,
+        "--no-default-features",
+        "--features",
+        features,
+        "--edges",
+        "normal,build,dev",
+        "--prefix",
+        "none",
+        "--format",
+        "{p}",
+    ]
+}
 
-fn generated_api_test_args(case: &'static str, postgres: bool) -> Vec<&'static str> {
-    let mut args: Vec<_> = GENERATED_API_TEST_ARGS
-        .iter()
-        .map(|arg| {
-            if *arg == GENERATED_API_TEST {
-                case
-            } else {
-                *arg
-            }
-        })
-        .collect();
+fn api_test_args(
+    owner: &'static str,
+    features: &'static str,
+    target: &'static str,
+    case: &'static str,
+    postgres: bool,
+) -> Vec<&'static str> {
+    let mut args = vec![
+        "--locked",
+        "-p",
+        owner,
+        "--no-default-features",
+        "--features",
+        features,
+        "--test",
+        target,
+        case,
+        "--",
+        "--exact",
+    ];
     if postgres {
         args.push("--ignored");
     }
     args
 }
 
-fn fba_api_tree_args() -> Vec<&'static str> {
-    GENERATED_API_TREE_ARGS
-        .iter()
-        .map(|arg| {
-            if *arg == GENERATED_API_OWNER {
-                GENERATED_FBA_API_OWNER
-            } else {
-                *arg
-            }
-        })
-        .collect()
+fn generated_api_test_args(case: &'static str, postgres: bool) -> Vec<&'static str> {
+    api_test_args(
+        GENERATED_API_OWNER,
+        "graphql,rest",
+        "record",
+        case,
+        postgres,
+    )
 }
 
 const FBA_API_PORTS: &str = "rustok-scaffold-matrix-fba-api-ports";
@@ -207,14 +202,13 @@ fn fba_remote_features_absent(graph: &str) -> bool {
 }
 
 fn fba_api_test_args(case: &'static str, postgres: bool) -> Vec<&'static str> {
-    generated_api_test_args(case, postgres)
-        .into_iter()
-        .map(|arg| match arg {
-            GENERATED_API_OWNER => GENERATED_FBA_API_OWNER,
-            "record" => "fba_graphql",
-            other => other,
-        })
-        .collect()
+    api_test_args(
+        GENERATED_FBA_API_OWNER,
+        "graphql",
+        "fba_graphql",
+        case,
+        postgres,
+    )
 }
 
 fn preview_cargo(offline: bool, command: &str, args: &[&str]) -> Vec<String> {
@@ -241,7 +235,7 @@ fn generated_fba_api_preview(offline: bool, postgres: bool) -> serde_json::Value
         "external_services": if postgres {
             vec![format!("explicit disposable PostgreSQL with CREATE DATABASE via {GENERATED_POSTGRES_URL}")]
         } else { Vec::new() },
-        "dependency_graph": cargo("tree", &fba_api_tree_args()),
+        "dependency_graph": cargo("tree", &api_tree_args(GENERATED_FBA_API_OWNER, "graphql")),
         "feature_graph": cargo("tree", FBA_API_FEATURE_ARGS),
         "positive": positive,
         "postgres_positive": if postgres {
@@ -352,13 +346,13 @@ fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
         } else {
             Vec::new()
         },
-        "dependency_graph": cargo("tree", GENERATED_API_TREE_ARGS),
-        "positive": cargo("test", GENERATED_API_TEST_ARGS),
+        "dependency_graph": cargo("tree", &api_tree_args(GENERATED_API_OWNER, "graphql,rest")),
+        "positive": cargo("test", &generated_api_test_args(GENERATED_API_TEST, false)),
         "public_positive": cargo("test", &generated_api_test_args(GENERATED_PUBLIC_TEST, false)),
         "postgres_positive": postgres_commands,
         "negative": {
             "mutation": "replace generated GraphQL response title mapping in disposable source",
-            "command": cargo("test", GENERATED_API_TEST_ARGS),
+            "command": cargo("test", &generated_api_test_args(GENERATED_API_TEST, false)),
             "expected_failure": "generated create response title"
         }
     })
@@ -663,7 +657,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         matrix.generated_api_tests(generated_postgres)?;
         if generated_postgres {
             println!(
-                "Generated REST, GraphQL, parity and bidirectional draft checks passed on SQLite and PostgreSQL; SQLite response regression rejected."
+                "Generated REST and GraphQL draft checks passed on SQLite. PostgreSQL GraphQL checks passed. SQLite response regression rejected."
             );
         } else {
             println!(
@@ -1433,14 +1427,7 @@ impl Matrix {
                 && manifest["provides"].get("http").is_none(),
             "GraphQL-only emitted an unselected REST adapter"
         );
-        let tree: Vec<_> = GENERATED_API_TREE_ARGS
-            .iter()
-            .map(|arg| match *arg {
-                GENERATED_API_OWNER => "rustok-scaffold-matrix-graphql-only",
-                "graphql,rest" => "graphql",
-                _ => *arg,
-            })
-            .collect();
+        let tree = api_tree_args("rustok-scaffold-matrix-graphql-only", "graphql");
         self.generated_api_graph(
             &tree,
             &[
@@ -1473,7 +1460,7 @@ impl Matrix {
     fn generated_api_tests(&self, postgres: bool) -> Result<()> {
         self.generate_with_matching_previews(GENERATED_API_FIXTURE)?;
         self.generated_api_graph(
-            GENERATED_API_TREE_ARGS,
+            &api_tree_args(GENERATED_API_OWNER, "graphql,rest"),
             &[
                 "rustok-scaffold-matrix-localized-admin",
                 "rustok-scaffold-matrix-localized-storefront",
@@ -1495,7 +1482,7 @@ impl Matrix {
         self.generated_api_negative(
             GENERATED_API_OWNER,
             GENERATED_API_TEST,
-            GENERATED_API_TEST_ARGS,
+            &generated_api_test_args(GENERATED_API_TEST, false),
             "generated create response title",
         )
     }
@@ -1503,7 +1490,7 @@ impl Matrix {
     fn generated_fba_api_tests(&self, postgres: bool) -> Result<()> {
         self.generate_with_matching_previews(GENERATED_FBA_API_FIXTURE)?;
         self.generated_api_graph(
-            &fba_api_tree_args(),
+            &api_tree_args(GENERATED_FBA_API_OWNER, "graphql"),
             &[
                 "rustok-scaffold-matrix-fba-api-admin",
                 "rustok-scaffold-matrix-fba-api-storefront",
@@ -2279,6 +2266,14 @@ mod generated_api_tests {
         let plan = generated_fba_api_preview(false, true);
         assert_eq!(plan["positive"], plan["negative"]["command"]);
         assert_eq!(plan["positive"], plan["authoring_negative"]["command"]);
+        assert_eq!(
+            plan["dependency_graph"],
+            serde_json::json!(preview_cargo(
+                false,
+                "tree",
+                &api_tree_args(GENERATED_FBA_API_OWNER, "graphql")
+            ))
+        );
         assert_eq!(
             plan["authoring_negative"]["expected_failure"],
             FBA_AUTHORING_FAILURE

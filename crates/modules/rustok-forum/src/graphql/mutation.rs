@@ -83,7 +83,7 @@ impl ForumContentMutation {
             .await?;
         let author_profile = load_mutation_author_profile(
             ctx,
-            tenant_id,
+            storage,
             topic.author_id,
             topic.effective_locale.as_str(),
         )
@@ -149,7 +149,7 @@ impl ForumContentMutation {
             .await?;
         let author_profile = load_mutation_author_profile(
             ctx,
-            tenant_id,
+            storage,
             topic.author_id,
             topic.effective_locale.as_str(),
         )
@@ -724,7 +724,7 @@ impl ForumContentMutation {
             .await?;
         let author_profile = load_mutation_author_profile(
             ctx,
-            tenant_id,
+            storage,
             reply.author_id,
             reply.effective_locale.as_str(),
         )
@@ -1202,7 +1202,7 @@ async fn subscription_topic_response(
     storage: rustok_api::StorageScope,
     topic_id: Uuid,
     locale: &str,
-    tenant_default_locale: &str,
+    default_locale: &str,
     auth: &AuthContext,
 ) -> Result<GqlForumTopic> {
     let context = topic_read_audience_port_context(
@@ -1223,12 +1223,12 @@ async fn subscription_topic_response(
             ),
             context,
             topic_id,
-            Some(tenant_default_locale),
+            Some(default_locale),
         )
         .await?;
     let author_profile = load_mutation_author_profile(
         ctx,
-        storage.for_adapter(),
+        storage,
         topic.author_id,
         topic.effective_locale.as_str(),
     )

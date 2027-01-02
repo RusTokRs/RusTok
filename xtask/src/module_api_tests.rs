@@ -19,6 +19,8 @@ struct Operation {
     target: String,
     features: Vec<String>,
     migration_owners: Vec<String>,
+    #[serde(default)]
+    foundation_migrations: Vec<String>,
     providers: Vec<String>,
     audience: String,
     authority: String,
@@ -36,6 +38,24 @@ fn unique(values: &[String]) -> bool {
 }
 
 impl Operation {
+    // Earlier generated packages listed foundation sources as if they were
+    // module slugs. Read those exact published recipes without rewriting them.
+    fn resolve_foundation(&mut self) {
+        if self.foundation_migrations.is_empty()
+            && unique(&self.migration_owners)
+            && ["identity", "outbox"]
+                .iter()
+                .all(|name| self.migration_owners.iter().any(|v| v == name))
+        {
+            self.migration_owners
+                .retain(|v| !matches!(v.as_str(), "identity" | "outbox"));
+            self.foundation_migrations = vec![
+                "rustok-migrations::identity".into(),
+                "rustok-outbox-storage::SysEventsMigration".into(),
+            ];
+        }
+    }
+
     fn validate(
         &self,
         slug: &str,
@@ -63,6 +83,7 @@ impl Operation {
         );
         ensure!(
             unique(&self.migration_owners)
+                && unique(&self.foundation_migrations)
                 && self.migration_owners.iter().any(|s| s == slug)
                 && unique(&self.providers)
                 && unique(&self.exclusions)
@@ -124,20 +145,31 @@ fn owner_revision(root: &Path) -> Result<String> {
     Ok(hex::encode(hash.finalize()))
 }
 
+struct Prepared {
+    plan: ModuleTestPlanPreview,
+    labels: Vec<(String, String)>,
+    report: serde_json::Value,
+}
+
 impl Selection<'_> {
-    pub fn run(self, slug: &str, dry_run: bool, resolve: bool) -> Result<()> {
+    fn prepare(&self, slug: &str, path: &Path, resolve: bool) -> Result<Prepared> {
         let operation = self.operation.context("Missing --operation")?;
         ensure!(exact_test_identifier(operation), "Invalid operation");
-        let path = manifest_path();
-        let manifest = load_manifest_from(&path)?;
+        // A shared Cargo target can contain a CLI built for another checkout.
+        // Never report on one owner and execute a command in another tree.
+        ensure!(
+            path.canonicalize()? == workspace_root().join(manifest_path()).canonicalize()?,
+            "API test workspace mismatch. Run the CLI built for this checkout from its workspace root"
+        );
+        let manifest = load_manifest_from(path)?;
         let workspace = load_workspace_manifest()?;
         let spec = manifest.modules.get(slug).context("Unknown module")?;
-        let (owner_path, package) = load_exact_profile_owner(&path, slug, spec, &workspace)?;
+        let (owner_path, package) = load_exact_profile_owner(path, slug, spec, &workspace)?;
         let owner = load_module_package_manifest(&owner_path)?;
         let root = owner_path.parent().context("Missing owner directory")?;
         let cargo_path = root.join("Cargo.toml");
         let cargo = load_toml_value(&cargo_path)?;
-        let recipe: Operation = cargo
+        let mut recipe: Operation = cargo
             .get("package")
             .and_then(|p| p.get("metadata"))
             .and_then(|m| m.get("rustok"))
@@ -147,6 +179,7 @@ impl Selection<'_> {
             .clone()
             .try_into()
             .context("Invalid owner API recipe")?;
+        recipe.resolve_foundation();
         recipe.validate(
             slug,
             root,
@@ -167,15 +200,15 @@ impl Selection<'_> {
                 self.check.is_none() && self.case.is_none_or(|v| v == case),
                 "Unsupported database selection"
             );
-            labels.push(("database", case));
-            build_module_database_test_plan(&path, &manifest, slug, spec, &workspace, case)?
+            labels.push(("database".to_owned(), case.to_owned()));
+            build_module_database_test_plan(path, &manifest, slug, spec, &workspace, case)?
         } else {
             let mut commands = Vec::new();
             for (kind, name) in &recipe.cases {
                 if self.check.is_some_and(|v| v != kind) || self.case.is_some_and(|v| v != name) {
                     continue;
                 }
-                labels.push((kind.as_str(), name.as_str()));
+                labels.push((kind.clone(), name.clone()));
                 commands.push(ModuleCommandPreview {
                     label: format!("{operation} {kind}"),
                     argv: vec![
@@ -201,26 +234,18 @@ impl Selection<'_> {
                 "Unsupported API selection for '{slug}/{operation}': {}",
                 recipe.exclusions.join(", ")
             );
-            let target = module_test_cargo_target("module crate", &package.name, &cargo_path)?;
-            let migration_sources = module_test_migration_sources(root)?;
-            ensure!(!migration_sources.is_empty(), "Missing owner migrations");
+            let scope = exact_fixture_scope(
+                path,
+                &manifest,
+                &workspace,
+                &package.name,
+                &cargo_path,
+                &recipe.migration_owners,
+            )?;
             ModuleTestPlanPreview {
                 slug: slug.to_owned(),
-                version: package.version.clone(),
-                scope: Some(ModuleTestScopePreview {
-                    selected_owners: vec![ModuleTestOwnerPreview {
-                        slug: slug.into(),
-                        crate_name: package.name,
-                        version: package.version,
-                        migration_sources,
-                    }],
-                    required_edges: Vec::new(),
-                    cargo_targets: vec![target],
-                    starts_host: false,
-                    starts_services: false,
-                    explicit_wasm_target: false,
-                    unresolved: vec!["resolved_transitive_cargo_packages_and_features"],
-                }),
+                version: package.version,
+                scope: Some(scope),
                 unit_case: None,
                 integration_case: None,
                 database_case: None,
@@ -239,16 +264,56 @@ impl Selection<'_> {
             "binding":"embedded owner", "client_host_required":false,
             "selected":labels, "plan":plan,
         });
-        if !self.database {
-            report["fixture"] = json!({"providers":recipe.providers,"migration_owners":recipe.migration_owners,
-                "features":recipe.features,"exclusions":recipe.exclusions,"external_services":[]});
-        }
+        report["fixture"] = if let Some(database) = &plan.database_case {
+            json!({
+                "migration_owners": database.fixture.migration_selections.keys().collect::<Vec<_>>(),
+                "foundation_migrations":database.fixture.foundation_migrations,
+                "providers":database.fixture.fixture_providers,
+                "external_services":["loopback PostgreSQL control database"],
+                "features":plan.scope.as_ref().and_then(|scope| scope.cargo_targets.first()).context("Missing database target")?.declared_default_features,
+                "exclusions":["no UI host or remote provider", "database profile runs the reviewed contention case only"]
+            })
+        } else {
+            json!({"providers":recipe.providers,"migration_owners":recipe.migration_owners,
+                "foundation_migrations":recipe.foundation_migrations,
+                "features":recipe.features,"exclusions":recipe.exclusions,"external_services":[]})
+        };
+        ensure!(
+            !labels.is_empty() && labels.len() == plan.commands.len(),
+            "API case and command counts differ"
+        );
+        Ok(Prepared {
+            plan,
+            labels,
+            report,
+        })
+    }
+
+    pub fn run(self, slug: &str, dry_run: bool, resolve: bool) -> Result<()> {
+        let Prepared {
+            plan,
+            labels,
+            mut report,
+        } = self.prepare(slug, &manifest_path(), resolve)?;
+        let operation = self.operation.context("Missing --operation")?;
         if dry_run {
             println!("{}", serde_json::to_string_pretty(&report)?);
             return Ok(());
         }
         if !self.json {
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            println!(
+                "{} / {operation} ({}, {})",
+                slug, report["profile"], report["database"]
+            );
+            println!("Owner SHA-256 {}", report["owner_revision_sha256"]);
+            println!(
+                "Audience {} with {} via {}",
+                report["audience"], report["authority"], report["binding"]
+            );
+            println!("Fixture {} (no client or host)", report["fixture"]);
+            for command in &plan.commands {
+                println!("  {}", command.argv.join(" "));
+            }
         }
         let mut results = Vec::new();
         let mut passed = 0;
@@ -265,7 +330,7 @@ impl Selection<'_> {
                 .as_ref()
                 .map(|out| safe_counts(&String::from_utf8_lossy(&out.stdout)))
                 .unwrap_or_default();
-            let (status, observed) = match output {
+            let (mut status, mut observed) = match output {
                 Ok(out) => observation(
                     out.status.success(),
                     &String::from_utf8_lossy(&out.stdout),
@@ -273,6 +338,9 @@ impl Selection<'_> {
                 ),
                 Err(_) => ("unverified", "fixture or process unavailable"),
             };
+            if status == "passed" && effects.iter().any(|count| count.expected != count.observed) {
+                (status, observed) = ("failed", "effect count mismatch");
+            }
             passed += usize::from(status == "passed");
             failed += usize::from(status == "failed");
             missing += usize::from(status == "missing");
@@ -280,8 +348,6 @@ impl Selection<'_> {
                 println!(
                     "{slug}/{operation} {kind} {case} {status} (expected one pass, observed {observed})"
                 );
-            }
-            if !self.json {
                 for count in &effects {
                     println!(
                         "  {} expected {}, observed {}",
@@ -407,9 +473,6 @@ mod tests {
             "--operation create_post --parity --contract graphql",
             "--operation create_post --parity --case arbitrary",
             "--operation create_post --cross-transport both",
-            "--operation create_post --case unreviewed",
-            "--operation create_post --profile database --parity",
-            "--operation missing",
         ] {
             let args = format!("blog {flags} --dry-run")
                 .split_whitespace()
@@ -417,6 +480,106 @@ mod tests {
                 .collect::<Vec<_>>();
             assert!(module_test_command(&args).is_err(), "{flags}");
         }
+    }
+
+    #[test]
+    fn plans_exact_blog_targets_and_the_reviewed_database_profile() {
+        let path = workspace_root().join(manifest_path());
+        for (operation, target) in [
+            ("create_post", "post_creation"),
+            ("edit_post", "post_edit_transport"),
+        ] {
+            let select = Selection {
+                operation: Some(operation),
+                ..Selection::default()
+            };
+            let all = select.prepare("blog", &path, false).unwrap();
+            assert_eq!(all.labels.len(), 5);
+            let scope = all.plan.scope.as_ref().unwrap();
+            assert_eq!(scope.cargo_targets.len(), 1);
+            assert_eq!(scope.selected_owners.len(), 6);
+            for (kind, case) in &all.labels {
+                let one = Selection {
+                    check: Some(kind),
+                    ..select
+                }
+                .prepare("blog", &path, false)
+                .unwrap();
+                let exact = Selection {
+                    case: Some(case),
+                    ..select
+                }
+                .prepare("blog", &path, false)
+                .unwrap();
+                assert_eq!(one.report, exact.report);
+                assert_eq!(one.labels.len(), 1);
+                assert_eq!(
+                    one.plan.commands[0].argv.join(" "),
+                    format!(
+                        "cargo test --locked -p rustok-blog --no-default-features --features server --test {target} {case} -- --exact --show-output"
+                    )
+                );
+            }
+            let db = Selection {
+                database: true,
+                ..select
+            }
+            .prepare("blog", &path, false)
+            .unwrap();
+            assert_eq!(db.labels.len(), 1);
+            assert_eq!(
+                db.plan.database_case.unwrap().fixture.test_target,
+                "post_creation_postgres"
+            );
+            assert!(!db.report.to_string().contains("postgres://"));
+            for invalid in [
+                Selection {
+                    database: true,
+                    check: Some("parity"),
+                    ..select
+                },
+                Selection {
+                    case: Some("unreviewed"),
+                    ..select
+                },
+                Selection {
+                    operation: Some("unknown"),
+                    ..select
+                },
+            ] {
+                assert!(invalid.prepare("blog", &path, false).is_err());
+            }
+            assert!(
+                select
+                    .prepare("blog", &workspace_root().join("Cargo.toml"), false)
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("workspace mismatch")
+            );
+        }
+    }
+
+    #[test]
+    fn reports_only_distinct_allowlisted_numeric_observations() {
+        let counts = safe_counts(
+            "rustok-api-count rows 1 1\nrustok-api-count rows 1 1\nrustok-api-count events 0 1\nrustok-api-count token 0 123\nrustok-api-count rows 1 secret\nrustok-api-count receipts 1 1 payload",
+        );
+        assert_eq!(
+            counts,
+            [
+                Count {
+                    measure: "rows",
+                    expected: 1,
+                    observed: 1
+                },
+                Count {
+                    measure: "events",
+                    expected: 0,
+                    observed: 1
+                }
+            ]
+        );
     }
 
     #[test]

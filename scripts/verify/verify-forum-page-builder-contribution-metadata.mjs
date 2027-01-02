@@ -73,6 +73,9 @@ for (const marker of [
 for (const marker of [
   "ForumWidgetContractService::validate_props",
   "list_widget_preview_owner_visible",
+  ".with_publication_locales(self.publication.as_ref())",
+  ".with_list_publication(self.publication.as_ref())",
+  "policy.matches_publication(storage.for_adapter(), slug, &audience.locale)",
   "PermissionScope::None",
   "Action::Moderate",
   "MODERATOR_PREVIEW_REPLY_STATUSES",
@@ -89,7 +92,11 @@ for (const marker of [
   "same_partition::<",
   "IsPinned.eq(false)",
   "paginate(&self.db",
-  ".is_topic_visible(tenant_id, topic.id, channel_slug.as_deref(), &viewer)",
+  "topic_publication_translations(storage, policy, &locale)",
+  ".admit_exact_read(storage, topic.id, Some(&selected_scope), &viewer)",
+  ".exact_read_still_current(",
+  "admission.matches_list_item(&item)",
+  ".is_topic_visible(storage, topic.id, channel_slug.as_deref(), &viewer)",
 ]) requireMarker(topicWidgetPreview, marker, "Forum widget topic-list owner query");
 
 if (!/same_partition::<\s*vote::Entity,\s*forum_topic::Entity,?\s*>\(\)/.test(topicWidgetPreview)) {
@@ -142,6 +149,14 @@ for (const marker of [
 ]) requireMarker(forumAdminAdapter, marker, "Forum Fly adapter source");
 for (const forbidden of ["ForumWidgetContractService", "TopicService", "ReplyService", "DatabaseConnection"])
   forbidMarker(forumAdminAdapter, forbidden, "Forum Fly adapter owner-data boundary");
+
+for (const [label, transport] of [["REST", widgetController], ["native admin", forumAdminPreviewTransport]]) {
+  for (const marker of ["ForumPublicationLocale::admit(", ".with_publication_locales(publication.policy())", "publication.default_locale()"]) {
+    requireMarker(transport, marker, label + " selected widget publication");
+  }
+  forbidMarker(transport, "tenant.default_locale.as_str()", label + " Tenant language");
+}
+requireMarker(widgetContract, "ReplyCursor::validate_shape(raw)", "widget cursor syntax without scope admission");
 
 for (const marker of [
   'endpoint = "forum/page-builder-widget-preview"',

@@ -201,7 +201,14 @@ impl SeoService {
         let public_origin = PublicOrigin::resolve(tenant)?;
         let started_at = chrono::Utc::now().fixed_offset();
         let urls = self
-            .collect_sitemap_urls(tenant, &public_origin, &settings.sitemap_exclude_patterns)
+            .collect_sitemap_urls(
+                SeoTargetSitemapRequest::independent(
+                    rustok_api::StorageScope::from_active(tenant)
+                        .map_err(|error| SeoError::validation(error.to_string()))?,
+                ),
+                &public_origin,
+                &settings.sitemap_exclude_patterns,
+            )
             .await?;
         if urls.len() > MAX_SITEMAP_URLS {
             return Err(SeoError::validation(format!(
@@ -640,7 +647,14 @@ impl SeoService {
         let settings = self.load_settings(tenant.id).await?;
         let origin = PublicOrigin::resolve(tenant)?;
         let urls = self
-            .collect_sitemap_urls(tenant, &origin, &settings.sitemap_exclude_patterns)
+            .collect_sitemap_urls(
+                SeoTargetSitemapRequest::independent(
+                    rustok_api::StorageScope::from_active(tenant)
+                        .map_err(|error| SeoError::validation(error.to_string()))?,
+                ),
+                &origin,
+                &settings.sitemap_exclude_patterns,
+            )
             .await?;
         if urls.len() > MAX_SITEMAP_URLS {
             return Err(SeoError::validation(format!(
@@ -783,12 +797,17 @@ impl SeoService {
         Ok(files)
     }
 
-    async fn collect_sitemap_urls(
+    pub(super) async fn collect_sitemap_urls(
         &self,
-        tenant: &TenantContext,
+        request: SeoTargetSitemapRequest<'_>,
         public_origin: &PublicOrigin,
         exclude_patterns: &[String],
     ) -> SeoResult<Vec<SitemapUrlRecord>> {
+        let tenant_id = request.tenant_id();
+        let runtime = self.target_runtime();
+        request
+            .validate_runtime(&runtime)
+            .map_err(|error| SeoError::validation(error.to_string()))?;
         let base_url = public_origin.as_str();
         let mut urls = Vec::new();
         for provider in self
@@ -796,19 +815,13 @@ impl SeoService {
             .providers_with_capability(SeoTargetCapabilityKind::Sitemaps)
         {
             if !self
-                .owner_module_enabled(tenant.id, provider.owner_module_slug())
+                .owner_module_enabled(tenant_id, provider.owner_module_slug())
                 .await?
             {
                 continue;
             }
             let candidates = provider
-                .sitemap_candidates(
-                    &self.target_runtime(),
-                    SeoTargetSitemapRequest {
-                        tenant_id: tenant.id,
-                        default_locale: tenant.default_locale.as_str(),
-                    },
-                )
+                .sitemap_candidates(&runtime, request)
                 .await
                 .map_err(|error| {
                     SeoError::validation(format!(
@@ -816,10 +829,31 @@ impl SeoService {
                         provider.slug().as_str()
                     ))
                 })?;
+            // The shared collector is a final owner-bound proof gate: a
+            // registered provider cannot return another target kind or
+            // reintroduce a disabled locale through a candidate or alternate.
+            if let Some(policy) = request.publication() {
+                let kind = provider.slug();
+                let mut identities = std::collections::HashSet::new();
+                if candidates.iter().any(|candidate| {
+                    candidate.target_id.is_nil()
+                        || candidate.target_kind != kind
+                        || !identities.insert(candidate.target_id)
+                        || !policy.admits(&candidate.locale)
+                        || candidate
+                            .alternates
+                            .iter()
+                            .any(|alternate| !policy.admits(&alternate.locale))
+                }) {
+                    return Err(SeoError::validation(
+                        "SEO sitemap provider returned an inconsistent selected candidate inventory",
+                    ));
+                }
+            }
             let candidate_target_ids: Vec<Uuid> = candidates.iter().map(|c| c.target_id).collect();
             let noindex_ids = load_noindex_target_ids(
                 &self.db,
-                tenant.id,
+                tenant_id,
                 provider.slug().as_str(),
                 candidate_target_ids.as_slice(),
             )
@@ -830,7 +864,7 @@ impl SeoService {
                 }
                 let locale = normalize_effective_locale(
                     candidate.locale.as_str(),
-                    tenant.default_locale.as_str(),
+                    request.default_locale(),
                 )?;
                 let route = sitemap_locale_path(locale.as_str(), candidate.route.as_str());
                 if !sitemap_route_excluded(candidate.route.as_str(), exclude_patterns)
@@ -842,7 +876,7 @@ impl SeoService {
                         .filter_map(|alternate| {
                             let alternate_locale = match normalize_effective_locale(
                                 alternate.locale.as_str(),
-                                tenant.default_locale.as_str(),
+                                request.default_locale(),
                             ) {
                                 Ok(loc) => loc,
                                 Err(err) => {

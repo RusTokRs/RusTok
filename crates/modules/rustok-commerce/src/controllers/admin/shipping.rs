@@ -273,14 +273,12 @@ fn admin_shipping_option_command_port_context(
 
 /// Typed HTTP policy for a shipping-option owner failure.
 ///
-/// `retryable` is captured so the typed policy is the complete owner-failure contract; the
-/// bounded event and the HTTP envelope forward the owner-reported flag directly.
+/// Retry advice comes directly from the owner, independently of the HTTP status.
 struct AdminShippingOptionHttpPolicy {
     status: StatusCode,
     code: &'static str,
     message: &'static str,
     error_kind: &'static str,
-    retryable: bool,
 }
 
 fn map_admin_shipping_option_port_error(
@@ -294,49 +292,42 @@ fn map_admin_shipping_option_port_error(
         code,
         message,
         error_kind,
-        retryable,
     } = match &error.kind {
         PortErrorKind::Validation => AdminShippingOptionHttpPolicy {
             status: StatusCode::BAD_REQUEST,
             code: "commerce_admin_fulfillment_invalid",
             message: "Fulfillment request is invalid",
             error_kind: "validation",
-            retryable: error.retryable,
         },
         PortErrorKind::NotFound => AdminShippingOptionHttpPolicy {
             status: StatusCode::NOT_FOUND,
             code: "commerce_admin_not_found",
             message: "Commerce resource not found",
             error_kind: "not_found",
-            retryable: error.retryable,
         },
         PortErrorKind::Conflict => AdminShippingOptionHttpPolicy {
             status: StatusCode::CONFLICT,
             code: "commerce_admin_fulfillment_state_conflict",
             message: "Fulfillment operation conflicts with the current state",
             error_kind: "state_conflict",
-            retryable: error.retryable,
         },
         PortErrorKind::Forbidden => AdminShippingOptionHttpPolicy {
             status: StatusCode::UNAUTHORIZED,
             code: "commerce_permission_denied",
             message: "Permission denied",
             error_kind: "forbidden",
-            retryable: error.retryable,
         },
         PortErrorKind::Unavailable | PortErrorKind::Timeout => AdminShippingOptionHttpPolicy {
             status: StatusCode::SERVICE_UNAVAILABLE,
             code: "commerce_admin_fulfillment_storage_unavailable",
             message: "Fulfillment storage is temporarily unavailable",
             error_kind: "unavailable",
-            retryable: error.retryable,
         },
         PortErrorKind::InvariantViolation => AdminShippingOptionHttpPolicy {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             code: "commerce_admin_fulfillment_failed",
             message: "Fulfillment operation could not be completed safely",
             error_kind: "invariant_violation",
-            retryable: error.retryable,
         },
     };
     let context = AdminShippingOptionDiagnosticContext::from(&context);
@@ -361,7 +352,7 @@ fn map_admin_shipping_option_port_error(
         boundary = ADMIN_SHIPPING_BOUNDARY,
         "commerce admin shipping option owner call failed with bounded diagnostics"
     );
-    HttpError::new(status, code, message).with_retryable(retryable)
+    HttpError::new(status, code, message).with_retryable(error.retryable)
 }
 
 async fn validate_shipping_option_profile_inputs(
@@ -782,7 +773,7 @@ pub async fn list_shipping_options(
     let total = items.len() as u64;
     let data = items
         .into_iter()
-        .skip(pagination.offset() as usize)
+        .skip(usize::try_from(pagination.offset()).unwrap_or(usize::MAX))
         .take(pagination.limit() as usize)
         .collect();
 

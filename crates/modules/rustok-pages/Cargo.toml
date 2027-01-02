@@ -99,7 +99,43 @@ rustok-page-builder = { path = "../rustok-page-builder", default-features = fals
 rustok-modules.workspace = true
 rustok-channel.workspace = true
 rustok-outbox.workspace = true
-rustok-test-utils = { workspace = true, features = ["test-transport-fallback", "translation"] }
+rustok-test-utils = { workspace = true, features = ["test-transport-fallback", "translation", "axum"] }
 tokio.workspace = true
 toml.workspace = true
 tower.workspace = true
+
+[package.metadata.rustok.api-tests.rebuild_artifact]
+target = "explicit_artifact_repair_failures_sqlite"
+features = ["server"]
+migration-owners = ["pages", "channel"]
+foundation-migrations = ["rustok-outbox-storage::SysEventsMigration"]
+providers = ["registered-page-builder", "transactional-outbox", "tenant-module-settings"]
+audience = "admin"
+authority = "current tenant and pages:manage"
+exclusions = ["no installed host, cache worker, login or PostgreSQL contention"]
+write = true
+
+[package.metadata.rustok.api-tests.rebuild_artifact.cases]
+rest = "repair::rebuild_artifact::rest"
+graphql = "repair::rebuild_artifact::graphql"
+parity = "repair::rebuild_artifact::parity"
+rest-to-graphql = "repair::rebuild_artifact::rest_to_graphql"
+graphql-to-rest = "repair::rebuild_artifact::graphql_to_rest"
+
+[package.metadata.rustok.api-tests.activate_artifact]
+target = "explicit_artifact_repair_failures_sqlite"
+features = ["server"]
+migration-owners = ["pages", "channel"]
+foundation-migrations = ["rustok-outbox-storage::SysEventsMigration"]
+providers = ["registered-page-builder", "transactional-outbox", "tenant-module-settings"]
+audience = "admin"
+authority = "current tenant and pages:manage"
+exclusions = ["no installed host, cache worker, login or PostgreSQL contention"]
+write = true
+
+[package.metadata.rustok.api-tests.activate_artifact.cases]
+rest = "repair::activate_artifact::rest"
+graphql = "repair::activate_artifact::graphql"
+parity = "repair::activate_artifact::parity"
+rest-to-graphql = "repair::activate_artifact::rest_to_graphql"
+graphql-to-rest = "repair::activate_artifact::graphql_to_rest"

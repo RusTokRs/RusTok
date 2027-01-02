@@ -16,6 +16,9 @@ const files = [
     'content_commands', 'quote_commands', 'mutation', 'storefront_read_state', 'quote_query']
     .map((file) => `src/graphql/${file}.rs`),
   'src/services/quote_content_read.rs',
+  'src/services/member_card.rs',
+  'src/graphql/member_card_query.rs',
+  'storefront/src/transport/native_server_adapter_pages.rs',
   'storefront/src/transport/native_server_adapter.rs',
 ];
 function mutate(relative, before, after, expected) {
@@ -59,4 +62,14 @@ test('historical quote read cannot ignore exact selected locale', () => {
   mutate('src/services/quote_content_read.rs',
     'policy.matches_publication(tenant_id, slug, &locale)',
     'policy.matches_publication(tenant_id, slug, "en")', /exact quote publication locale/);
+});
+
+test('member card must consume selected presentation default', () => {
+  mutate('src/services/member_card.rs', 'Some(publication.default_locale())',
+    'Some("en")', /member card selected Profiles scope/);
+});
+test('native topic continuation cannot drop the selected owner binding', () => {
+  mutate('storefront/src/transport/native_server_adapter_pages.rs',
+    '.with_list_publication(publication.policy())', '',
+    /native topic continuation must bind both selected owners/);
 });
